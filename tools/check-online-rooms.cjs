@@ -38,7 +38,7 @@ const staticServer=createServer(async(req,res)=>{try{const f=path.resolve(root,'
  for(const p of [host,third]){assert.equal(await p.locator('#enemyHud .hp-value').count(),0);assert.equal(await p.locator('#online-fast').count(),1);assert.equal(await p.evaluate(()=>typeof geneOrderBattle),'undefined');}
  assert.equal(rooms.inspect().battles,1);assert.ok(await host.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await host.screenshot({path:path.join(shots,'initial-edge-mobile.png'),fullPage:true});await third.screenshot({path:path.join(shots,'initial-chrome-pc.png'),fullPage:true});
- await host.locator('#online-battle-leave').click();await host.locator('#online-lobby').waitFor({state:'visible'});await third.getByText('相手が退出・切断したため、この対戦は停止しました。',{exact:true}).waitFor();await third.locator('#online-battle-leave').click();await third.locator('#online-lobby').waitFor({state:'visible'});
+ await host.locator('#online-battle-leave').click();await host.locator('#online-lobby').waitFor({state:'visible'});await third.getByText('相手が退出したため、この対戦は停止しました。',{exact:true}).waitFor();await third.locator('#online-battle-leave').click();await third.locator('#online-lobby').waitFor({state:'visible'});
  console.log('PASS preparation: separate 3-member teams, lead change, ready/cancel/edit reset, shared battle initial views, private enemy HP, gated actions, no client engine');
  // Closed endpoint errors are visible and do not trap the page.
  await third.locator('#online-endpoint').fill('ws://127.0.0.1:1/ws');await third.locator('#online-create').click();await third.locator('#online-error').filter({hasText:/接続できません/}).waitFor();

@@ -12,13 +12,13 @@ export async function renderInitialBattle(packet,elements) {
   const dodge=document.createElement('button');dodge.className='tab-button';dodge.id='online-dodge';dodge.textContent='回避';view.querySelector('.command-tabs').prepend(dodge);
   view.querySelector('#glossaryButton').textContent='相性';view.querySelectorAll('button').forEach(b=>b.disabled=true);
   view.querySelector('#battleLog').classList.add('is-visible');
-  const footer=document.createElement('div');footer.className='go-battle-footer';footer.innerHTML='<label><input type="checkbox" id="online-fast"> 演出Skip</label><p id="online-battle-message" role="status">接続を確認しています…</p><button type="button" class="small-button" id="online-battle-leave">部屋を退出</button><details><summary>戦闘ログ</summary><ol id="online-battle-log"></ol></details><section id="online-result" hidden role="status"></section>';
+  const footer=document.createElement('div');footer.className='go-battle-footer';footer.innerHTML='<p id="online-reconnect-status" role="status" hidden></p><label><input type="checkbox" id="online-fast"> 演出Skip</label><p id="online-battle-message" role="status">接続を確認しています…</p><button type="button" class="small-button" id="online-battle-leave">部屋を退出</button><details><summary>戦闘ログ</summary><ol id="online-battle-log"></ol></details><section id="online-result" hidden role="status"></section>';
   view.querySelector('.battle-card').append(footer);return view;
 }
 
 export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
   const $=selector=>view.querySelector(selector);
-  let state=initial.state,prompt=null,busy=false,stopped=false,disposed=false,revision=initial.revision,expanded=null,switching=false,sending=false;
+  let state=initial.state,prompt=null,busy=false,stopped=false,disposed=false,revision=initial.revision,expanded=null,switching=false,sending=false,paused=!!initial.paused,playSequence=0;
   const label=()=>$('#online-battle-message');
   const details=document.createElement('dialog');details.id='online-details';details.className='online-details';view.append(details);
   $('#online-fast').onchange=()=>view.classList.toggle('go-fast',$('#online-fast').checked);
@@ -48,10 +48,10 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
   }
   function controls() {
     $('#battleLog').classList.toggle('is-visible',busy);
-    const grid=$('#moveGrid'),available=!busy&&!sending&&!stopped&&prompt;
+    const grid=$('#moveGrid'),available=!busy&&!sending&&!stopped&&!paused&&prompt;
     $('#glossaryButton').disabled=busy||disposed;
     $('#online-dodge').disabled=true;$('#switchTab').disabled=true;
-    if(!available){grid.innerHTML='<p class="command-note">'+(stopped?'この対戦は終了しました。':busy?'戦闘演出中…':'相手の入力・確認を待っています…')+'</p>';return;}
+    if(!available){grid.innerHTML='<p class="command-note">'+(stopped?'この対戦は終了しました。':paused?'再接続を待っています…':busy?'戦闘演出中…':'相手の入力・確認を待っています…')+'</p>';return;}
     if(prompt.phase==='replacement') {
       grid.innerHTML=prompt.replacement?'<p class="command-note">交代先を選択してください</p>'+prompt.replacement.candidates.map(c=>'<button class="small-button" type="button" data-online-replace="'+c.index+'">'+esc(c.name)+'　HP '+c.hp+'/'+c.maxHp+'</button>').join(''):'<p class="command-note">相手の補充・交代選択を待っています…</p>';return;
     }
@@ -65,7 +65,7 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
     label().textContent=prompt.selected.opponent?'相手は行動確定済みです。自分の行動を選択してください。':'自分の行動を選択してください。';
   }
   function request(type,extra={}) {
-    if(!prompt||busy||sending||stopped)return;
+    if(!prompt||busy||sending||stopped||paused)return;
     sending=true;expanded=null;switching=false;controls();send({type,battle_id:initial.battle_id,turn:prompt.turn,revision:prompt.revision,...extra});
   }
   view.addEventListener('keydown',event=>{const target=event.target.closest('[data-online-inspect]');if(target&&['Enter',' '].includes(event.key)){event.preventDefault();inspect(target.dataset.onlineInspect);}});
@@ -80,30 +80,34 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
     else if(b.dataset.onlineReplace!=null)request('replace',{index:Number(b.dataset.onlineReplace)});
     else if(b.hasAttribute('data-online-skip'))request('action',{action:{type:'skip'}});
   });
-  async function wait(ms) {const start=performance.now();while(!disposed&&!stopped&&!$('#online-fast').checked&&performance.now()-start<ms)await new Promise(r=>setTimeout(r,16));}
+  async function wait(ms) {const start=performance.now();while(!disposed&&!stopped&&!paused&&!$('#online-fast').checked&&performance.now()-start<ms)await new Promise(r=>setTimeout(r,16));}
   async function animate(event) {
     const source=$('#'+(event.side==='self'?'player':'enemy')+'Sprite .sprite-image-wrap'),target=$('#'+(event.side==='self'?'enemy':'player')+'Sprite');
     source.classList.add('online-attacking');
     const layer=$('#battleAnimationLayer'),a=event.animation;
-    if(a){const sprite=document.createElement('div');sprite.className='online-sheet';sprite.style.width=a.width+'px';sprite.style.height=a.height+'px';sprite.style.backgroundImage='url("'+a.path+'")';sprite.style.backgroundSize=(a.columns*a.width)+'px '+(a.rows*a.height)+'px';const r=target.getBoundingClientRect(),field=$('.battle-field').getBoundingClientRect();sprite.style.left=r.left-field.left+r.width/2+'px';sprite.style.top=r.top-field.top+r.height/2+'px';layer.append(sprite);for(let repeat=0;repeat<a.repeatCount;repeat++)for(const n of a.order){if(disposed||stopped||$('#online-fast').checked)break;sprite.style.backgroundPosition=-(n%a.columns*a.width)+'px '+(-Math.floor(n/a.columns)*a.height)+'px';await wait(1000/a.fps);}sprite.remove();}
+    if(a){const sprite=document.createElement('div');sprite.className='online-sheet';sprite.style.width=a.width+'px';sprite.style.height=a.height+'px';sprite.style.backgroundImage='url("'+a.path+'")';sprite.style.backgroundSize=(a.columns*a.width)+'px '+(a.rows*a.height)+'px';const r=target.getBoundingClientRect(),field=$('.battle-field').getBoundingClientRect();sprite.style.left=r.left-field.left+r.width/2+'px';sprite.style.top=r.top-field.top+r.height/2+'px';layer.append(sprite);for(let repeat=0;repeat<a.repeatCount;repeat++)for(const n of a.order){if(disposed||stopped||paused||$('#online-fast').checked)break;sprite.style.backgroundPosition=-(n%a.columns*a.width)+'px '+(-Math.floor(n/a.columns)*a.height)+'px';await wait(1000/a.fps);}sprite.remove();}
     else await wait(TIMING.lunge);
     source.classList.remove('online-attacking');
   }
   async function play(packet) {
     if(disposed||stopped||packet.revision<=revision)return;
-    revision=packet.revision;if(details.open)details.close();busy=true;sending=false;prompt=null;controls();
+    const sequence=++playSequence;revision=packet.revision;if(details.open)details.close();busy=true;sending=false;prompt=null;controls();
     for(const event of packet.events) {
-      if(disposed||stopped)return;
+      if(disposed||stopped||paused)return;
       if(event.text){$('#battleLog').textContent=event.text;const li=document.createElement('li');li.textContent=event.text;$('#online-battle-log').append(li);}
       if(['move','charge'].includes(event.type)){await wait(TIMING.moveName);if(event.type==='move')await animate(event);}
-      if(disposed||stopped)return;update(event.state);if(event.text)await wait(['move','residual','faint','recoil','reflected','revenge'].includes(event.type)?TIMING.damage:['stage','stage-inverted'].includes(event.type)?TIMING.stage:['switch','replacement'].includes(event.type)?TIMING.switch:['energy','effect-energy','en-drain'].includes(event.type)?TIMING.energy:['passive','form-changed','transformed'].includes(event.type)?TIMING.passive:event.type==='status-applied'?TIMING.status:TIMING.message);
+      if(disposed||stopped||paused||sequence!==playSequence)return;update(event.state);if(event.text)await wait(['move','residual','faint','recoil','reflected','revenge'].includes(event.type)?TIMING.damage:['stage','stage-inverted'].includes(event.type)?TIMING.stage:['switch','replacement'].includes(event.type)?TIMING.switch:['energy','effect-energy','en-drain'].includes(event.type)?TIMING.energy:['passive','form-changed','transformed'].includes(event.type)?TIMING.passive:event.type==='status-applied'?TIMING.status:TIMING.message);
     }
-    if(disposed||stopped)return;update(packet.state);busy=false;label().textContent='相手の演出完了を待っています…';controls();send({type:'battle_ack',battle_id:initial.battle_id,revision:packet.revision});
+    if(disposed||stopped||paused||sequence!==playSequence)return;update(packet.state);busy=false;label().textContent='相手の演出完了を待っています…';controls();send({type:'battle_ack',battle_id:initial.battle_id,revision:packet.revision});
   }
   function finish(result) {stopped=true;busy=false;sending=false;controls();$('#online-result').hidden=false;$('#online-result').textContent={win:'あなたの勝利です！',lose:'あなたの敗北です。',draw:'引き分けです。'}[result]||'対戦は終了しました。';label().textContent=$('#online-result').textContent;$('#online-battle-leave').textContent='ルーム画面へ戻る（退出）';}
-  update(state);controls();send({type:'battle_ack',battle_id:initial.battle_id,revision:initial.revision});
+  prompt=initial.prompt||null;update(state);controls();
+  if(initial.result)finish(initial.result);
+  else if(!paused&&(initial.type!=='battle_restored'||initial.ackRequired))send({type:'battle_ack',battle_id:initial.battle_id,revision:initial.revision});
+  if(paused)label().textContent='相手との接続が切れました。再接続を待っています。';
   return {
     handle(packet){if(packet.battle_id!==initial.battle_id)return;if(packet.type==='battle_update')void play(packet);else if(packet.type==='battle_prompt'){if(packet.revision<revision)return;revision=packet.revision;prompt=packet;sending=false;controls();}else if(packet.type==='battle_finished'){if(packet.state)update(packet.state);finish(packet.result);}else if(packet.type==='battle_stopped')this.stop(packet.reason);},
+    pause(text='相手との接続が切れました。再接続を待っています。'){paused=true;playSequence++;busy=false;sending=false;if(details.open)details.close();controls();label().textContent=text;},
     error(text){sending=false;controls();label().textContent=text;},
     stop(){stopped=true;busy=false;sending=false;controls();label().textContent='相手が退出・切断したため、この対戦は停止しました。';},
     dispose(){disposed=true;stopped=true;if(details.open)details.close();},

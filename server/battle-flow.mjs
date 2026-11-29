@@ -2,7 +2,8 @@
 export class BattleFlow {
   constructor(adapter,session,id,emit,onFinish=()=>{}) {
     Object.assign(this,{adapter,session,id,emit,onFinish,phase:'playback',revision:0});
-    this.selected=new Map();this.acks=new Set();this.held={player:[],enemy:[]};
+    this.selected=new Map();this.acks=new Set();this.held={player:[],enemy:[]};this.paused=false;
+    this.visible=Object.fromEntries(['player','enemy'].map(side=>[side,adapter.initialView(session,side)]));
   }
   packet(type,payload={}) { return {type,battle_id:this.id,revision:this.revision,turn:this.session.battle.turn,...payload}; }
   outcome(side) { const winner=this.session.battle.winner;return winner==='draw'?'draw':winner===side?'win':'lose'; }
@@ -14,9 +15,18 @@ export class BattleFlow {
         const f=this.session.battle.teams[side][index];return {index,name:f.base.name,character_id:f.base.character_id,hp:f.hp,maxHp:f.maxHp};
       })}}:{})});
   }
+  refreshRevision() {this.revision++;}
+  setPaused(value) {
+    if(this.paused!==value){this.paused=value;this.revision++;}
+  }
+  restore(side) {
+    return this.packet('battle_restored',{state:structuredClone(this.visible[side]),prompt:this.prompt(side),paused:this.paused,
+      ackRequired:this.phase==='playback'&&!this.acks.has(side),...(this.phase==='finished'?{result:this.outcome(side)}:{})});
+  }
   notify() { for(const side of ['player','enemy'])this.emit(side,this.prompt(side)); }
   require(ok,code) {if(!ok)throw Error(code);}
   command(side,input) {
+    this.require(!this.paused,'BATTLE_PAUSED');
     this.require(input.battle_id===this.id,'WRONG_BATTLE');
     this.require(!['finished','aborted'].includes(this.phase),'BATTLE_FINISHED');
     this.require(input.revision===this.revision,'STALE_REVISION');
@@ -51,11 +61,14 @@ export class BattleFlow {
         for(const s of ['player','enemy']){views[s].events=this.held[s];this.held[s]=[];}
       }
       this.revision++;this.phase='playback';this.acks.clear();
+      for(const side of ['player','enemy'])this.visible[side]=structuredClone(views[side].state);
       for(const s of ['player','enemy'])this.emit(s,this.packet('battle_update',{...views[s],...(result.winner?{result:this.outcome(s)}:{})}));
     } catch {this.abort('SERVER_ERROR');}
   }
   finish() {
-    this.phase='finished';this.selected.clear();this.onFinish();
+    this.phase='finished';this.selected.clear();
+    for(const side of ['player','enemy'])this.visible[side]=this.adapter.initialView(this.session,side);
+    this.onFinish();
     for(const side of ['player','enemy'])this.emit(side,this.packet('battle_finished',{result:this.outcome(side),state:this.adapter.initialView(this.session,side)}));
   }
   abort(reason='disconnect') {

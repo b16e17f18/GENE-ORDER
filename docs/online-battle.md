@@ -363,3 +363,60 @@ EdgeとChromeの実ブラウザを使い、正式CSVを変更せず、各自が�
 - 更新：test/online-room.test.mjs、tools/check-online-rooms.cjs、README.md、本書
 
 第5工程では、再接続用の本人確認・席予約、受理履歴の永続保存と同じルールセットでの再実行、ACK／選択待ちを含む復元を設計する必要がある。公開前にはクライアント／サーバーのビルド整合性、TLS/WSS・負荷・不正接続対策も検証する。未確定の時間切れ勝敗などはユーザー確認なしに決めない。今回は第4工程で止め、これらへ自動で着手しない。コミット・Pushも行わない。
+
+## 第5-A工程：切断後の再接続と状態復元（2026-11-29）
+
+本節を第4工程の「切断で即時停止」「再接続は未実装」という記述より優先する。戦闘計算・正式CSV・画像・AIは今回変更していない。作業開始時はmainの第2～第4工程が既にコミットされ、未コミット差分はなかった。作業再開時に増えていたCSV・素材・Excelのユーザー編集はそのまま保持する。
+
+### 席と本人確認
+
+入室した本人だけへresume_tokenを発行する。crypto由来32byte（256bit）、base64urlの43文字で、相手への通知・URL・通常ログには含めない。resumeには元のroomIdと本人用tokenを指定する。他ルーム・別サーバー・無効な資格は拒否する。合言葉では戦闘開始済みの席を取得できない。
+
+一時切断では編成・戦闘オブジェクト・乱数状態・確定済み行動・ACK・交代継続generatorをメモリに保持する。同じタブのsessionStorageから資格情報を読み、通信復旧やページ再読み込みで自動復帰する。別タブや別ブラウザへの移行、タブを閉じて保存情報を失った場合の復旧は対象外。
+
+猶予はサーバーの切断検出から60秒。DEFAULT_RECONNECT_GRACE_MSとcreateRoomServer({reconnectGraceMs})で管理し、起動時はGO_RECONNECT_GRACE_MS環境変数でも変更できる。再試行では期限を延長しない。半開き接続の検出は既存ping/pongに従う。
+
+復帰時は旧接続を失効させ、旧接続のcloseや操作が復帰後の席に影響しないようにする。置換されたブラウザは自動再奪取を行わない。退出・期限切れ・部屋終了・サーバー停止でトークンを無効化する。勝敗画面表示中はルームが存続していれば確定結果を復元できる。
+
+### フェーズと表示の復元
+
+| 通知 | 用途 |
+|---|---|
+| resume_token | 本人だけへ資格情報・roomId・猶予設定を送信 |
+| battle_connection | 接続状況・一時停止・サーバー側の期限を通知 |
+| battle_restored | 本人向けstate・prompt・revision・paused・ackRequired・確定済みresultを復元 |
+
+切断と接続の置換でrevisionを更新する。切断中はaction／replace／battle_ackを拒否し、復帰後も古いrevisionの入力を拒否する。本人の確定済み行動は保持し、相手には選択済みかどうかだけを公開する。両者切断時は片方だけ復帰しても進行しない。
+
+復帰時は演出を再計算せず、最新の公開済み確定表示へ即時同期する。既存の受信者別公開フィルターを通した状態をBattleFlowに保持し、相手のHP・EN実数、控えの詳細、秘密シード、未公開行動は送らない。同時補充で一方の選択だけ内部的に進んでいても、未公開の交代先や継続イベントは復元へ含めない。現在必要な本人の候補だけをpromptで戻し、全選択後に従来どおり公開する。
+
+演出途中の切断では古い演出を取り消す。受理済みACKは保持し、未受理の本人だけが新revisionでACKする。再接続でcreateBattle／resolveTurn／自然回復／登場時パッシブを再実行しない。過去ログ全文や途中演出の再生位置は復元しない。描画生成中に届く通知はキューに保持し、破棄した画面が後から状態を上書き・ACKしないようにする。
+
+戦闘画面内へ切断・再接続中・復帰を表示する。通信断中の戦闘入力を無効化し、演出Skipは維持する。
+
+### 猶予終了と制約
+
+猶予終了では既存の安全停止へ移り、切断負け・引き分けを独断で新設しない。確定済み勝敗は保持する。両者不在なら席と部屋を削除する。明示的な退出は一時切断と区別し、従来どおり終了する。開始前の切断時の準備解除も維持する。
+
+状態はプロセスメモリだけに保持する。サーバー再起動後の復元、アカウント、外部公開、持ち時間・レート・育成データ利用は対象外。外部公開時のWSS等の検証は別工程。
+
+### 検証
+
+新規test/online-reconnect.test.mjsは17件。選択前・片方確定後・双方切断・演出ACK・特殊交代・KO補充・同時補充の秘匿・無効資格・旧接続・旧revision・期限終了・双方不在の清掃・確定勝敗・別サーバーでの資格失効を検証する。期限テストは70msへ短縮し、既定値60,000msは別に確認する。状態と乱数の保持、既存入力履歴の再実行結果との一致も確認する。
+
+前回検証：関連267件成功、失敗0件。Edge＋Chromeの実ブラウザでは、再接続を挟んだ通常3対3は11ターン、特殊効果戦は16ターンで双方の勝敗が一致した（検証専用シード44004）。選択前の再読み込み、片方確定後、演出途中、交代／補充待ち、双方切断、状態異常中、勝敗画面から復帰した。コペンの真の姿、クアンタム属性画像、へんしん・状態異常・継続ダメージ・場・溜めを維持した。390px幅とPC幅、既存ルーム操作、オフライン手動対戦のターン2進行も確認済み。
+
+再開後のユーザー編集CSVでの再確認：267件中266件成功・1件失敗。再接続の新規17件はすべて成功。失敗はtest/data.test.mjsのアニメーションシート寸法検査で、追加されたasset/battle-animation/magic_sound02_custom.pngの実幅1447pxと、data/animation.csvの幅207×列数8＝1656pxが不一致だった。前回成功後に増えたユーザー編集であり、今回の再接続実装では画像・CSV・当該テストを変更していない。意図する列数または画像寸法の確認が残る。全テスト・大量対戦・スマートフォン実機・外部回線は今回未実施。
+
+```powershell
+node --test --test-skip-pattern="1,024 seeded battles|GO AI seeded tournaments" test/online-reconnect.test.mjs test/online-battle-flow.test.mjs test/online-room.test.mjs test/online-battle-adapter.test.mjs test/battle.test.mjs test/data.test.mjs
+$env:GO_CHECK_RECONNECT='1'
+node tools/check-online-battle.cjs
+node tools/check-online-rooms.cjs
+```
+
+証跡：.cache/reconnect-regression.log、.cache/reconnect-current-regression.log、.cache/reconnect-browser.log、.cache/reconnect-offline-browser.log、.cache/online-battles/。ブラウザ検証ツールもトークンを記録しない。
+
+変更ファイル：server/room-server.mjs、server/battle-flow.mjs、server/package.json、online-room.js、online-battle-view.mjs、online.html、test/online-room.test.mjs、新規test/online-reconnect.test.mjs、tools/check-online-battle.cjs、tools/check-online-rooms.cjs、README.md、本書。main上の未コミット状態で保持し、コミット・Push・マージは行わない。
+
+再開後の実ブラウザ再確認も成功：現在のユーザー編集データを使い、Edge＋Chromeで再接続を挟んだ通常戦11ターン・特殊効果戦16ターンが完走し、双方の勝敗が一致した（.cache/reconnect-current-browser.log）。素材寸法検査の1件は別途残っており、「現在の全検査が成功」とは扱わない。構文検査・git diff --checkは成功、ステージ済み差分はなく、既存戦闘エンジン・AI・アダプター本体は変更していない。

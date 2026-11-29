@@ -9,7 +9,7 @@
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "start": "node room-server.mjs",
-    "test": "node --test ../test/online-room.test.mjs ../test/online-battle-flow.test.mjs ../test/online-battle-adapter.test.mjs"
+    "test": "node --test ../test/online-reconnect.test.mjs ../test/online-room.test.mjs ../test/online-battle-flow.test.mjs ../test/online-battle-adapter.test.mjs"
   },
   "dependencies": {
     "ws": "8.23.1"

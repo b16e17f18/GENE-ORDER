@@ -13,7 +13,7 @@ async function fixture(t,options={}) {
     const ws=new WebSocket(url,{origin:ORIGIN,...extra}),messages=[],waiters=[];
     const c={ws,messages,send(type,extra={}){ws.send(JSON.stringify({type,requestId:'r'+(++c.seq),...extra}));},seq:0,
       next(predicate){const index=messages.findIndex(predicate);if(index>=0)return Promise.resolve(messages.splice(index,1)[0]);return new Promise((done,reject)=>{const timer=setTimeout(()=>reject(Error('Message timeout')),1500);waiters.push({predicate,done:v=>{clearTimeout(timer);done(v);}});});}};
-    ws.on('message',b=>{const data=JSON.parse(b.toString()),i=waiters.findIndex(w=>w.predicate(data));if(i>=0)waiters.splice(i,1)[0].done(data);else messages.push(data);});
+    ws.on('message',b=>{const data=JSON.parse(b.toString());if(data.type==='resume_token'){c.resume=data;return;}const i=waiters.findIndex(w=>w.predicate(data));if(i>=0)waiters.splice(i,1)[0].done(data);else messages.push(data);});
     ws.on('error',()=>{});clients.push(c);await once(ws,'open');await c.next(m=>m.type==='connected');return c;
   }
   return {app,url,client};
@@ -213,10 +213,10 @@ test('real WebSocket actions are hidden, validated, locked, and gated by both pl
  a.send('battle_ack',{battle_id:initial.battle_id,revision:pa.revision});a.send('action',{...meta,turn:session.battle.turn,revision:pa.revision,action:{type:'move',moveId:'skill_000'}});assert.equal((await error(a)).code,'WRONG_PHASE');
  b.send('battle_ack',{battle_id:initial.battle_id,revision:pb.revision});await a.next(m=>m.type==='battle_prompt'&&m.phase==='choice');await b.next(m=>m.type==='battle_prompt'&&m.phase==='choice');assert.equal(session.history.length,1);assert.deepEqual(outsider.messages,[]);
 });
-test('disconnect after one locked action stops the remaining client without executing a turn',async t=>{
+test('disconnect after one locked action pauses the remaining client without executing a turn',async t=>{
  const {loadBattleAdapter}=await import('../server/battle-adapter.mjs'),real=loadBattleAdapter();let session;
  const x=await livePair(t,{battleAdapter:{...real,createBattle(options){return session=real.createBattle(options);}}}),{a,b,initial,host}=x;
  a.send('action',{battle_id:initial.battle_id,revision:host.revision,turn:host.turn,action:{type:'move',moveId:'skill_000'}});await a.next(m=>m.type==='battle_prompt'&&m.selected.self);await b.next(m=>m.type==='battle_prompt'&&m.selected.opponent);
- b.ws.terminate();assert.equal((await a.next(m=>m.type==='battle_stopped')).reason,'disconnect');assert.equal(session.history.length,0);assert.equal(session.battle.winner,null);
- a.send('action',{battle_id:initial.battle_id,revision:host.revision,turn:host.turn,action:{type:'move',moveId:'skill_000'}});assert.equal((await error(a)).code,'BATTLE_FINISHED');
+ b.ws.terminate();assert.equal((await a.next(m=>m.type==='battle_connection')).paused,true);assert.equal(session.history.length,0);assert.equal(session.battle.winner,null);
+ a.send('action',{battle_id:initial.battle_id,revision:host.revision,turn:host.turn,action:{type:'move',moveId:'skill_000'}});assert.equal((await error(a)).code,'BATTLE_PAUSED');
 });
