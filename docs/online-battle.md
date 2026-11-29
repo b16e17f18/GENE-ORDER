@@ -479,3 +479,123 @@ node tools/check-online-rooms.cjs
 証跡：.cache/online-5b-security.log、.cache/online-5b-regression.log、.cache/online-5b-browser.log、.cache/online-5b-offline-browser.log。
 変更ファイル：server/room-server.mjs、server/battle-flow.mjs、server/package.json、online-room.js、online.html、test/online-room.test.mjs、新規test/online-security.test.mjs、本書。main上で未コミットとして保持し、コミット・Push・マージは行わない。
 最終再確認も291件中290件成功・既知の素材寸法不一致1件。通信関連の追加失敗はなく、CSV・素材・既存戦闘エンジン・AIの差分はない。
+
+## 通信対戦の開始操作改善（2026-11-29）
+
+### 自動接続設定
+
+新規online-config.mjsをクライアントとNodeサーバーの共通設定元にした。既定のローカルhost=127.0.0.1、port=8787、path=/wsは従来どおり。localhost／127.0.0.1／IPv6ループバック上の画面では、既定の接続先を自動設定する。HTTPS画面ではWSSだけを使用する。PORT／HOSTを環境変数で独自に変更した開発環境では、共通設定または開発者向け手動設定も対応させる必要がある。
+
+公開時はONLINE_CONFIG.publicServerUrlに実際の公開WSS URLを運営側で設定する。現在は未確定なので空欄のままにした。GitHub Pages等で未設定の場合は「通信対戦用の公開サーバーは準備中です」と案内し、作成・参加を無効化する。架空の接続先やプレイヤーへのURL入力要求は追加しない。設定済みなら一般プレイヤーは入力せず利用できる。HTTPSでWSしか設定されていれば、運営側にWSS設定が必要であることを表示する。
+
+開発者向けの折りたたみ手動設定は維持する。通信サーバーが停止している場合は接続できない旨とローカルで起動を確認する旨を表示する。新規契約・デプロイ・公開URLの決定は行っていない。外部公開時は従来どおりサーバー側の許可Origin設定も必要。
+
+### 4文字合言葉
+
+本節を過去工程の16文字という記述より優先する。使用文字はABCDEFGHJKLMNPQRSTUVWXYZ23456789の32文字（0/O・1/Iを除外）、長さ4文字固定。crypto.randomBytes(4)から各byteの下位5bitを使い、偏りなく生成する。同時に使用中のコードと衝突したら再抽選し、32回続けて衝突しても無限ループせず失敗する。コードの割り当てはサーバー上の同期処理で行う。
+
+入力は前後空白を除き大文字へ正規化する。小文字や貼り付けは受け付けるが、内部空白・ハイフン・紛らわしい禁止文字・4文字以外は拒否する。画面のコードを大きく表示し、コピーボタンを追加した。コピー権限が得られなければ手動コピーを案内する。部屋が削除されたら同じコードを再利用できる。戦闘終了画面のルーム保持中はまだ使用中とし、双方退出・既存の保存期限等による部屋削除後に解放する。
+
+コード空間は32^4=1,048,576通り（20bit）であり、旧80bitより推測耐性は低い。最大100部屋ではランダムな1回の推測がいずれかに一致する確率は最大約0.00954%。そこで既存の接続・メッセージ制限に加え、参加失敗は接続元ごと毎分5件までへ強化した（DEFAULT_LIMITS.joinFailures）。上限は既存authFailuresとの小さい方を採用し、試験で既存制限をさらに厳しくした場合も維持する。接続し直しても失敗数は引き継ぐ。
+
+再接続用トークンは従来の32byte／256bitのまま。合言葉は本人の席を復旧する秘密情報には使わない。4文字コードは知人同士の参加を簡便にするもので、アカウント認証の代替ではない。分散した推測への対策・実公開時の負荷と安全性は別途確認する。
+
+### 検証結果
+
+- 新規test/online-connection.test.mjsは13件成功。自動接続、未設定公開環境、設定済みWSS、HTTPS制約、開発者設定、4文字生成、強制衝突時の再試行、削除後の再利用、小文字貼り付け、不正入力、毎分5回の制限、256bitトークンの維持を確認した。
+- 通信関連103件は成功。既存データ検査68件を加えた実行は171件中170件成功・1件失敗。失敗は既存のアニメーションシート寸法検査で、attack_slash02.pngの実幅360pxに対するCSV指定480pxの不一致。コミット済みHEADの素材・CSVにも同じ不一致があり、今回の変更による失敗ではない。素材・CSV・寸法検査は変更していない。
+- Edge＋Chromeで接続先を入力せず作成・参加し、4文字コードのクリップボードコピー、小文字参加、PC／390px幅を確認。合成HTTPSテスト環境で公開URL未設定時の案内と操作無効化を確認（GitHub Pagesへのデプロイではない）。テスト用のローカル可変ポートはブラウザ検証内だけで共通設定の応答へ反映し、正式ファイルを書き換えない。
+- 再接続を挟んだ通常3対3は11ターン、特殊効果戦は16ターンで完走し、双方の勝敗が一致。既存のオフライン手動対戦もターン2へ進行した。全テスト・大量対戦・スマートフォン実機・外部公開は未実施。
+
+証跡：.cache/online-easy-related.log、.cache/online-easy-regression.log、.cache/online-easy-browser.log、.cache/online-easy-battle.log。
+変更ファイル：新規online-config.mjs、新規test/online-connection.test.mjs、online-room.js、online.html、online-room.css、server/room-server.mjs、server/package.json、test/online-room.test.mjs、test/online-security.test.mjs、tools/check-online-rooms.cjs、README.md、本書。main上の未コミット状態で保持し、コミット・Push・マージは行わない。
+
+## 第6-A工程：公開用構成の準備（2026-11-29）
+
+登録・契約・デプロイ・GitHub Pages設定変更は一切行っていない。第5-B工程と開始操作改善の未コミット変更を引き継いだ。以下は公開前の構成案とローカル検証結果であり、インターネットで稼働中という意味ではない。
+
+### 公式情報による候補比較
+
+確認日2026-11-29、料金は米ドル。税・帯域・ビルド等の超過料金は別。実際の使用量・契約条件は申込時に再確認する。
+
+| サービス | Node／WSS・管理 | 無料枠と月額目安 | GOでの制約 |
+|---|---|---|---|
+| Render | Nodeネイティブ、管理TLS、GitHub連携・health設定が容易 | Free $0、月750時間をworkspaceで共有。有料0.5c-512mbは$7/月、Hobby workspaceは$0＋compute | 無料は15分無通信で休止、次の接続時の復帰に約1分。常時稼働の有料でも保守・デプロイ時は接続が切れ、メモリ状態を失う |
+| Railway | Node・WSS対応、GitHub連携と環境変数が容易 | Freeは毎月$1枠、初回30日$5試用。Hobbyは最低$5/月（$5の利用込み）、超過分は従量 | Freeは外向き通信がないと5～10分で休止。常時稼働にはHobby以上で休止設定を避ける。月額はCPU・メモリ等を計測して確定 |
+| Fly.io | NodeをMachineで実行、WSS対応。VM・リージョン・autostop等の管理が必要 | 米国の512MB常時Machineは$3.69/30日目安、地域・通信等で変動。Freeはカードなし初回$1/7日、カード登録で月$5枠 | 現行公式Free枠を超えるとPay As You Goへ移り、その月全体が標準料金になる点に注意。autostopやデプロイは対戦メモリ喪失。既定の複数Machineを1台に制限する必要がある |
+
+推奨はRenderの0.5c-512mb（0.5 CPU／512MB、旧Starter相当）を1台、Hobby workspaceで利用する案。少人数向けに管理の容易さ、月額基本額の分かりやすさ、休止回避を優先した。基本予算は$7/月＋超過・税等。512MBでの多数同時対戦上限は未計測で、必要に応じて縦方向へ増強する。無料枠は接続試験用であり、休止により進行中の状態を保持できないため本命にしない。
+
+公式出典：
+- [Render価格](https://render.com/pricing.md)、[Free制約](https://render.com/docs/free)、[WebSocketと切断](https://render.com/docs/websocket)、[ポート・アドレス](https://render.com/docs/web-services)、[Blueprint仕様](https://render.com/docs/blueprint-spec)
+- [Railway価格](https://railway.com/pricing)、[ネットワーク仕様](https://docs.railway.com/networking/public-networking/specs-and-limits)
+- [Fly.io価格](https://docs.fly.io/about/pricing)、[現行Free枠](https://docs.fly.io/about/free-plan)、[WebSocketとautostop](https://fly.io/learn/websockets-workers-cron/)
+
+Fly.ioの旧「2VM時間の7日試用」情報とは現行ページの説明が異なるため、本記録では現行Free Planページを採用した。ホスティング価格や無料枠は固定仕様ではない。
+
+### 用意した構成
+
+render.yamlは未適用の構成案。native Node.js 24、リポジトリ全体をcheckout、単一インスタンス、Singapore（日本からの接続先候補、遅延未計測）、自動デプロイ無効、health=/healthとする。リージョンはサービス作成前に決定する。serverだけをRoot Directoryにすると共通エンジン・CSV・画像参照が欠けるので、Root Directoryはリポジトリ直下のままにする。
+
+```sh
+# RenderのBuild Command（server/pnpm-lock.yamlを使用）
+npx --yes pnpm@11.25.0 --dir server install --frozen-lockfile --prod
+# Start Command（リポジトリ直下）
+node server/room-server.mjs
+```
+
+依存は既存のws@8.23.1のみ。追加のサーバーフレームワークやデータベースは導入していない。ローカルで同じ固定pnpm／lockfileからのproduction依存導入を確認した（検証時は--ignore-scriptsも指定）。クラウドBlueprintの適用・クラウド上のビルド・Linux実機での起動は未実施。
+
+server/runtime-config.mjsにサーバー専用の環境変数検証と接続元判定を追加した。既存プロトコル・エンジン・CSV・AIは変更していない。
+
+| 環境変数 | ローカル | 公開用 |
+|---|---|---|
+| NODE_ENV | developmentまたは未設定 | production |
+| PORT | 既定8787 | 必須。Renderが指定するPORTを使用（既定10000）。Blueprintで上書きしない |
+| HOST | 既定127.0.0.1 | 既定0.0.0.0。Blueprintにも明記 |
+| GO_ALLOWED_ORIGINS | 既定localhost／127.0.0.1:8000 | 明示必須・HTTPSのみ。例：https://b16e17f18.github.io。/GENE-ORDER等のパスは含めない |
+| GO_RECONNECT_GRACE_MS | 60000 | 60000を維持 |
+| GO_TRUSTED_PROXY_CIDRS | 空（転送ヘッダーを信用しない） | 検証済みの実際の入口プロキシIP／CIDRだけを設定。未確認なら空 |
+
+productionではPORT・Origin未設定、HTTP Origin、Originのワイルドカードやパス付き値、不正なポート等を起動エラーにする。ローカルOriginへ黙ってフォールバックしない。server/.env.exampleは非秘密の設定例であり、そのまま適用するものではない。Nodeは.envを自動読込しない。必要ならローカルでコピーして編集し、次のように指定する（コピー先server/.envはgitignore対象）。
+
+```sh
+node --env-file=server/.env server/room-server.mjs
+```
+
+/healthは既存のGETエンドポイントを維持し、200とstatus／protocolだけを返す。ルーム・トークン・シードを返さず、サーバーは静的ゲームファイルを公開しない。公開HTTPS/WSSはホスティング側のTLS終端から、同じNode HTTPポートの/wsへ転送する。アプリに秘密鍵を埋め込まない。
+
+### リバースプロキシと制限
+
+[Renderの公式説明](https://render.com/articles/how-render-handles-ddos-attacks)では、ソケットには入口プロキシのIPが見え、実クライアント情報はX-Forwarded-Forにある。無条件で先頭値を採用すると偽装による制限回避が起こり得るため、今回もデフォルトでは転送ヘッダーを無視する。
+
+GO_TRUSTED_PROXY_CIDRSを明示した場合だけ、ソケットの接続元がその範囲に入ることを確認してから、チェーンを右から左へ調べ、最初の信頼外IPをクライアントとして採用する。IPv4-mapped IPv6やIPv6表記も正規化する。不正・欠損・過大なチェーンは拒否し、全世界を信頼する/0指定は設定エラーにする。[XFFの安全な扱い](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For)に従う。
+
+Renderの入口CIDRや転送段数を推測で登録していない。公開前に実際の入口経路・ヘッダー追加／上書き方法・直接到達の可否を確認して設定する。公開のoutbound IP一覧を入口の信頼範囲として流用しない。空欄のままでも制限は無効にならず、プロキシ単位の共有枠として厳しめに働くため、少人数でも誤制限が出ないか公開時に確認する。
+
+Origin検査・4文字コード・256bitトークン・参加失敗毎分5件・接続／メッセージ制限・再接続60秒は維持する。秘密トークン・シード・環境変数全文は通常ログへ出さない。許可OriginやCIDRはサーバー環境変数で管理し、公開JSへ秘密を渡さない。
+
+### GitHub Pages接続と再起動制約
+
+公開先決定後に、発行された実際のWSS URL（末尾/ws）だけをonline-config.mjsのpublicServerUrlへ設定する。このURL自体は公開情報である。現在は空欄を維持し、公開画面は従来どおり「準備中」。ローカル自動接続・HTTPSからWSを拒否する処理・開発者向け手動設定も維持する。
+
+サーバーは1プロセス・1インスタンスとする。ルーム、確定入力、交代generator、秘密トークン、再接続猶予はメモリ上だけに存在する。デプロイ・保守・再起動・休止で失われ、別プロセスへ60秒以内に接続しても復元できない。状態はCSVやディスクへ保存しておらず、ディスク追加だけでは復旧しない。再起動後の永続復元は別工程。Renderのローリング更新で新旧プロセスが一時並存しても状態は共有されないため、進行中対戦がある時間のデプロイは避ける。自動デプロイは切ってあるが、サービス側の保守再起動までは防げない。
+
+### 公開までの残作業
+
+1. ユーザーがサービス・料金・リージョンを決定し、別途登録／契約／デプロイを承認する。
+2. ユーザーが現在の未コミット変更を確認・コミットし、サーバーとPagesが同じCSV版を使うようにする。
+3. Render設定を作成し、実際のPages Origin、PORT、1インスタンス、TLS／WSS、入口プロキシ設定を確認する。
+4. 実URLを取得してpublicServerUrlへ設定し、承認後にPagesへ反映する。
+5. 実PCとiPhoneの外部回線でWSS、ルーム参加、切断復帰、通常／特殊効果戦、料金・メモリ・帯域・起動時間を確認する。
+6. ユーザー編集中のアニメーション寸法不一致は別作業で解決する。本工程では修正しない。
+
+### ローカル検証
+
+新規test/online-deployment.test.mjsは15件成功。実Node子プロセスをdevelopment／productionそれぞれ異なるPORTで起動し、0.0.0.0待受とhealth応答を確認した。起動時の設定エラー、禁止Origin、信頼プロキシの接続元判定、偽装プレフィックスによる制限回避の拒否、転送を信頼しない場合の共有制限、Blueprintの必須設定も確認した。Blueprintのホスティング側スキーマ検証・実環境WSS・iPhone実機確認は未実施。
+
+関連回帰と実ブラウザの最終結果は以下へ追記する。全テスト・大量対戦は今回実施しない。
+変更ファイル（本工程分）：server/runtime-config.mjs（新規）、server/room-server.mjs、server/package.json、render.yaml（新規）、server/.env.example（新規）、test/online-deployment.test.mjs（新規）、README.md、本書。前工程の未コミット変更は保持する。コミット・Push・マージ・外部公開は行わない。
+
+第6-A工程の最終結果：関連186件中185件成功・1件失敗。新規15件と通信関連118件はすべて成功。失敗は既存のattack_slash02.png実幅360px／CSV指定480pxの寸法検査であり、変更せず保持した。Edge＋Chromeで再接続を挟んだ通常3対3は11ターン、特殊効果戦は16ターンで完走し、双方の勝敗が一致。4文字コード・コピー・小文字参加・自動接続・公開未設定案内・390px幅・オフライン手動対戦のターン2進行も成功した。
+証跡：.cache/online-6a-install.log、.cache/online-6a-deployment.log、.cache/online-6a-regression.log、.cache/online-6a-browser.log、.cache/online-6a-offline-browser.log。公開用設定は準備済みだが、実サービスへの適用・実際のTLS/WSS経路・入口CIDR・PC/iPhone外部回線検証は、公開先決定と別途承認後に行う。

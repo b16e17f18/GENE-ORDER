@@ -5,21 +5,24 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { loadBattleAdapter } from './battle-adapter.mjs';
+import {loadRuntimeConfig,createClientAddressResolver} from './runtime-config.mjs';
+import {ONLINE_CONFIG} from '../online-config.mjs';
 import { BattleFlow } from './battle-flow.mjs';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const DEFAULT_RECONNECT_GRACE_MS = 60000;
-export const DEFAULT_LIMITS=Object.freeze({messageBytes:4096,bufferedBytes:2097152,windowMs:10000,lobbyMessages:30,battleMessages:240,invalidMessages:8,requests:4096,connectionsPerAddress:20,upgradesPerWindow:30,authWindowMs:60000,authFailures:10,trackedAddresses:1024,terminalRetentionMs:300000});
+export const DEFAULT_LIMITS=Object.freeze({messageBytes:4096,bufferedBytes:2097152,windowMs:10000,lobbyMessages:30,battleMessages:240,invalidMessages:8,requests:4096,connectionsPerAddress:20,upgradesPerWindow:30,authWindowMs:60000,authFailures:10,joinFailures:5,trackedAddresses:1024,terminalRetentionMs:300000});
 const SYSTEM_CLOCK={now:()=>Date.now(),setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:id=>clearTimeout(id),setInterval:(fn,ms)=>setInterval(fn,ms),clearInterval:id=>clearInterval(id)};
 const FLOW_ERRORS=new Set(['WRONG_BATTLE','BATTLE_FINISHED','STALE_REVISION','WRONG_PHASE','DUPLICATE_ACK','WRONG_TURN','ACTION_LOCKED','ILLEGAL_ACTION','ILLEGAL_REPLACEMENT','BATTLE_PAUSED']);
 export const DEFAULT_ORIGINS = ['http://127.0.0.1:8000', 'http://localhost:8000'];
-const makeCode = () => Array.from(randomBytes(16), n => ALPHABET[n & 31]).join('');
-export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs = 30000, reconnectGraceMs = DEFAULT_RECONNECT_GRACE_MS, maxConnections = 100, maxRooms = 100, limits: limitOverrides = {}, clock = SYSTEM_CLOCK, battleAdapter = loadBattleAdapter() } = {}) {
+export const makeCode = (bytes=randomBytes) => Array.from(bytes(4), n => ALPHABET[n & 31]).join('');
+export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProxyCidrs = [], heartbeatMs = 30000, reconnectGraceMs = DEFAULT_RECONNECT_GRACE_MS, maxConnections = 100, maxRooms = 100, limits: limitOverrides = {}, clock = SYSTEM_CLOCK, codeRandomBytes=randomBytes, battleAdapter = loadBattleAdapter() } = {}) {
   if(!Number.isSafeInteger(reconnectGraceMs)||reconnectGraceMs<1||reconnectGraceMs>2147483647)throw Error('Invalid reconnect grace');
   if(Object.keys(limitOverrides).some(key=>!Object.hasOwn(DEFAULT_LIMITS,key)))throw Error('Unknown transport limit');
   const limits={...DEFAULT_LIMITS,...limitOverrides};
   if(![maxConnections,maxRooms,heartbeatMs,...Object.values(limits)].every(n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647))throw Error('Invalid transport limit');
   if(!Object.keys(SYSTEM_CLOCK).every(key=>typeof clock[key]==='function'))throw Error('Invalid server clock');
+  const clientAddress=createClientAddressResolver(trustedProxyCidrs);
   const origins = new Set(allowedOrigins.map(origin => {
     const url = new URL(origin);
     if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) throw new Error('Expected explicit HTTP(S) origins');
@@ -169,7 +172,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
       const entry=addressState(peer.address);if(!entry)return fail(peer,'RATE_LIMIT',input.requestId);
       if(now-entry.authStart>=limits.authWindowMs){entry.authStart=now;entry.failures=0;}
       const knownResume=input.type==='resume'&&typeof input.token==='string'&&tokens.get(input.token)?.room?.id===input.roomId;
-      if(entry.failures>=limits.authFailures&&!knownResume)return fail(peer,'RATE_LIMIT',input.requestId);
+      if(entry.failures>=Math.min(limits.authFailures,input.type==='join'?limits.joinFailures:limits.authFailures)&&!knownResume)return fail(peer,'RATE_LIMIT',input.requestId);
     }
     if (peer.requests.has(input.requestId)) return fail(peer, 'DUPLICATE_REQUEST', input.requestId);
     if(peer.requests.size>=limits.requests){fail(peer,'RATE_LIMIT',input.requestId);return peer.ws.close(1008,'Request limit');}
@@ -188,14 +191,15 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
     if (peer.room) return fail(peer, 'ALREADY_IN_ROOM', input.requestId);
     if (input.type === 'create') {
       if (rooms.size >= maxRooms) return fail(peer, 'SERVER_FULL', input.requestId);
-      let code; do { code = makeCode(); } while (rooms.has(code));
+      let code;for(let attempt=0;attempt<32;attempt++){const candidate=makeCode(codeRandomBytes);if(!rooms.has(candidate)){code=candidate;break;}}
+      if(!code)return fail(peer,'SERVER_FULL',input.requestId);
       const room = { id: randomUUID(), code, members: new Map(), phase:'preparing', battle:null };
       peer.seat = 'host'; peer.room = room; room.members.set(peer.seat, peer); rooms.set(code, room);
       publish(room, 'created', peer.seat);catalogFor(peer);credential(peer); return;
     }
     if (typeof input.code !== 'string' || input.code.length > 32) return authFail(peer, 'INVALID_CODE', input.requestId);
-    const code = input.code.trim().replace(/[\s-]/g, '').toUpperCase();
-    if (!/^[A-HJ-NP-Z2-9]{16}$/.test(code)) return authFail(peer, 'INVALID_CODE', input.requestId);
+    const code = input.code.trim().toUpperCase();
+    if (!/^[A-HJ-NP-Z2-9]{4}$/.test(code)) return authFail(peer, 'INVALID_CODE', input.requestId);
     const room = rooms.get(code);
     if (!room) return authFail(peer, 'ROOM_NOT_FOUND', input.requestId);
     if(room.phase!=='preparing')return fail(peer,'ROOM_CLOSED',input.requestId);
@@ -205,10 +209,12 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
   }
   function abortRoom(room){if(!room?.battle)return;room.battle.flow.abort('SERVER_ERROR');if(room.phase!=='finished'){room.phase='ended';room.battle=null;for(const member of room.members.values())invalidate(member);retainTerminal(room);}publish(room,'battle_stopped');}
   server.on('upgrade', (req, socket, head) => {
-    if (req.url !== '/ws' || !origins.has(req.headers.origin) || wss.clients.size >= maxConnections) {
+    if (req.url !== ONLINE_CONFIG.localServer.path || !origins.has(req.headers.origin) || wss.clients.size >= maxConnections) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
     }
-    const address=req.socket.remoteAddress,entry=addressState(address);
+    const address=clientAddress(req);
+    if(!address){socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');return;}
+    const entry=addressState(address);
     if(!entry){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return;}
     if(clock.now()-entry.upgradeStart>=limits.windowMs){entry.upgradeStart=clock.now();entry.upgrades=0;}
     if(++entry.upgrades>limits.upgradesPerWindow||[...peers.values()].filter(p=>p.address===address).length>=limits.connectionsPerAddress){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return;}
@@ -233,7 +239,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
   return {
     address: () => server.address(),
     inspect: () => ({ rooms: rooms.size, connections: peers.size, battles:[...rooms.values()].filter(r=>r.battle).length }),
-    listen(port = 8787, host = '127.0.0.1') { return new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, () => { server.removeListener('error', reject); done(server.address()); }); }); },
+    listen(port = ONLINE_CONFIG.localServer.port, host = ONLINE_CONFIG.localServer.host) { return new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, () => { server.removeListener('error', reject); done(server.address()); }); }); },
     async close() {
       closing=true;clock.clearInterval(heartbeat);
       for(const room of rooms.values())releaseRoom(room);addresses.clear();
@@ -243,8 +249,9 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
   };
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const app = createRoomServer({ reconnectGraceMs:Number(process.env.GO_RECONNECT_GRACE_MS||DEFAULT_RECONNECT_GRACE_MS), allowedOrigins: process.env.GO_ALLOWED_ORIGINS ? process.env.GO_ALLOWED_ORIGINS.split(',').map(s=>s.trim()) : DEFAULT_ORIGINS });
-  const address = await app.listen(Number(process.env.PORT || 8787), process.env.HOST || '127.0.0.1');
+  const config=loadRuntimeConfig();
+  const app=createRoomServer(config);
+  const address=await app.listen(config.port,config.host);
   console.log(`GENE ORDER room server listening on ${address.address}:${address.port}`);
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => app.close().then(()=>process.exit(0)));
 }

@@ -1,0 +1,25 @@
+# Preparation only: do not create a service until the user approves deployment.
+services:
+  - type: web
+    name: gene-order-online
+    runtime: node
+    plan: 0.5c-512mb
+    region: singapore
+    numInstances: 1
+    autoDeployTrigger: 'off'
+    buildCommand: npx --yes pnpm@11.25.0 --dir server install --frozen-lockfile --prod
+    startCommand: node server/room-server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: '24'
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: GO_ALLOWED_ORIGINS
+        sync: false
+      - key: GO_RECONNECT_GRACE_MS
+        value: '60000'
+      - key: GO_TRUSTED_PROXY_CIDRS
+        value: ''

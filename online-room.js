@@ -1,9 +1,10 @@
+import {connectionTarget} from './online-config.mjs';
 import {loadLocalDataVersion} from './online-data.mjs';
 import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-view.mjs?phase=5a';
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const errors = { INVALID_MESSAGE:'入力が正しくありません。', INVALID_CODE:'合言葉は英数字16文字です。', ROOM_NOT_FOUND:'その合言葉の部屋はありません。', ROOM_FULL:'部屋は満員です。', ALREADY_IN_ROOM:'先に現在の部屋を退出してください。', NOT_IN_ROOM:'部屋に参加していません。', SERVER_FULL:'サーバーが混み合っています。', RATE_LIMIT:'操作が多すぎます。少し待って再接続してください。', DUPLICATE_REQUEST:'同じ操作を重複して送信できません。', INVALID_TEAM:'3体と先発を正しく指定してください。', DATA_MISMATCH:'CSVのバージョンが一致しません。ページとサーバーのデータを確認してください。', BATTLE_STARTED:'戦闘開始後は編成・準備状態を変更できません。', ROOM_CLOSED:'この部屋は戦闘開始済みです。', BATTLE_INIT_FAILED:'戦闘初期化に失敗しました。', ILLEGAL_ACTION:'その行動は現在選択できません。', WRONG_TURN:'ターンが一致しません。', STALE_REVISION:'古い入力は受け付けられません。', ACTION_LOCKED:'このターンの行動は確定済みです。', WRONG_PHASE:'現在は入力を受け付けていません。', BATTLE_FINISHED:'この戦闘は終了しています。', ILLEGAL_REPLACEMENT:'その交代先は選択できません。', WRONG_BATTLE:'対戦IDが一致しません。', NOT_IN_BATTLE:'対戦を開始していません。', DUPLICATE_ACK:'演出完了は通知済みです。',SERVER_ERROR:'通信サーバーでエラーが発生したため対戦を停止しました。',BATTLE_PAUSED:'接続の復帰を待っています。',INVALID_TOKEN:'再接続の本人確認に失敗しました。',RECONNECT_EXPIRED:'再接続の猶予時間が終了しました。' };
+  const errors = { INVALID_MESSAGE:'入力が正しくありません。', INVALID_CODE:'合言葉は英数字4文字です。', ROOM_NOT_FOUND:'その合言葉の部屋はありません。', ROOM_FULL:'部屋は満員です。', ALREADY_IN_ROOM:'先に現在の部屋を退出してください。', NOT_IN_ROOM:'部屋に参加していません。', SERVER_FULL:'サーバーが混み合っています。', RATE_LIMIT:'操作が多すぎます。少し待って再接続してください。', DUPLICATE_REQUEST:'同じ操作を重複して送信できません。', INVALID_TEAM:'3体と先発を正しく指定してください。', DATA_MISMATCH:'CSVのバージョンが一致しません。ページとサーバーのデータを確認してください。', BATTLE_STARTED:'戦闘開始後は編成・準備状態を変更できません。', ROOM_CLOSED:'この部屋は戦闘開始済みです。', BATTLE_INIT_FAILED:'戦闘初期化に失敗しました。', ILLEGAL_ACTION:'その行動は現在選択できません。', WRONG_TURN:'ターンが一致しません。', STALE_REVISION:'古い入力は受け付けられません。', ACTION_LOCKED:'このターンの行動は確定済みです。', WRONG_PHASE:'現在は入力を受け付けていません。', BATTLE_FINISHED:'この戦闘は終了しています。', ILLEGAL_REPLACEMENT:'その交代先は選択できません。', WRONG_BATTLE:'対戦IDが一致しません。', NOT_IN_BATTLE:'対戦を開始していません。', DUPLICATE_ACK:'演出完了は通知済みです。',SERVER_ERROR:'通信サーバーでエラーが発生したため対戦を停止しました。',BATTLE_PAUSED:'接続の復帰を待っています。',INVALID_TOKEN:'再接続の本人確認に失敗しました。',RECONNECT_EXPIRED:'再接続の猶予時間が終了しました。' };
   let socket = null, connecting = null, inRoom = false, sequence = 0, pending = false, responseTimer;
   let catalog=null,roomState=null,team=[],lead=null,localVersion=null,battleId=null,battleUI=null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -48,11 +49,14 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
     controls();
   }
   loadLocalDataVersion().then(version=>{localVersion=version;controls();}).catch(error=>{$('online-data-status').textContent=error.message;});
-  const local = ['127.0.0.1','localhost','[::1]'].includes(location.hostname);
-  $('online-endpoint').value = local ? 'ws://127.0.0.1:8787/ws' : '';
+  const automatic=connectionTarget(location);
+  $('online-endpoint').value=automatic.url;
+  $('online-connection').textContent=automatic.message;
   function controls() {
-    $('online-create').disabled = inRoom || pending;
-    $('online-join').disabled = inRoom || pending;
+    const configured=!!connectionTarget(location,$('online-endpoint').value).url;
+    $('online-create').disabled = inRoom || pending || !configured;
+    $('online-join').disabled = inRoom || pending || !configured;
+    $('online-copy-code').disabled=!inRoom;
     $('online-join-code').disabled = inRoom || pending;
     $('online-endpoint').disabled = inRoom || pending;
     $('online-leave').disabled = !inRoom || pending;
@@ -74,8 +78,8 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
   function resetRoom() { clearResume();mountGeneration++;  battleUI?.dispose();battleUI=null;inRoom = false;roomState=null;team=[];lead=null;battleId=null;$('online-battle').replaceChildren();$('online-battle').hidden=true;$('online-lobby').hidden=false; $('online-code').textContent = ''; $('online-self').textContent = ''; $('online-peer').textContent = ''; }
   async function connect() {
     if (connecting) return connecting;
-    let url; try { url = new URL($('online-endpoint').value); } catch { throw Error('通信サーバーURLを設定してください。'); }
-    if (!['ws:','wss:'].includes(url.protocol) || url.pathname !== '/ws' || url.username || url.password || url.search || url.hash || (location.protocol === 'https:' && url.protocol !== 'wss:')) throw Error('接続先を設定してください。HTTPSの画面ではwss://が必要です。');
+    const target=connectionTarget(location,$('online-endpoint').value);if(!target.url)throw Error(target.message);
+    const url=new URL(target.url);
     if (socket?.readyState === WebSocket.OPEN && socket.url === url.href) return socket;
     if (socket) { const previous = socket; socket = null; previous.close(); }
     connecting = new Promise((done,reject) => {
@@ -84,7 +88,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
       $('online-connection').textContent = '接続中…';
       ws.onopen = () => { opened = true; clearTimeout(timeout); $('online-connection').textContent = '接続済み'; done(ws); };
       ws.onerror = () => { if (socket !== ws) return; $('online-error').textContent = '通信サーバーに接続できません。接続先と起動状態を確認してください。'; };
-      ws.onclose = event => { clearTimeout(timeout); if (socket !== ws) return; socket = null; connecting = null;if(event.reason==='Connection replaced'){clearResume();battleUI?.pause('別の接続で復帰したため、この接続を停止しました。');finish();return;} const wasInRoom = inRoom;if(resumeInfo?.active){networkPaused=true;pending=false;clearTimeout(responseTimer);retryResume();if(!opened)reject(Error('通信サーバーに接続できません。'));return;} resetRoom(); finish(); $('online-connection').textContent = '切断されました'; if (wasInRoom) notice('接続が切れたため部屋から退出しました。'); if (!opened) reject(Error('通信サーバーに接続できません。')); };
+      ws.onclose = event => { clearTimeout(timeout); if (socket !== ws) return; socket = null; connecting = null;if(event.reason==='Connection replaced'){clearResume();battleUI?.pause('別の接続で復帰したため、この接続を停止しました。');finish();return;} const wasInRoom = inRoom;if(resumeInfo?.active){networkPaused=true;pending=false;clearTimeout(responseTimer);retryResume();if(!opened)reject(Error('通信サーバーに接続できません。ローカルでは通信サーバーが起動しているか確認してください。'));return;} resetRoom(); finish(); $('online-connection').textContent = '切断されました'; if (wasInRoom) notice('接続が切れたため部屋から退出しました。'); if (!opened) reject(Error('通信サーバーに接続できません。')); };
       ws.onmessage = event => {
         if (socket !== ws) return;
         let data; try { data = JSON.parse(event.data); } catch { return; }
@@ -105,9 +109,9 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
         if(data.type==='room_expired'){const result={win:'勝利',lose:'敗北',draw:'引き分け'}[data.result];resetRoom();notice('終了済みルームの保存期間が終了しました。'+(result?'対戦結果：'+result+'。':''));finish();}
         if (data.type === 'left') { resetRoom(); notice('部屋を退出しました。'); finish(); }
         if (data.type === 'room') {
-          if (typeof data.code !== 'string' || !/^[A-HJ-NP-Z2-9]{16}$/.test(data.code) || !['host','guest'].includes(data.you) || typeof data.members?.host !== 'boolean' || typeof data.members?.guest !== 'boolean') return;
+          if (typeof data.code !== 'string' || !/^[A-HJ-NP-Z2-9]{4}$/.test(data.code) || !['host','guest'].includes(data.you) || typeof data.members?.host !== 'boolean' || typeof data.members?.guest !== 'boolean') return;
           const first = !inRoom; inRoom = true;roomState=data;team=[...(data.ownTeam?.ids||[])];lead=data.ownTeam?.lead||null;
-          $('online-code').textContent = data.code.match(/.{1,4}/g).join('-');
+          $('online-code').textContent = data.code;
           $('online-self').textContent = '自分：参加中（' + (data.you === 'host' ? 'ホスト' : 'ゲスト') + '）';
           $('online-peer').textContent = data.members[data.you === 'host' ? 'guest' : 'host'] ? '相手：参加中' : '相手：入室待ち';
           if (first) notice(data.event === 'created' ? '部屋を作成しました。合言葉を相手に伝えてください。' : '部屋に参加しました。');
@@ -124,8 +128,8 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
   async function command(type,extra={}) {
     if (pending) return;
     $('online-error').textContent = '';
-    const code = $('online-join-code').value.trim().replace(/[\s-]/g,'').toUpperCase();
-    if (type === 'join' && !/^[A-HJ-NP-Z2-9]{16}$/.test(code)) { $('online-error').textContent = errors.INVALID_CODE; return; }
+    const code = $('online-join-code').value.trim().toUpperCase();
+    if (type === 'join' && !/^[A-HJ-NP-Z2-9]{4}$/.test(code)) { $('online-error').textContent = errors.INVALID_CODE; return; }
     pending = true; controls();
     try {
       const ws = await connect();
@@ -133,6 +137,8 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
       responseTimer = setTimeout(() => { $('online-error').textContent = '応答がありません。再接続してください。'; socket?.close(); finish(); },8000);
     } catch(error) { $('online-error').textContent = error.message; finish(); }
   }
+  $('online-endpoint').oninput=()=>{controls();if(!inRoom)$('online-connection').textContent=connectionTarget(location,$('online-endpoint').value).message;};
+  $('online-copy-code').onclick=async()=>{try{await navigator.clipboard.writeText($('online-code').textContent);notice('合言葉をコピーしました。');}catch{notice('コピーできませんでした。表示された4文字を選択してコピーしてください。');}};
   $('online-create').onclick = () => command('create');
   $('online-join-form').onsubmit = event => { event.preventDefault(); command('join'); };
   $('online-leave').onclick = () => command('leave');

@@ -29,3 +29,5 @@
 .online-details { max-width: min(92vw,480px); border: 4px solid #111; background: #fff; color: #111; }
 .online-details::backdrop { background: #0009; }
 .online-detail-grades { padding: 8px 14px; background: #111; color: #fff; }
+
+.online-panel #online-code { font-size: 1.6em; user-select: all; }

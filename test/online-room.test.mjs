@@ -24,16 +24,16 @@ async function create(c){c.send('create');const state=await room(c);c.catalog=aw
 
 test('create and join notify both peers; third participant cannot enter',async t=>{
   const f=await fixture(t),a=await f.client(),b=await f.client(),c=await f.client();
-  const created=await create(a);assert.match(created.code,/^[A-HJ-NP-Z2-9]{16}$/);assert.equal(created.you,'host');assert.deepEqual(created.members,{host:true,guest:false});
+  const created=await create(a);assert.match(created.code,/^[A-HJ-NP-Z2-9]{4}$/);assert.equal(created.you,'host');assert.deepEqual(created.members,{host:true,guest:false});
   b.send('join',{code:created.code});const [host,guest]=await Promise.all([room(a),room(b)]);
   assert.equal(host.roomId,guest.roomId);assert.equal(guest.you,'guest');assert.deepEqual(host.members,{host:true,guest:true});
   c.send('join',{code:created.code});assert.equal((await error(c)).code,'ROOM_FULL');assert.equal(f.app.inspect().rooms,1);
 });
 
 test('invalid and unknown codes fail, including forged room or player fields',async t=>{
-  const f=await fixture(t),a=await f.client();
+  const f=await fixture(t,{limits:{joinFailures:10}}),a=await f.client();
   for(const code of ['',null,42,'A'.repeat(100),'not-a-room']){a.send('join',{code});assert.equal((await error(a)).code,'INVALID_CODE');}
-  a.send('join',{code:'A'.repeat(16)});assert.equal((await error(a)).code,'ROOM_NOT_FOUND');
+  a.send('join',{code:'A'.repeat(4)});assert.equal((await error(a)).code,'ROOM_NOT_FOUND');
   a.send('create',{side:'host',roomId:'forged'});assert.equal((await error(a)).code,'INVALID_MESSAGE');assert.equal(f.app.inspect().rooms,0);
 });
 

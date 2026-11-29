@@ -5,9 +5,9 @@
 <p id="online-connection" role="status">未接続</p>
 <details><summary>接続先の設定</summary><label for="online-endpoint">通信サーバーURL</label><input id="online-endpoint" type="url" placeholder="wss://通信サーバー/ws" autocomplete="off"><p>ローカル確認では ws://127.0.0.1:8787/ws を使用します。</p></details>
 <div class="setup-actions"><button id="online-create" class="primary-button" type="button">部屋を作る</button></div>
-<form id="online-join-form"><label for="online-join-code">合言葉で参加</label><input id="online-join-code" maxlength="32" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="16文字の合言葉"><button id="online-join" class="primary-button" type="submit">参加する</button></form>
-<section id="online-room" hidden aria-label="参加中の部屋"><p>合言葉：<strong id="online-code"></strong></p><p id="online-self"></p><p id="online-peer"></p><button id="online-leave" class="small-button" type="button">部屋を退出</button></section>
+<form id="online-join-form"><label for="online-join-code">合言葉で参加</label><input id="online-join-code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="4文字の合言葉"><button id="online-join" class="primary-button" type="submit">参加する</button></form>
+<section id="online-room" hidden aria-label="参加中の部屋"><p>合言葉：<strong id="online-code"></strong> <button id="online-copy-code" class="small-button" type="button" disabled>コピー</button></p><p id="online-self"></p><p id="online-peer"></p><button id="online-leave" class="small-button" type="button">部屋を退出</button></section>
 <section id="online-setup" hidden><h2>自分チーム</h2><p id="online-data-status" role="status">正式CSVを確認中…</p><div id="online-selected" class="selected-slots"></div><p id="online-ready-status" role="status"></p><button id="online-ready" class="primary-button" type="button" disabled>準備完了</button><h3>GENE</h3><div id="online-roster" class="roster-grid"></div></section>
 <p id="online-error" role="alert"></p><ul id="online-notices" aria-live="polite"></ul>
 <p><a class="small-button" href="./index.html">タイトルへ戻る</a></p>
-</section></main><div id="go-app" data-go-sprite-sizing="native-pc"><main class="app-shell" id="online-battle" hidden></main></div><script type="module" src="./online-room.js?phase=5b"></script></body></html>
+</section></main><div id="go-app" data-go-sprite-sizing="native-pc"><main class="app-shell" id="online-battle" hidden></main></div><script type="module" src="./online-room.js?phase=easy-room"></script></body></html>
