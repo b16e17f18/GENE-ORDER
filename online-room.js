@@ -3,7 +3,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const errors = { INVALID_MESSAGE:'入力が正しくありません。', INVALID_CODE:'合言葉は英数字16文字です。', ROOM_NOT_FOUND:'その合言葉の部屋はありません。', ROOM_FULL:'部屋は満員です。', ALREADY_IN_ROOM:'先に現在の部屋を退出してください。', NOT_IN_ROOM:'部屋に参加していません。', SERVER_FULL:'サーバーが混み合っています。', RATE_LIMIT:'操作が多すぎます。少し待って再接続してください。', DUPLICATE_REQUEST:'同じ操作を重複して送信できません。', INVALID_TEAM:'3体と先発を正しく指定してください。', DATA_MISMATCH:'CSVのバージョンが一致しません。ページとサーバーのデータを確認してください。', BATTLE_STARTED:'戦闘開始後は編成・準備状態を変更できません。', ROOM_CLOSED:'この部屋は戦闘開始済みです。', BATTLE_INIT_FAILED:'戦闘初期化に失敗しました。', ILLEGAL_ACTION:'その行動は現在選択できません。', WRONG_TURN:'ターンが一致しません。', STALE_REVISION:'古い入力は受け付けられません。', ACTION_LOCKED:'このターンの行動は確定済みです。', WRONG_PHASE:'現在は入力を受け付けていません。', BATTLE_FINISHED:'この戦闘は終了しています。', ILLEGAL_REPLACEMENT:'その交代先は選択できません。', WRONG_BATTLE:'対戦IDが一致しません。', NOT_IN_BATTLE:'対戦を開始していません。', DUPLICATE_ACK:'演出完了は通知済みです。',BATTLE_PAUSED:'接続の復帰を待っています。',INVALID_TOKEN:'再接続の本人確認に失敗しました。',RECONNECT_EXPIRED:'再接続の猶予時間が終了しました。' };
+  const errors = { INVALID_MESSAGE:'入力が正しくありません。', INVALID_CODE:'合言葉は英数字16文字です。', ROOM_NOT_FOUND:'その合言葉の部屋はありません。', ROOM_FULL:'部屋は満員です。', ALREADY_IN_ROOM:'先に現在の部屋を退出してください。', NOT_IN_ROOM:'部屋に参加していません。', SERVER_FULL:'サーバーが混み合っています。', RATE_LIMIT:'操作が多すぎます。少し待って再接続してください。', DUPLICATE_REQUEST:'同じ操作を重複して送信できません。', INVALID_TEAM:'3体と先発を正しく指定してください。', DATA_MISMATCH:'CSVのバージョンが一致しません。ページとサーバーのデータを確認してください。', BATTLE_STARTED:'戦闘開始後は編成・準備状態を変更できません。', ROOM_CLOSED:'この部屋は戦闘開始済みです。', BATTLE_INIT_FAILED:'戦闘初期化に失敗しました。', ILLEGAL_ACTION:'その行動は現在選択できません。', WRONG_TURN:'ターンが一致しません。', STALE_REVISION:'古い入力は受け付けられません。', ACTION_LOCKED:'このターンの行動は確定済みです。', WRONG_PHASE:'現在は入力を受け付けていません。', BATTLE_FINISHED:'この戦闘は終了しています。', ILLEGAL_REPLACEMENT:'その交代先は選択できません。', WRONG_BATTLE:'対戦IDが一致しません。', NOT_IN_BATTLE:'対戦を開始していません。', DUPLICATE_ACK:'演出完了は通知済みです。',SERVER_ERROR:'通信サーバーでエラーが発生したため対戦を停止しました。',BATTLE_PAUSED:'接続の復帰を待っています。',INVALID_TOKEN:'再接続の本人確認に失敗しました。',RECONNECT_EXPIRED:'再接続の猶予時間が終了しました。' };
   let socket = null, connecting = null, inRoom = false, sequence = 0, pending = false, responseTimer;
   let catalog=null,roomState=null,team=[],lead=null,localVersion=null,battleId=null,battleUI=null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -102,6 +102,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
           void mountBattle(data).catch(error=>{$('online-error').textContent=error.message;finish();});
         }
         if (data.type === 'error') { if(['INVALID_TOKEN','RECONNECT_EXPIRED'].includes(data.code)){clearResume();resetRoom();} const text=errors[data.code] || data.code; $('online-error').textContent=text;battleUI?.error(text);finish(); }
+        if(data.type==='room_expired'){const result={win:'勝利',lose:'敗北',draw:'引き分け'}[data.result];resetRoom();notice('終了済みルームの保存期間が終了しました。'+(result?'対戦結果：'+result+'。':''));finish();}
         if (data.type === 'left') { resetRoom(); notice('部屋を退出しました。'); finish(); }
         if (data.type === 'room') {
           if (typeof data.code !== 'string' || !/^[A-HJ-NP-Z2-9]{16}$/.test(data.code) || !['host','guest'].includes(data.you) || typeof data.members?.host !== 'boolean' || typeof data.members?.guest !== 'boolean') return;

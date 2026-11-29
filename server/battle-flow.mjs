@@ -1,7 +1,7 @@
 // Owns network turn gates, not combat rules. Every mutation runs through the adapter.
 export class BattleFlow {
-  constructor(adapter,session,id,emit,onFinish=()=>{}) {
-    Object.assign(this,{adapter,session,id,emit,onFinish,phase:'playback',revision:0});
+  constructor(adapter,session,id,emit,onFinish=()=>{},onAbort=()=>{}) {
+    Object.assign(this,{adapter,session,id,emit,onFinish,onAbort,phase:'playback',revision:0});
     this.selected=new Map();this.acks=new Set();this.held={player:[],enemy:[]};this.paused=false;
     this.visible=Object.fromEntries(['player','enemy'].map(side=>[side,adapter.initialView(session,side)]));
   }
@@ -76,5 +76,6 @@ export class BattleFlow {
     if(this.session.battle.winner){this.finish();return;}
     this.phase='aborted';this.selected.clear();this.held={player:[],enemy:[]};
     for(const side of ['player','enemy'])this.emit(side,this.packet('battle_stopped',{reason}));
+    this.acks.clear();this.onAbort(reason);
   }
 }

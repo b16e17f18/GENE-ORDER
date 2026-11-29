@@ -9,33 +9,60 @@ import { BattleFlow } from './battle-flow.mjs';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const DEFAULT_RECONNECT_GRACE_MS = 60000;
+export const DEFAULT_LIMITS=Object.freeze({messageBytes:4096,bufferedBytes:2097152,windowMs:10000,lobbyMessages:30,battleMessages:240,invalidMessages:8,requests:4096,connectionsPerAddress:20,upgradesPerWindow:30,authWindowMs:60000,authFailures:10,trackedAddresses:1024,terminalRetentionMs:300000});
+const SYSTEM_CLOCK={now:()=>Date.now(),setTimeout:(fn,ms)=>setTimeout(fn,ms),clearTimeout:id=>clearTimeout(id),setInterval:(fn,ms)=>setInterval(fn,ms),clearInterval:id=>clearInterval(id)};
+const FLOW_ERRORS=new Set(['WRONG_BATTLE','BATTLE_FINISHED','STALE_REVISION','WRONG_PHASE','DUPLICATE_ACK','WRONG_TURN','ACTION_LOCKED','ILLEGAL_ACTION','ILLEGAL_REPLACEMENT','BATTLE_PAUSED']);
 export const DEFAULT_ORIGINS = ['http://127.0.0.1:8000', 'http://localhost:8000'];
 const makeCode = () => Array.from(randomBytes(16), n => ALPHABET[n & 31]).join('');
-export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs = 30000, reconnectGraceMs = DEFAULT_RECONNECT_GRACE_MS, maxConnections = 100, maxRooms = 100, battleAdapter = loadBattleAdapter() } = {}) {
-  if(!Number.isSafeInteger(reconnectGraceMs)||reconnectGraceMs<1)throw Error('Invalid reconnect grace');
+export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs = 30000, reconnectGraceMs = DEFAULT_RECONNECT_GRACE_MS, maxConnections = 100, maxRooms = 100, limits: limitOverrides = {}, clock = SYSTEM_CLOCK, battleAdapter = loadBattleAdapter() } = {}) {
+  if(!Number.isSafeInteger(reconnectGraceMs)||reconnectGraceMs<1||reconnectGraceMs>2147483647)throw Error('Invalid reconnect grace');
+  if(Object.keys(limitOverrides).some(key=>!Object.hasOwn(DEFAULT_LIMITS,key)))throw Error('Unknown transport limit');
+  const limits={...DEFAULT_LIMITS,...limitOverrides};
+  if(![maxConnections,maxRooms,heartbeatMs,...Object.values(limits)].every(n=>Number.isSafeInteger(n)&&n>0&&n<=2147483647))throw Error('Invalid transport limit');
+  if(!Object.keys(SYSTEM_CLOCK).every(key=>typeof clock[key]==='function'))throw Error('Invalid server clock');
   const origins = new Set(allowedOrigins.map(origin => {
     const url = new URL(origin);
     if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) throw new Error('Expected explicit HTTP(S) origins');
     return origin;
   }));
-  const rooms = new Map(), peers = new Map(), tokens = new Map();
+  const rooms = new Map(), peers = new Map(), tokens = new Map(), addresses=new Map();
   let closing=false;
   const server = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/health') res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end('{"status":"ok","protocol":1}');
     else res.writeHead(404).end();
   });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: limits.messageBytes, perMessageDeflate: false });
   function send(peer, payload) {
     if (!peer.ws || peer.revoked || peer.ws.readyState !== WebSocket.OPEN) return;
-    if (peer.ws.bufferedAmount > 2097152) return peer.ws.terminate();
+    if (peer.ws.bufferedAmount > limits.bufferedBytes) return peer.ws.terminate();
     peer.ws.send(JSON.stringify({ protocol: 1, ...payload }));
   }
-  function fail(peer, code, requestId) { send(peer, { type: 'error', code, ...(requestId ? { requestId } : {}) }); }
+  function addressState(address){
+    const now=clock.now();for(const [key,value] of addresses)if(value.expires<=now)addresses.delete(key);
+    if(!addresses.has(address)){if(addresses.size>=limits.trackedAddresses)return null;addresses.set(address,{upgradeStart:now,upgrades:0,authStart:now,failures:0,expires:now+Math.max(limits.windowMs,limits.authWindowMs)});}
+    const entry=addresses.get(address);entry.expires=now+Math.max(limits.windowMs,limits.authWindowMs);return entry;
+  }
+  function fail(peer, code, requestId) {
+    if(code==='INVALID_MESSAGE'){
+      if(++peer.invalid>=limits.invalidMessages){send(peer,{type:'error',code:'RATE_LIMIT'});peer.ws?.close(1008,'Invalid input limit');return;}
+    }
+    send(peer, { type: 'error', code, ...(requestId ? { requestId } : {}) }); }
+  function authFail(peer,code,requestId){const entry=addressState(peer.address);if(entry){if(clock.now()-entry.authStart>=limits.authWindowMs){entry.authStart=clock.now();entry.failures=0;}entry.failures++;}return fail(peer,code,requestId);}
+  function releaseRoom(room){
+    clock.clearTimeout(room.cleanupTimer);room.cleanupTimer=null;
+    for(const member of room.members.values()){invalidate(member);member.room=null;member.seat=null;member.team=[];member.ready=false;}
+    room.members.clear();room.battle=null;rooms.delete(room.code);
+  }
+  function retainTerminal(room){
+    if(room.cleanupTimer!=null)return;
+    room.cleanupTimer=clock.setTimeout(()=>{for(const member of room.members.values())send(member,{type:'room_expired',...(room.battle?.flow.phase==='finished'?{result:room.battle.flow.outcome(member.seat==='host'?'player':'enemy')}:{})});releaseRoom(room);},limits.terminalRetentionMs);
+    room.cleanupTimer?.unref?.();
+  }
   function publish(room, event, seat, reason) {
     const members = { host: room.members.has('host'), guest: room.members.has('guest') };
     for (const peer of room.members.values()) send(peer, { type: 'room', roomId: room.id, code: room.code, you: peer.seat, members, event, seat, phase:room.phase, ready:{host:!!room.members.get('host')?.ready,guest:!!room.members.get('guest')?.ready}, ownTeam:{ids:[...peer.team],lead:peer.lead}, ...(reason ? { reason } : {}) });
   }
-  function invalidate(peer) {clearTimeout(peer.expiryTimer);if(peer.token)tokens.delete(peer.token);peer.token=null;}
+  function invalidate(peer) {clock.clearTimeout(peer.expiryTimer);if(peer.token)tokens.delete(peer.token);peer.token=null;peer.expiryTimer=null;}
   function credential(peer) {
     peer.token=randomBytes(32).toString('base64url');tokens.set(peer.token,peer);
     send(peer,{type:'resume_token',token:peer.token,roomId:peer.room.id,reconnectGraceMs});
@@ -51,17 +78,17 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
   function suspend(peer) {
     const room=peer.room;if(!room)return;
     if(!['battle','finished'].includes(room.phase))return depart(peer,'disconnect');
-    peer.ws=null;peer.deadline=Date.now()+reconnectGraceMs;
-    peer.expiryTimer=setTimeout(()=>{if(peer.room===room&&!peer.ws)depart(peer,'reconnect_timeout');},reconnectGraceMs);
-    peer.expiryTimer.unref();pauseNotice(room);
+    peer.ws=null;clock.clearTimeout(peer.expiryTimer);peer.deadline=clock.now()+reconnectGraceMs;
+    peer.expiryTimer=clock.setTimeout(()=>{if(peer.room===room&&!peer.ws)depart(peer,'reconnect_timeout');},reconnectGraceMs);
+    peer.expiryTimer?.unref?.();pauseNotice(room);
   }
   function resume(peer,input) {
     if(peer.room)return fail(peer,'ALREADY_IN_ROOM',input.requestId);
-    if(typeof input.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(input.token)||typeof input.roomId!=='string')return fail(peer,'INVALID_TOKEN',input.requestId);
+    if(typeof input.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(input.token)||typeof input.roomId!=='string')return authFail(peer,'INVALID_TOKEN',input.requestId);
     const old=tokens.get(input.token),room=old?.room;
-    if(!old||!room||room.id!==input.roomId||!['battle','finished'].includes(room.phase))return fail(peer,'INVALID_TOKEN',input.requestId);
-    if(old.deadline&&Date.now()>=old.deadline){depart(old,'reconnect_timeout');return fail(peer,'RECONNECT_EXPIRED',input.requestId);}
-    clearTimeout(old.expiryTimer);
+    if(!old||!room||room.id!==input.roomId||!['battle','finished'].includes(room.phase))return authFail(peer,'INVALID_TOKEN',input.requestId);
+    if(old.deadline&&clock.now()>=old.deadline){depart(old,'reconnect_timeout');return fail(peer,'RECONNECT_EXPIRED',input.requestId);}
+    clock.clearTimeout(old.expiryTimer);
     const oldSocket=old.ws;
     Object.assign(peer,{room,seat:old.seat,team:old.team,lead:old.lead,ready:old.ready,dataVersion:old.dataVersion,token:old.token,deadline:null});
     room.members.set(peer.seat,peer);tokens.set(peer.token,peer);
@@ -82,7 +109,8 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
     for (const member of room.members.values()) member.ready = false;
     if (room.phase === 'battle') {room.battle?.flow.abort(reason);if(room.phase!=='finished')room.phase = 'ended';}
     if(room.phase==='ended'||room.phase==='finished')for(const [otherSeat,member] of room.members){invalidate(member);if(!member.ws){room.members.delete(otherSeat);member.room=null;member.seat=null;}}
-    if (!room.members.size) rooms.delete(room.code);
+    if(room.phase==='ended'){room.battle=null;retainTerminal(room);}
+    if (!room.members.size)releaseRoom(room);
     else publish(room, 'peer_left', seat, reason);
   }
   function catalogFor(peer) { send(peer, {type:'catalog',...battleAdapter.lobbyCatalog()}); }
@@ -95,7 +123,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
       const player=battleAdapter.validateTeam(host.team,host.lead),enemy=battleAdapter.validateTeam(guest.team,guest.lead);
       const session=battleAdapter.createBattle({player,enemy,seed:randomBytes(4).readUInt32LE(),captureFrames:true});
       const id=randomUUID(),views=[battleAdapter.initialView(session,'player'),battleAdapter.initialView(session,'enemy')];
-      const flow=new BattleFlow(battleAdapter,session,id,(side,payload)=>{const peer=room.members.get(side==='player'?'host':'guest');if(peer)send(peer,payload);},()=>{room.phase='finished';});
+      const flow=new BattleFlow(battleAdapter,session,id,(side,payload)=>{const peer=room.members.get(side==='player'?'host':'guest');if(peer)send(peer,payload);},()=>{room.phase='finished';retainTerminal(room);},reason=>{room.phase='ended';room.battle=null;for(const member of room.members.values())invalidate(member);retainTerminal(room);if(reason==='SERVER_ERROR')publish(room,'battle_stopped');});
       room.battle={id,session,flow};room.phase='battle';
       publish(room,'battle_started');
       for(const [index,peer]of [host,guest].entries())send(peer,{type:'battle_initial',battle_id:id,revision:0,dataVersion:battleAdapter.dataVersion,state:views[index]});
@@ -110,7 +138,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
     if(!room)return fail(peer,'NOT_IN_ROOM',input.requestId);
     if(room.phase!=='preparing')return fail(peer,'BATTLE_STARTED',input.requestId);
     if(input.type==='ready' && typeof input.ready!=='boolean')return fail(peer,'INVALID_MESSAGE',input.requestId);
-    if(input.dataVersion!==battleAdapter.dataVersion){peer.ready=false;publish(room,'ready_changed');return fail(peer,'DATA_MISMATCH',input.requestId);}
+    if(input.dataVersion!==battleAdapter.dataVersion){return fail(peer,'DATA_MISMATCH',input.requestId);}
     if(input.type==='team') {
       try { battleAdapter.validateTeam(input.team,input.lead,{partial:true}); } catch { return fail(peer,'INVALID_TEAM',input.requestId); }
       peer.team=[...input.team];peer.lead=input.lead;peer.ready=false;peer.dataVersion=input.dataVersion;
@@ -123,19 +151,29 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
     publish(room,'ready_changed');startBattle(room);
   }
   function message(peer, bytes, binary) {
-    if(peer.revoked||!peer.ws||peers.get(peer.ws)!==peer)return;
-    const now = Date.now();
-    if (now - peer.window >= 10000) { peer.window = now; peer.messages = 0; }
-    if (++peer.messages > (peer.room?.phase==='battle'?240:30)) { fail(peer, 'RATE_LIMIT'); return peer.ws.close(1008, 'Rate limit'); }
+    if(peer.revoked||!peer.ws||peer.ws.readyState!==WebSocket.OPEN||peers.get(peer.ws)!==peer)return;
+    const now = clock.now();
+    if (now - peer.window >= limits.windowMs) { peer.window = now; peer.messages = 0;peer.invalid=0; }
+    if (++peer.messages > (peer.room?.phase==='battle'?limits.battleMessages:limits.lobbyMessages)) { fail(peer, 'RATE_LIMIT'); return peer.ws.close(1008, 'Rate limit'); }
     let input;
     try { if (binary) throw Error(); input = JSON.parse(bytes.toString()); } catch { return fail(peer, 'INVALID_MESSAGE'); }
     if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.type !== 'string' ||
       typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(input.requestId)) return fail(peer, 'INVALID_MESSAGE');
     const keys = input.type === 'resume'?['type','requestId','roomId','token']:input.type === 'join' ? ['type','requestId','code'] : input.type === 'team' ? ['type','requestId','team','lead','dataVersion'] : input.type === 'ready' ? ['type','requestId','ready','dataVersion'] : input.type==='action'?['type','requestId','battle_id','turn','revision','action']:input.type==='replace'?['type','requestId','battle_id','turn','revision','index']:input.type==='battle_ack'?['type','requestId','battle_id','revision']:['type','requestId'];
     if (!['create','join','leave','team','ready','action','replace','battle_ack','resume'].includes(input.type) || Object.keys(input).some(key => !keys.includes(key))) return fail(peer, 'INVALID_MESSAGE', input.requestId);
+    if(['action','replace','battle_ack'].includes(input.type)&&
+      (typeof input.battle_id!=='string'||input.battle_id.length>64||!Number.isSafeInteger(input.revision)||input.revision<0||
+       (input.type!=='battle_ack'&&(!Number.isSafeInteger(input.turn)||input.turn<1))||
+       (input.type==='replace'&&(!Number.isSafeInteger(input.index)||input.index<0))))return fail(peer,'INVALID_MESSAGE',input.requestId);
+    if(['join','resume'].includes(input.type)){
+      const entry=addressState(peer.address);if(!entry)return fail(peer,'RATE_LIMIT',input.requestId);
+      if(now-entry.authStart>=limits.authWindowMs){entry.authStart=now;entry.failures=0;}
+      const knownResume=input.type==='resume'&&typeof input.token==='string'&&tokens.get(input.token)?.room?.id===input.roomId;
+      if(entry.failures>=limits.authFailures&&!knownResume)return fail(peer,'RATE_LIMIT',input.requestId);
+    }
     if (peer.requests.has(input.requestId)) return fail(peer, 'DUPLICATE_REQUEST', input.requestId);
+    if(peer.requests.size>=limits.requests){fail(peer,'RATE_LIMIT',input.requestId);return peer.ws.close(1008,'Request limit');}
     peer.requests.add(input.requestId);
-    if (peer.requests.size > 64) peer.requests.delete(peer.requests.values().next().value);
     if(input.type==='resume')return resume(peer,input);
     if (input.type === 'leave') {
       if (!peer.room) return fail(peer, 'NOT_IN_ROOM', input.requestId);
@@ -143,7 +181,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
     }
     if(['action','replace','battle_ack'].includes(input.type)){
       if(!peer.room?.battle)return fail(peer,'NOT_IN_BATTLE',input.requestId);
-      try{peer.room.battle.flow.command(peer.seat==='host'?'player':'enemy',input);}catch(error){fail(peer,error.message,input.requestId);}
+      try{peer.room.battle.flow.command(peer.seat==='host'?'player':'enemy',input);}catch(error){const code=FLOW_ERRORS.has(error?.message)?error.message:'SERVER_ERROR';if(code==='SERVER_ERROR')abortRoom(peer.room);fail(peer,code,input.requestId);}
       return;
     }
     if (['team','ready'].includes(input.type))return prepare(peer,input);
@@ -155,45 +193,50 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs
       peer.seat = 'host'; peer.room = room; room.members.set(peer.seat, peer); rooms.set(code, room);
       publish(room, 'created', peer.seat);catalogFor(peer);credential(peer); return;
     }
-    if (typeof input.code !== 'string' || input.code.length > 32) return fail(peer, 'INVALID_CODE', input.requestId);
+    if (typeof input.code !== 'string' || input.code.length > 32) return authFail(peer, 'INVALID_CODE', input.requestId);
     const code = input.code.trim().replace(/[\s-]/g, '').toUpperCase();
-    if (!/^[A-HJ-NP-Z2-9]{16}$/.test(code)) return fail(peer, 'INVALID_CODE', input.requestId);
+    if (!/^[A-HJ-NP-Z2-9]{16}$/.test(code)) return authFail(peer, 'INVALID_CODE', input.requestId);
     const room = rooms.get(code);
-    if (!room) return fail(peer, 'ROOM_NOT_FOUND', input.requestId);
+    if (!room) return authFail(peer, 'ROOM_NOT_FOUND', input.requestId);
     if(room.phase!=='preparing')return fail(peer,'ROOM_CLOSED',input.requestId);
     if (room.members.size >= 2) return fail(peer, 'ROOM_FULL', input.requestId);
     peer.seat = room.members.has('host') ? 'guest' : 'host'; peer.room = room; room.members.set(peer.seat, peer);
     publish(room, 'peer_joined', peer.seat);catalogFor(peer);credential(peer);
   }
+  function abortRoom(room){if(!room?.battle)return;room.battle.flow.abort('SERVER_ERROR');if(room.phase!=='finished'){room.phase='ended';room.battle=null;for(const member of room.members.values())invalidate(member);retainTerminal(room);}publish(room,'battle_stopped');}
   server.on('upgrade', (req, socket, head) => {
     if (req.url !== '/ws' || !origins.has(req.headers.origin) || wss.clients.size >= maxConnections) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
     }
-    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
+    const address=req.socket.remoteAddress,entry=addressState(address);
+    if(!entry){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return;}
+    if(clock.now()-entry.upgradeStart>=limits.windowMs){entry.upgradeStart=clock.now();entry.upgrades=0;}
+    if(++entry.upgrades>limits.upgradesPerWindow||[...peers.values()].filter(p=>p.address===address).length>=limits.connectionsPerAddress){socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');return;}
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws,address));
   });
-  wss.on('connection', ws => {
-    const peer = { ws, id: randomUUID(), room: null, seat: null, requests: new Set(), window: Date.now(), messages: 0, alive: true, team:[],lead:null,ready:false,dataVersion:null };
+  wss.on('connection', (ws,address) => {
+    const peer = { ws, address, invalid:0, id: randomUUID(), room: null, seat: null, requests: new Set(), window: clock.now(), messages: 0, alive: true, team:[],lead:null,ready:false,dataVersion:null };
     peers.set(ws, peer);
     ws.on('pong', () => { peer.alive = true; });
-    ws.on('message', (bytes, binary) => message(peer, bytes, binary));
+    ws.on('message', (bytes, binary) => {try{message(peer,bytes,binary);}catch{abortRoom(peer.room);fail(peer,'SERVER_ERROR');}});
     ws.on('error', () => {}); // 'close' performs the same membership cleanup for transport failures.
     ws.on('close', () => { peers.delete(ws);if(peer.ws===ws&&!peer.revoked){if(closing)depart(peer,'shutdown');else suspend(peer);} });
     send(peer, { type: 'connected', connectionId: peer.id });
   });
-  const heartbeat = setInterval(() => {
+  const heartbeat = clock.setInterval(() => {
     for (const peer of peers.values()) {
       if (!peer.alive) { peer.ws.terminate(); continue; }
       peer.alive = false; peer.ws.ping();
     }
   }, heartbeatMs);
-  heartbeat.unref();
+  heartbeat?.unref?.();
   return {
     address: () => server.address(),
     inspect: () => ({ rooms: rooms.size, connections: peers.size, battles:[...rooms.values()].filter(r=>r.battle).length }),
     listen(port = 8787, host = '127.0.0.1') { return new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, () => { server.removeListener('error', reject); done(server.address()); }); }); },
     async close() {
-      closing=true;clearInterval(heartbeat);
-      for(const room of rooms.values())for(const peer of room.members.values())invalidate(peer);
+      closing=true;clock.clearInterval(heartbeat);
+      for(const room of rooms.values())releaseRoom(room);addresses.clear();
       for (const ws of wss.clients) ws.terminate();
       await Promise.all([new Promise(done => wss.close(done)), new Promise(done => server.listening ? server.close(done) : done())]);
     },

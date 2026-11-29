@@ -420,3 +420,62 @@ node tools/check-online-rooms.cjs
 変更ファイル：server/room-server.mjs、server/battle-flow.mjs、server/package.json、online-room.js、online-battle-view.mjs、online.html、test/online-room.test.mjs、新規test/online-reconnect.test.mjs、tools/check-online-battle.cjs、tools/check-online-rooms.cjs、README.md、本書。main上の未コミット状態で保持し、コミット・Push・マージは行わない。
 
 再開後の実ブラウザ再確認も成功：現在のユーザー編集データを使い、Edge＋Chromeで再接続を挟んだ通常戦11ターン・特殊効果戦16ターンが完走し、双方の勝敗が一致した（.cache/reconnect-current-browser.log）。素材寸法検査の1件は別途残っており、「現在の全検査が成功」とは扱わない。構文検査・git diff --checkは成功、ステージ済み差分はなく、既存戦闘エンジン・AI・アダプター本体は変更していない。
+
+## 第5-B工程：不正入力・通信遅延・期限管理（2026-11-29）
+
+第5-A工程を維持し、通信層だけを補強した。開始時はmainがリモートと一致し、未コミット差分はなかった。途中でユーザーがアニメーション素材・CSVを更新していたため、その編集を保持した。CSV・性能値・戦闘計算・画像・AIには今回の変更を加えていない。
+
+### 実装内容
+
+- 技・EN・交代候補の判定は既存checkActionを使用する。通信層ではbattle_id・turn・revision・indexの型と範囲、操作の許可フィールドを検証する。プレイヤーの陣営は接続の席から決定し、クライアント指定のside／playerId等は拒否する。
+- 確定行動、ターン、フェーズ、両者のACK、接続失効・再接続revisionは既存BattleFlowを再利用する。同じrequestIdを64件後に追い出して再受理する方式を廃止し、接続ごとに上限まで保持する。上限到達時は接続を閉じ、履歴を無制限に増やさない。
+- 不正なデータ版では準備状態を変更せず、送信者へDATA_MISMATCHだけを返す。相手への不要な準備通知も行わない。
+- 通常の検証エラーは固定のエラーコードだけを返す。想定外例外のmessageや内部情報を転送せずSERVER_ERRORへ置き換える。エンジン呼び出し中の内部例外も安全停止と資源解放へ接続し、別ルームへ波及させない。
+- 再接続期限は既定60秒。タイマーの実行が遅れていても、復帰受付時のサーバー時計が期限以上なら拒否する。59,999msでは復帰、60,000msちょうどでは中止となる。勝敗を新設しない。既に確定した結果は維持する。
+- 中止済み対戦の重い戦闘セッションを直ちに解放し、退出用のルームだけ残す。勝敗確定・中止済みルームは5分後にroom_expiredを通知して削除する。確定済み結果がある場合は通知にも結果を含める。画面はルーム画面へ戻り、手動退出も可能。タイマーは二重登録せず、削除・サーバー停止時に解除する。
+
+### 通信制限
+
+数値はserver/room-server.mjsのDEFAULT_LIMITSへ一元化し、createRoomServer({limits:{...}})で設定できる。これは戦闘性能値ではなく通信資源の制限。
+
+| 項目 | 既定値 |
+|---|---|
+| 再接続猶予 | 60秒（既存設定を維持） |
+| 入力サイズ | 4096byte |
+| 出力バッファ | 2MiBを超える接続を切断 |
+| 接続ごとの受信数 | 編成等30件／10秒、戦闘中240件／10秒 |
+| 不正形式の連続送信 | 同じ10秒窓で8件に到達した接続を切断 |
+| requestId保持上限 | 接続ごと4096件、超過時に切断 |
+| 同一接続元の同時接続 | 20接続 |
+| 同一接続元の接続試行 | 30件／10秒 |
+| 合言葉・無効トークンの失敗 | 同一接続元で10件／60秒。その後の試行はRATE_LIMIT |
+| 接続元の追跡上限 | 1024件、期限経過分を遅延削除 |
+| 終了済みルーム保持 | 5分 |
+
+全体の最大接続100・最大ルーム100、Origin明示許可リストは維持する。接続元はソケットのremoteAddressを使い、未検証のX-Forwarded-For等を信用しない。失敗数と接続試行数は接続を張り直しても引き継ぐ。既知の有効な本人用トークンは、同じNAT内の他者の失敗による認証停止だけを回避でき、既存席への正当な復帰を妨げない。メッセージ・接続数制限は引き続き適用する。
+
+Originはブラウザからの不正利用を減らすための検査で、アカウント認証の代替ではない。外部公開時のTLS/WSS・リバースプロキシの信頼範囲・分散攻撃対策・負荷検証は別途必要。トークンをURL・通常ログへ記録しない既存方式を維持した。
+
+### 放置ルームの有効期限案（未採用）
+
+準備中ルームは最後の編成・参加操作から30分で警告後に閉じる案がある。ping/pongだけで期限を更新しない方式が適切。進行中対戦の無入力終了は双方への通知・中止扱い・再接続との優先順位をユーザー確認してから決める。今回は通常の技選択・3体選出・ACK待ちに持ち時間を導入しておらず、行動・勝敗を時間で自動確定しない。既存の最大ルーム数で資源量を制限する。
+
+### 検証
+
+新規test/online-security.test.mjsは24件。実WebSocketと注入可能なサーバー時計で、不正・未習得・EN不足の技、交代・補充、陣営偽装、重複、旧／未来ターン、逆順・遅延した入力とACK、59,999／60,000ms、双方切断、無効資格、接続・サイズ・頻度制限、総当たり、内部例外の秘匿、中止後の退出、勝敗維持、ルームとタイマーの解放を検証する。長い実時間待機は行わない。
+
+関連291件の初回総合確認は290件成功・1件失敗。新規24件はすべて成功。失敗は従来のアニメーション寸法検査で、今回の実行ではmagic_sound02_custom.pngの実幅1442pxに対し、CSVの206×8列＝1648pxだった。前工程報告の1447／1656からユーザー編集が進んでいるが、今回この素材・CSV・寸法検査は修正していない。新規通信処理による失敗とは区別する。
+
+Edge＋Chromeで再接続を挟んだ通常3対3は11ターン、特殊効果戦は16ターンで完走し、両画面の勝敗が一致した。演出中・補充待ち・双方切断からの復帰、へんしん・フォルム・状態異常などを維持した。既存ルーム操作・390px幅・オフライン手動戦闘のターン2進行も成功。外部公開、スマートフォン実機、全自動テスト、大量対戦は今回未実施。
+
+```powershell
+node --test test/online-security.test.mjs
+node --test --test-skip-pattern="1,024 seeded battles|GO AI seeded tournaments" test/online-security.test.mjs test/online-reconnect.test.mjs test/online-battle-flow.test.mjs test/online-room.test.mjs test/online-battle-adapter.test.mjs test/battle.test.mjs test/data.test.mjs
+$env:GO_CHECK_RECONNECT='1'
+node tools/check-online-battle.cjs
+node tools/check-online-rooms.cjs
+```
+
+証跡：.cache/online-5b-security.log、.cache/online-5b-regression.log、.cache/online-5b-browser.log、.cache/online-5b-offline-browser.log。
+変更ファイル：server/room-server.mjs、server/battle-flow.mjs、server/package.json、online-room.js、online.html、test/online-room.test.mjs、新規test/online-security.test.mjs、本書。main上で未コミットとして保持し、コミット・Push・マージは行わない。
+最終再確認も291件中290件成功・既知の素材寸法不一致1件。通信関連の追加失敗はなく、CSV・素材・既存戦闘エンジン・AIの差分はない。

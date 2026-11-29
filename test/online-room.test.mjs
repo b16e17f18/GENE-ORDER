@@ -151,10 +151,10 @@ test('both ready creates one authoritative battle; views invert correctly withou
 test('CSV mismatch rejects team/ready input and cannot start a battle',async t=>{
   const {f,a,b,ids,version}=await prepared(t);
   await update(b,a,b,'ready',{ready:true,dataVersion:version});
-  a.send('team',{team:ids.slice(0,3),lead:ids[0],dataVersion:'0'.repeat(64)});assert.equal((await error(a)).code,'DATA_MISMATCH');await room(a);await room(b);
+  a.send('team',{team:ids.slice(0,3),lead:ids[0],dataVersion:'0'.repeat(64)});assert.equal((await error(a)).code,'DATA_MISMATCH');assert.equal(a.messages.filter(m=>m.type==='room').length,0);assert.equal(b.messages.filter(m=>m.type==='room').length,0);
   await update(a,a,b,'team',{team:ids.slice(0,3),lead:ids[0],dataVersion:version});
   a.send('ready',{ready:true,dataVersion:'wrong'});assert.equal((await error(a)).code,'DATA_MISMATCH');
-  const [host]=await Promise.all([room(a),room(b)]);assert.equal(host.ready.host,false);assert.equal(f.app.inspect().battles,0);
+  assert.equal(a.messages.filter(m=>m.type==='room').length,0);assert.equal(b.messages.filter(m=>m.type==='room').length,0);assert.equal(f.app.inspect().battles,0);
 });
 
 test('disconnect before start clears remaining readiness and does not expose selections',async t=>{
