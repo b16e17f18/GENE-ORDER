@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
+import {publicEvent} from './public-event.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const SCRIPTS = ['data-validation.js', 'passive.js', 'battle-core.js', 'battle-ai.js', 'dialogue-manager.js', 'app.js'];
@@ -45,7 +46,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     parse: parseCsv, rows: rowsFromCsv, lookup: masterIdLookup, validate: validateGeneOrderData,
     character: normalizeCharacter, skill: normalizeSkill, effect: normalizeEffect,
     battleEffect: normalizeBattleEffect, power: normalizePowerRule, form: geneOrderFormData.normalize,
-    passives: geneOrderPassives, statuses: geneOrderStatusIds })`, context);
+    passives: geneOrderPassives, statuses: geneOrderStatusIds, grade: goStatRank, imageCandidates: characterImageCandidates, animation: normalizeGoMoveAnimation })`, context);
   const csvFiles = Object.entries(shared.paths).map(([key, path]) => [key, path, readFileSync(resolve(root, path))]);
   const tables = Object.fromEntries(csvFiles.map(([key, path, bytes]) => {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -59,13 +60,16 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
   const skills = new Map(tables.skills.map(r => shared.skill(r, elements)).filter(r => r.skill_id && r.name && r.category).map(r => [r.skill_id, r]));
   const effects = new Map(tables.effects.map(shared.effect).map(r => [r.effect_id, r]));
   const battleEffects = new Map(tables.battleEffects.map(r => shared.battleEffect(r, elements)).map(r => [r.battle_effect_id, r]));
+  const animations = new Map(tables.animations.map(shared.animation).filter(Boolean).map(a=>[a.id,a]));
   const forms = new Map(tables.forms.map(shared.form).map(r => [r.form_id, r]));
+  const battleImage = name => shared.imageCandidates(name).find(path => existsSync(resolve(root, decodeURIComponent(path)))) || "";
+  for (const row of tables.forms) forms.get(row.form_id).battleImageSrc = battleImage(row.image_id);
   const catalog = shared.passives.readTypes(tables.passiveTypes);
   if (catalog.issues.length) throw new Error('Invalid passive type catalog: ' + JSON.stringify(catalog.issues));
   const fields = new Map([...battleEffects, ...forms]), statusIds = shared.statuses(tables.effects);
   const passives = new Map(tables.passives.filter(r => r.name || r.text).map(r => [r.passive_id, shared.passives.normalize(r, elements, statusIds, catalog, fields)]));
   const characters = new Map(tables.characters.filter(r => r.character_id && r.name && r.content_scope !== 'tutorial')
-    .map(r => { const c = shared.character(r, elements, species); return [c.character_id, c]; }));
+    .map(r => { const c = shared.character(r, elements, species); c.battleImageSrc = battleImage(r.image); return [c.character_id, c]; }));
   const powerRules = new Map();
   for (const rule of tables.powerRules.map(shared.power)) {
     if (!powerRules.has(rule.power_rule_group)) powerRules.set(rule.power_rule_group, []);
@@ -93,20 +97,59 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     return '';
   }
 
-  function createBattle({ player, enemy, seed }) {
+  function validateTeam(ids, lead, { partial = false } = {}) {
+    if (!Array.isArray(ids) || ids.length > 3 || (!partial && ids.length !== 3) || new Set(ids).size !== ids.length ||
+      ids.some(id => typeof id !== 'string' || characterIssue(id)) || (ids.length ? !ids.includes(lead) : lead !== null)) throw new Error('Invalid team or lead');
+    return [lead, ...ids.filter(id => id !== lead)].filter(Boolean);
+  }
+  function lobbyCatalog() {
+    return { dataVersion, teamSize: 3, effectiveness:tables.effectiveness.map(r=>({attack:r.attack_element,defense:r.defense_element,multiplier:Number(r.multiplier)})), elements: tables.elements.map(row => ({ id: row.element_id, name: row.name })),
+      roster: [...characters.values()].filter(c => !characterIssue(c.character_id)).map(c => ({
+        character_id: c.character_id, name: c.name, slot: c.slot, elements: [c.element_1,c.element_2].filter(Boolean), imageSrc: c.imageSrc })) };
+  }
+  function initialView(session, side) {
+    if (!SIDES.includes(side)) throw new Error('Invalid side');
+    const go = shared.go, battle = session.battle, other = side === 'player' ? 'enemy' : 'player';
+    const view = (fighter, own) => {
+      const appearance = go.battleAppearance(fighter), opponent = go.activeFighter(battle, own ? other : side);
+      const common = { character_id: appearance.character_id, name: fighter.base.name, imageSrc: appearance.imageSrc,
+        elements: [...go.currentElements(fighter)], hpPercent: Math.ceil(100 * fighter.hp / fighter.maxHp),
+        energySegments: Array.from({length: go.MAX_ENERGY}, (_, i) => i < fighter.energy),
+        statuses: fighter.statuses.map(s => ({ id:s.definition.effect_id,name: s.definition.name, turns: s.turns })),
+        fainted:fighter.fainted, charging:!!fighter.pending, decoy:fighter.decoy?{hpPercent:Math.ceil(100*fighter.decoy.hp/fighter.decoy.maxHp)}:null,
+        grades: Object.fromEntries(['phy_atk','phy_def','sp_atk','sp_def','speed'].map(stat => {
+          const grade = shared.grade(stat, go.statValue(fighter, stat, {opponent})); return [stat, {letter:grade.letter,color:grade.color}];
+        })) };
+      if (!own) return common;
+      return { ...common, hp: fighter.hp, maxHp: fighter.maxHp, energy: fighter.energy, maxEnergy: go.MAX_ENERGY, evasionPercent:go.evasionRate(fighter,battle.turn),energyCharge:go.effectiveEnergyCharge(fighter,battle.turn),
+        stats: Object.fromEntries(['phy_atk','phy_def','sp_atk','sp_def','speed','regen_value'].map(stat => [stat,stat === "regen_value" ? go.battleBase(fighter).regen_value : go.statValue(fighter,stat,{opponent})])),
+        passive: go.battlePassive(fighter)?.name || '', stages: {...fighter.stages},
+        skills: go.battleSkills(fighter).map(id => { const move=battle.skills.get(id); return {id,name:move.name,cost:go.effectiveMoveCost(fighter,move,battle.turn),power:move.power,category:move.category,attack_type:move.attack_type,elements:go.moveElements(move)}; }) };
+    };
+    const fields = which => [...go.fieldEffectsForSide(battle,which).values()].map(e=>({name:e.definition.name,turns:Math.max(0,e.expires-battle.turn)}));
+    return clone({ turn:battle.turn, self:view(go.activeFighter(battle,side),true), opponent:view(go.activeFighter(battle,other),false),
+      ownTeam:battle.teams[side].map((f,index)=>({index,character_id:f.base.character_id,name:f.base.name,hp:f.hp,maxHp:f.maxHp,energy:f.energy,fainted:f.fainted})), opponentCount:battle.teams[other].length,
+      fields:{self:fields(side),opponent:fields(other)} });
+  }
+
+  function createBattle({ player, enemy, seed, captureFrames = false }) {
     const random = seededRandom(seed);
     const team = ids => {
       if (!Array.isArray(ids) || ids.length !== 3 || new Set(ids).size !== ids.length) throw new Error('Select exactly 3 distinct character IDs');
       return ids.map(id => { const issue = characterIssue(id); if (issue) throw new Error(id + ': ' + issue); return characters.get(id); });
     };
-    const initial = clone({ player, enemy, seed, rulesetVersion });
+    const initial = clone({ player, enemy, seed, rulesetVersion, captureFrames });
     const options = clone({ ...assets, player: team(player), enemy: team(enemy) });
-    const battle = shared.go.createBattle({ ...options, random, manualSwitches: true });
+    const battle = shared.go.createBattle({ ...options, random, manualSwitches: true, captureFrame:captureFrames ? battle => Object.fromEntries(SIDES.map(side=>[side,initialView({battle},side)])) : null });
     const history = [];
     return {
       // Private server state only. Do not send battle, events, or this history to peers.
       battle, initial, history,
       randomState: () => random.inspect(),
+      checkAction(side,action) {
+        if(!SIDES.includes(side))throw Error('Invalid side');
+        return shared.go.checkAction(battle,side,inputAction(action));
+      },
       legalActions(side) {
         if (!SIDES.includes(side)) throw new Error('Invalid side');
         return clone(shared.go.legalActions(battle, side));
@@ -128,11 +171,24 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     };
   }
 
+  function controls(session,side) {
+    const go=shared.go,battle=session.battle,f=go.activeFighter(battle,side);
+    const actions=session.legalActions(side);if(!actions.length&&!battle.winner&&!battle.pendingSwitch)actions.push({type:'skip'});
+    const ids=[...new Set([...go.battleSkills(f),'skill_000',...(f.pending?[f.pending.moveId]:[])])];
+    return clone({actions,moves:ids.filter(id=>battle.skills.has(id)).map(id=>{const move=battle.skills.get(id),reason=go.checkAction(battle,side,{type:'move',moveId:id});return {id,name:move.name,cost:go.effectiveMoveCost(f,move,battle.turn),power:f.pending?.moveId===id?f.pending.power:move.power,text:move.text,category:move.category,attack_type:move.attack_type,elements:go.moveElements(move),available:!reason,reason,affinity:move.category==='attack'?go.moveWeaknessMultiplier(go.activeFighter(battle,side==='player'?'enemy':'player'),move,battle.effectiveness,null,{sourceFields:[...go.fieldEffectsForSide(battle,side).values()],turn:battle.turn,resistances:go.activeFighter(battle,side==='player'?'enemy':'player').timedEffects.values()}):null};})});
+  }
+  function projectResult(session,result,side) {
+    return {turn:result.turn,state:initialView(session,side),events:result.events.map((e,index)=>({
+      ...publicEvent(e,side,{passiveName:passives.get(e.passive)?.name,animation:animations.get(session.battle.skills.get(e.moveId)?.animation_id)}),
+      state:result.frames?.[index]?.[side]??initialView(session,side),
+    }))};
+  }
+
   return {
     dataVersion, engineVersion, rulesetVersion, diagnostics,
     counts: Object.fromEntries(Object.entries(tables).map(([key, rows]) => [key, rows.length])),
     eligibleCharacterIds: () => [...characters.keys()].filter(id => !characterIssue(id)),
-    createBattle,
+    createBattle, validateTeam, lobbyCatalog, initialView, controls, projectResult,
     replay(initial, commands) {
       if (initial.rulesetVersion !== rulesetVersion) throw new Error('Ruleset mismatch');
       const session = createBattle(initial);

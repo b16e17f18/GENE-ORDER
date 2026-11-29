@@ -1,0 +1,162 @@
+// Rooms and authoritative network battle flow; combat rules remain in the adapter.
+import { createServer } from 'node:http';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+import { WebSocketServer, WebSocket } from 'ws';
+import { loadBattleAdapter } from './battle-adapter.mjs';
+import { BattleFlow } from './battle-flow.mjs';
+
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const DEFAULT_ORIGINS = ['http://127.0.0.1:8000', 'http://localhost:8000'];
+const makeCode = () => Array.from(randomBytes(16), n => ALPHABET[n & 31]).join('');
+export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, heartbeatMs = 30000, maxConnections = 100, maxRooms = 100, battleAdapter = loadBattleAdapter() } = {}) {
+  const origins = new Set(allowedOrigins.map(origin => {
+    const url = new URL(origin);
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) throw new Error('Expected explicit HTTP(S) origins');
+    return origin;
+  }));
+  const rooms = new Map(), peers = new Map();
+  const server = createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/health') res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end('{"status":"ok","protocol":1}');
+    else res.writeHead(404).end();
+  });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
+  function send(peer, payload) {
+    if (peer.ws.readyState !== WebSocket.OPEN) return;
+    if (peer.ws.bufferedAmount > 2097152) return peer.ws.terminate();
+    peer.ws.send(JSON.stringify({ protocol: 1, ...payload }));
+  }
+  function fail(peer, code, requestId) { send(peer, { type: 'error', code, ...(requestId ? { requestId } : {}) }); }
+  function publish(room, event, seat, reason) {
+    const members = { host: room.members.has('host'), guest: room.members.has('guest') };
+    for (const peer of room.members.values()) send(peer, { type: 'room', roomId: room.id, code: room.code, you: peer.seat, members, event, seat, phase:room.phase, ready:{host:!!room.members.get('host')?.ready,guest:!!room.members.get('guest')?.ready}, ownTeam:{ids:[...peer.team],lead:peer.lead}, ...(reason ? { reason } : {}) });
+  }
+  function depart(peer, reason) {
+    const room = peer.room;
+    if (!room) return;
+    const seat = peer.seat;
+    peer.room = null; peer.seat = null; room.members.delete(seat);
+    peer.team = []; peer.lead = null; peer.ready = false;
+    for (const member of room.members.values()) member.ready = false;
+    if (room.phase === 'battle') {room.battle?.flow.abort(reason);if(room.phase!=='finished')room.phase = 'ended';}
+    if (!room.members.size) rooms.delete(room.code);
+    else publish(room, 'peer_left', seat, reason);
+  }
+  function catalogFor(peer) { send(peer, {type:'catalog',...battleAdapter.lobbyCatalog()}); }
+  function startBattle(room) {
+    if (room.phase !== 'preparing' || room.members.size !== 2 || ![...room.members.values()].every(p=>p.ready)) return;
+    room.phase = 'starting';
+    try {
+      const host=room.members.get('host'),guest=room.members.get('guest');
+      if ([host,guest].some(p=>p.dataVersion!==battleAdapter.dataVersion)) throw Error('Version mismatch');
+      const player=battleAdapter.validateTeam(host.team,host.lead),enemy=battleAdapter.validateTeam(guest.team,guest.lead);
+      const session=battleAdapter.createBattle({player,enemy,seed:randomBytes(4).readUInt32LE(),captureFrames:true});
+      const id=randomUUID(),views=[battleAdapter.initialView(session,'player'),battleAdapter.initialView(session,'enemy')];
+      const flow=new BattleFlow(battleAdapter,session,id,(side,payload)=>{const peer=room.members.get(side==='player'?'host':'guest');if(peer)send(peer,payload);},()=>{room.phase='finished';});
+      room.battle={id,session,flow};room.phase='battle';
+      publish(room,'battle_started');
+      for(const [index,peer]of [host,guest].entries())send(peer,{type:'battle_initial',battle_id:id,revision:0,dataVersion:battleAdapter.dataVersion,state:views[index]});
+    } catch {
+      room.phase='preparing';
+      for(const peer of room.members.values()){peer.ready=false;fail(peer,'BATTLE_INIT_FAILED');}
+      publish(room,'ready_changed');
+    }
+  }
+  function prepare(peer,input) {
+    const room=peer.room;
+    if(!room)return fail(peer,'NOT_IN_ROOM',input.requestId);
+    if(room.phase!=='preparing')return fail(peer,'BATTLE_STARTED',input.requestId);
+    if(input.type==='ready' && typeof input.ready!=='boolean')return fail(peer,'INVALID_MESSAGE',input.requestId);
+    if(input.dataVersion!==battleAdapter.dataVersion){peer.ready=false;publish(room,'ready_changed');return fail(peer,'DATA_MISMATCH',input.requestId);}
+    if(input.type==='team') {
+      try { battleAdapter.validateTeam(input.team,input.lead,{partial:true}); } catch { return fail(peer,'INVALID_TEAM',input.requestId); }
+      peer.team=[...input.team];peer.lead=input.lead;peer.ready=false;peer.dataVersion=input.dataVersion;
+      publish(room,'team_changed');return;
+    }
+    if(input.ready){
+      try {battleAdapter.validateTeam(peer.team,peer.lead);} catch {return fail(peer,'INVALID_TEAM',input.requestId);}
+    }
+    peer.ready=input.ready;peer.dataVersion=input.dataVersion;
+    publish(room,'ready_changed');startBattle(room);
+  }
+  function message(peer, bytes, binary) {
+    const now = Date.now();
+    if (now - peer.window >= 10000) { peer.window = now; peer.messages = 0; }
+    if (++peer.messages > (peer.room?.phase==='battle'?240:30)) { fail(peer, 'RATE_LIMIT'); return peer.ws.close(1008, 'Rate limit'); }
+    let input;
+    try { if (binary) throw Error(); input = JSON.parse(bytes.toString()); } catch { return fail(peer, 'INVALID_MESSAGE'); }
+    if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.type !== 'string' ||
+      typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(input.requestId)) return fail(peer, 'INVALID_MESSAGE');
+    const keys = input.type === 'join' ? ['type','requestId','code'] : input.type === 'team' ? ['type','requestId','team','lead','dataVersion'] : input.type === 'ready' ? ['type','requestId','ready','dataVersion'] : input.type==='action'?['type','requestId','battle_id','turn','revision','action']:input.type==='replace'?['type','requestId','battle_id','turn','revision','index']:input.type==='battle_ack'?['type','requestId','battle_id','revision']:['type','requestId'];
+    if (!['create','join','leave','team','ready','action','replace','battle_ack'].includes(input.type) || Object.keys(input).some(key => !keys.includes(key))) return fail(peer, 'INVALID_MESSAGE', input.requestId);
+    if (peer.requests.has(input.requestId)) return fail(peer, 'DUPLICATE_REQUEST', input.requestId);
+    peer.requests.add(input.requestId);
+    if (peer.requests.size > 64) peer.requests.delete(peer.requests.values().next().value);
+    if (input.type === 'leave') {
+      if (!peer.room) return fail(peer, 'NOT_IN_ROOM', input.requestId);
+      depart(peer, 'leave'); send(peer, { type: 'left', requestId: input.requestId }); return;
+    }
+    if(['action','replace','battle_ack'].includes(input.type)){
+      if(!peer.room?.battle)return fail(peer,'NOT_IN_BATTLE',input.requestId);
+      try{peer.room.battle.flow.command(peer.seat==='host'?'player':'enemy',input);}catch(error){fail(peer,error.message,input.requestId);}
+      return;
+    }
+    if (['team','ready'].includes(input.type))return prepare(peer,input);
+    if (peer.room) return fail(peer, 'ALREADY_IN_ROOM', input.requestId);
+    if (input.type === 'create') {
+      if (rooms.size >= maxRooms) return fail(peer, 'SERVER_FULL', input.requestId);
+      let code; do { code = makeCode(); } while (rooms.has(code));
+      const room = { id: randomUUID(), code, members: new Map(), phase:'preparing', battle:null };
+      peer.seat = 'host'; peer.room = room; room.members.set(peer.seat, peer); rooms.set(code, room);
+      publish(room, 'created', peer.seat);catalogFor(peer); return;
+    }
+    if (typeof input.code !== 'string' || input.code.length > 32) return fail(peer, 'INVALID_CODE', input.requestId);
+    const code = input.code.trim().replace(/[\s-]/g, '').toUpperCase();
+    if (!/^[A-HJ-NP-Z2-9]{16}$/.test(code)) return fail(peer, 'INVALID_CODE', input.requestId);
+    const room = rooms.get(code);
+    if (!room) return fail(peer, 'ROOM_NOT_FOUND', input.requestId);
+    if(room.phase!=='preparing')return fail(peer,'ROOM_CLOSED',input.requestId);
+    if (room.members.size >= 2) return fail(peer, 'ROOM_FULL', input.requestId);
+    peer.seat = room.members.has('host') ? 'guest' : 'host'; peer.room = room; room.members.set(peer.seat, peer);
+    publish(room, 'peer_joined', peer.seat);catalogFor(peer);
+  }
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url !== '/ws' || !origins.has(req.headers.origin) || wss.clients.size >= maxConnections) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
+    }
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
+  });
+  wss.on('connection', ws => {
+    const peer = { ws, id: randomUUID(), room: null, seat: null, requests: new Set(), window: Date.now(), messages: 0, alive: true, team:[],lead:null,ready:false,dataVersion:null };
+    peers.set(ws, peer);
+    ws.on('pong', () => { peer.alive = true; });
+    ws.on('message', (bytes, binary) => message(peer, bytes, binary));
+    ws.on('error', () => {}); // 'close' performs the same membership cleanup for transport failures.
+    ws.on('close', () => { depart(peer, 'disconnect'); peers.delete(ws); });
+    send(peer, { type: 'connected', connectionId: peer.id });
+  });
+  const heartbeat = setInterval(() => {
+    for (const peer of peers.values()) {
+      if (!peer.alive) { peer.ws.terminate(); continue; }
+      peer.alive = false; peer.ws.ping();
+    }
+  }, heartbeatMs);
+  heartbeat.unref();
+  return {
+    address: () => server.address(),
+    inspect: () => ({ rooms: rooms.size, connections: peers.size, battles:[...rooms.values()].filter(r=>r.battle).length }),
+    listen(port = 8787, host = '127.0.0.1') { return new Promise((done, reject) => { server.once('error', reject); server.listen(port, host, () => { server.removeListener('error', reject); done(server.address()); }); }); },
+    async close() {
+      clearInterval(heartbeat);
+      for (const ws of wss.clients) ws.terminate();
+      await Promise.all([new Promise(done => wss.close(done)), new Promise(done => server.listening ? server.close(done) : done())]);
+    },
+  };
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const app = createRoomServer({ allowedOrigins: process.env.GO_ALLOWED_ORIGINS ? process.env.GO_ALLOWED_ORIGINS.split(',').map(s=>s.trim()) : DEFAULT_ORIGINS });
+  const address = await app.listen(Number(process.env.PORT || 8787), process.env.HOST || '127.0.0.1');
+  console.log(`GENE ORDER room server listening on ${address.address}:${address.port}`);
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => app.close().then(()=>process.exit(0)));
+}

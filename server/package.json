@@ -1,0 +1,17 @@
+{
+  "name": "gene-order-online-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "start": "node room-server.mjs",
+    "test": "node --test ../test/online-room.test.mjs ../test/online-battle-flow.test.mjs ../test/online-battle-adapter.test.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.1"
+  }
+}

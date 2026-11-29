@@ -212,6 +212,7 @@ const geneOrderUI = (() => {
         <button class="primary-button" id="battleModeButton" type="button">BattleMode</button>
         <button class="primary-button" type="button" data-go-random-battle>Random(3vs3)</button>
         <p id="go-random-notice" role="status"></p>
+        <a class="small-button" id="onlineRoomButton" href="./online.html">通信対戦</a>
         <div class="setup-actions">
           <button class="small-button" data-go-page="dex" type="button">GENE名鑑</button>
           <button class="small-button" data-go-chart type="button">属性相性表</button>
