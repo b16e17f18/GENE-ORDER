@@ -1,6 +1,6 @@
 // Public connection settings only. Never put credentials or resume tokens here.
 export const ONLINE_CONFIG=Object.freeze({
-  publicServerUrl:'', // Set the actual deployed WSS URL once it has been decided.
+  publicServerUrl:'wss://gene-order.onrender.com/ws', // Public Render endpoint; contains no credentials.
   localServer:Object.freeze({host:'127.0.0.1',port:8787,path:'/ws'}),
 });
 export function connectionTarget(location,manual='',config=ONLINE_CONFIG){

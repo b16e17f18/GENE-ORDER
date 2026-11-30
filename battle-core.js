@@ -107,9 +107,10 @@ const geneOrderBattle = (() => {
       const definition=fighter.formDefs?.find(row=>row.form_id===effect.formId && row.character_id===fighter.base.character_id && row.trigger_type==="passive");
       if(!definition || fighter.form?.form_id===definition.form_id || (definition.once&&(fighter.formUses?.get(definition.form_id)??0)>0) ||
         !geneOrderPassives.conditionMatches(fighter,effect.condition)) continue;
-      const base={...fighter.base,...definition.overrides}, oldMaxHp=fighter.maxHp, oldHp=fighter.hp;
+      const base={...fighter.base,...definition.overrides,skillIds:geneOrderFormData.skillsForForm(fighter.base.skillIds ?? [],definition)}, oldMaxHp=fighter.maxHp, oldHp=fighter.hp;
       const maxHp=base.hp;
       fighter.form={form_id:definition.form_id,base,definition};
+      if (fighter.pending && !base.skillIds.includes(fighter.pending.moveId)) fighter.pending = null;
       fighter.maxHp=maxHp;
       fighter.hp=Math.min(maxHp,Math.max(1,oldHp+(definition.hp_change_mode==="add_max_hp_difference"?maxHp-oldMaxHp:0)));
       fighter.formUses=new Map(fighter.formUses??[]);fighter.formUses.set(definition.form_id,(fighter.formUses.get(definition.form_id)??0)+1);
@@ -143,6 +144,8 @@ const geneOrderBattle = (() => {
     if (!target || target.fainted || target.hp <= 0) return "変身先がいない";
     if (actor.transform) return "すでに変身している";
     if (target.transform) return "相手が変身している";
+    const form = context.targetForm ?? target.form;
+    if ([false, "FALSE"].includes(form?.definition.transform_allowed)) return `${form.definition.name}には変身できない`;
     if (move.category === "attack") return context.actualDamage > 0 && context.reason === "hit" ? "" : "本体にダメージを与えていない";
     if (move.category !== "status") return "対応していない技分類";
     if (geneOrderPassives.statusMoveBlock(target, actor, move)) return "変化技が無効";
@@ -850,7 +853,7 @@ const geneOrderBattle = (() => {
     const failureChance = actionFailureChance(actor);
     const executionChance = 1 - failureChance / 100;
     const transformation = !["charging", "hp-cost-faint", "no-target"].includes(result.reason) && actorHp > 0 && transformSlot(actor, move, battle)
-      ? previewTransform(battle, side, move, { actualDamage, reason: result.reason, actorHp, actor:actorAfter }) : null;
+      ? previewTransform(battle, side, move, { actualDamage, reason: result.reason, actorHp, actor:actorAfter, targetForm:targetAfter.form }) : null;
     if (transformation?.success) actorElementsAfter = currentElements(transformation.fighter);
     return { ...result, actorAfter, targetAfter, formEvents:formEvents.filter(e=>e.type==="form-changed"), formHpGain:formEvents.filter(e=>e.type==="form-changed").reduce((n,e)=>n+Math.max(0,e.hpGain),0), transformation, elementChange, actorElementsAfter, lifestealHeal, contactResponseDamage, energyCost: effectiveMoveCost(actor, move, battle.turn), hpCost, actualDamage, actualHeal, responseDamage, hpEffects, actorHp, targetHp,
       wakesTarget, targetActionFailureChanceAfterDamage: actionFailureChance(targetAfterDamage),
@@ -1209,7 +1212,7 @@ const geneOrderBattle = (() => {
     if (!Number.isInteger(character.energy_charge) || character.energy_charge < 0) {
       throw new Error("戦闘個体のEN回復量が無効です。");
     }
-    const fighter = { base: character, hp: character.hp, maxHp: character.hp, energy: START_ENERGY, fainted: false, dodgeActive: false, halfGuard: 0,
+    const fighter = { base: { ...character, skillIds: [...(character.skillIds ?? [])] }, hp: character.hp, maxHp: character.hp, energy: START_ENERGY, fainted: false, dodgeActive: false, halfGuard: 0,
       statuses: [], timedEffects: new Map(), defenses: new Map(), nextElementPower: new Map(), bind: null, pending: null, tookDirectDamage: false, decoy: null, moveUses: new Map() };
     fighter.formDefs = [...(forms?.values() ?? character.forms ?? [])].filter(row=>row.character_id===character.character_id).map(row=>row.overrides?row:geneOrderFormData.normalize(row));
     fighter.formUses = new Map();
@@ -1226,6 +1229,12 @@ const geneOrderBattle = (() => {
     if (!player.length || !enemy.length) throw new Error("両チームに個体が必要です。");
     const teams = { player: player.map((base) => createFighter(base, passives, forms)),
       enemy: enemy.map((base) => createFighter(base, passives, forms)) };
+    for (const team of Object.values(teams)) for (const fighter of team) {
+      for (const definition of fighter.formDefs) for (const column of geneOrderFormData.skillColumns) {
+        const id = String(definition[column] ?? "").trim();
+        if (id && !skills.has(id)) throw new Error(`フォルム ${definition.form_id} の ${column}: 技ID ${id} が存在しません。`);
+      }
+    }
     const startEvents = [];
     for (const side of SIDES) {
       for (const fighter of teams[side]) {
@@ -1629,6 +1638,10 @@ const geneOrderBattle = (() => {
         events.push({ type: "wait", side, actor: actor.base.name });
         continue;
       }
+      if (move.skill_id !== COMMON_MOVE_ID && !battleSkills(actor).includes(move.skill_id)) {
+        events.push({ type: "move-unavailable", side, actor: actor.base.name, move: move.name });
+        continue;
+      }
       const blocker = activeFighter(battle, other);
       const healingBlock = geneOrderPassives.healBlock(actor, blocker, move, battle.effects);
       if (healingBlock) {
@@ -1696,6 +1709,11 @@ const geneOrderBattle = (() => {
           effect: nextPower.battle_effect_id, element, multiplier: modifier, power: result.power });
       }
       if (result.reason === "charging") {
+        if (!battleSkills(actor).includes(move.skill_id)) {
+          actor.pending = null;
+          events.push({ type: "move-failed", side, actor: actor.base.name, move: move.name });
+          continue;
+        }
         actor.pending = { moveId: move.skill_id, power: result.power, definition: battle.battleEffects.get(chargeSlot(move, battle).id) };
         events.push({ type: "charge", side, actor: actor.base.name, characterId: actor.base.character_id, formId: actor.transform?.targetId, move: move.name, moveId: move.skill_id, priority, cost, power: result.power });
         applyMoveEffects(battle, side, actor, defender, move, 0, false, events, "charge");
@@ -1773,7 +1791,7 @@ const geneOrderBattle = (() => {
         }
       }
       if (attackTransformSlot) applyAttackTransform(battle, side, move, attackTransformSlot,
-        { actualDamage, reason: result.reason, target: transformTarget }, events);
+        { actualDamage, reason: result.reason, target: transformTarget, targetForm: defender.form }, events);
       if (defenderJustFainted) recordFaint(battle, other, defender, events);
       if (actor.fainted) recordFaint(battle, side, actor, events);
       if (defenderJustFainted || actor.fainted) determineWinner(battle, events);

@@ -100,14 +100,23 @@ function geneOrderStatusIds(rows) {
 }
 
 const geneOrderFormData = (() => {
-  const columns = "form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch".split(",");
+  const columns = "form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed".split(",");
   const stats = {hp:"hp",pa:"phy_atk",pd:"phy_def",sa:"sp_atk",sd:"sp_def",sp:"speed",regen_value:"regen_value",evasion_percent:"evasion_percent",cost_charge:"energy_charge"};
   const blank = value => value == null || String(value).trim() === "";
+  const skillColumns = ["skill1", "skill2", "skill3", "skill4"];
+  function skillsForForm(original, definition) {
+    const skills = [...original];
+    for (const [slot, column] of skillColumns.entries()) {
+      const id = String(definition[column] ?? "").trim();
+      if (id) skills[slot] = id;
+    }
+    return skills.filter(Boolean);
+  }
   function normalize(row) {
     const overrides = Object.fromEntries(Object.entries(stats).filter(([key]) => !blank(row[key])).map(([key,stat]) => [stat,Number(row[key])]));
     return {...row, overrides, imageSrc: characterImagePath(row.image_id), once: row.once_per_battle === true || row.once_per_battle === "TRUE", persist: row.persist_on_switch === true || row.persist_on_switch === "TRUE"};
   }
-  function issues(rows, characters = new Map(), elements = new Map(), imageExists) {
+  function issues(rows, characters = new Map(), elements = new Map(), imageExists, skills) {
     const errors=[],seen=new Set(),images=new Set();
     const add=(row,field,value=row[field])=>errors.push({id:row.form_id,field,value});
     for(const row of rows){
@@ -122,14 +131,19 @@ const geneOrderFormData = (() => {
         if(images.has(key))add(row,"trigger_value","属性別画像の重複");images.add(key);
         for(const key of Object.keys(stats))if(!blank(row[key]))add(row,key,"属性連動フォルムは画像のみ");
       }
+      for (const key of skillColumns) if (!blank(row[key])) {
+        const id = String(row[key]).trim();
+        if (row.trigger_type === "element_change") add(row,key,"属性連動フォルムは画像のみ");
+        else if (skills && (!skills.has(id) || !skills.get(id).name)) add(row,key,id);
+      }
       for(const key of Object.keys(stats))if(!blank(row[key])){const n=Number(row[key]);if(!Number.isSafeInteger(n)||n<(["regen_value","evasion_percent","cost_charge"].includes(key)?0:1)||(key==="evasion_percent"&&n>100))add(row,key);}
-      for(const key of ["once_per_battle","persist_on_switch"])if(!blank(row[key])&&!["TRUE","FALSE",true,false].includes(row[key]))add(row,key);
+      for(const key of ["once_per_battle","persist_on_switch","transform_allowed"])if(!blank(row[key])&&!["TRUE","FALSE",true,false].includes(row[key]))add(row,key);
       if(!blank(row.hp_change_mode)&&!["add_max_hp_difference","preserve_current_hp"].includes(row.hp_change_mode))add(row,"hp_change_mode");
       const path=characterImagePath(row.image_id);if(!path||(imageExists&&!imageExists(path)))add(row,"image_id");
     }
     return errors;
   }
-  return {columns, stats, normalize, issues};
+  return {columns, stats, skillColumns, skillsForForm, normalize, issues};
 })();
 
 function validateGeneOrderData(tables, imageExists) {
@@ -267,7 +281,7 @@ function validateGeneOrderData(tables, imageExists) {
   const passiveTypes = geneOrderPassives.readTypes(tables.passiveTypes);
   for (const issue of passiveTypes.issues) add("種別定義不正", "passiveTypes", issue.id, issue.field, issue.value);
   const passiveFields = new Map([...tables.battleEffects.map(d => [d.battle_effect_id, d]), ...(tables.forms ?? []).map(d => [d.form_id,d])]);
-  for (const issue of geneOrderFormData.issues(tables.forms ?? [], ids.characters, elementNames, imageExists)) add("フォルム定義不正", "forms", issue.id, issue.field, issue.value);
+  for (const issue of geneOrderFormData.issues(tables.forms ?? [], ids.characters, elementNames, imageExists, ids.skills)) add("フォルム定義不正", "forms", issue.id, issue.field, issue.value);
   for (const row of tables.passives) {
     const id = row.passive_id;
     numeric("passives", id, row, ["value1", "value2", "value3"]);

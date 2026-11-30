@@ -9540,6 +9540,7 @@ function describeGeneOrderEvent(event) {
     "transform-ended": e => `${e.actor}のへんしんが解除された`,
     "resistance-down": (e) => e.actor + "に" + e.name + "（" + e.turns + "ターン" + (e.replaced ? "・更新" : "") + "）",
     "en-modifier": (e) => e.actor + "に" + e.name + "（" + e.turns + "ターン" + (e.replaced ? "・更新" : "") + "）",
+    "move-unavailable": (e) => `${e.actor}は技構成が変わったため${e.move}を使えなかった（EN消費なし）`,
     "insufficient-energy": (e) => e.actor + "の" + e.move + "はEN不足で発動しなかった（必要" + e.cost + "／現在" + e.energy + "、EN消費なし）",
     switch: (e) => `${e.actor}から${e.target}に交代` +
       (e.inheritedStages ? "（能力ランクを引き継いだ）" : "") + (e.decoyHp ? `（デコイHP ${e.decoyHp}を引き継いだ）` : ""),

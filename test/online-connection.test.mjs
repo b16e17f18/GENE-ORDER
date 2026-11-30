@@ -20,7 +20,7 @@ test('HTTPS always requires WSS, including local automatic configuration',()=>{
  assert.equal(connectionTarget({hostname:'example.test',protocol:'https:'},'ws://127.0.0.1:8787/ws').url,'');
 });
 test('public deployment without a decided URL gives guidance and never invents an endpoint',()=>{
- const result=connectionTarget({hostname:'b16e17f18.github.io',protocol:'https:'});assert.equal(result.url,'');assert.match(result.message,/公開サーバーは準備中/);assert.equal(ONLINE_CONFIG.publicServerUrl,'');
+ const result=connectionTarget({hostname:'b16e17f18.github.io',protocol:'https:'},'',{...ONLINE_CONFIG,publicServerUrl:''});assert.equal(result.url,'');assert.match(result.message,/公開サーバーは準備中/);assert.equal(ONLINE_CONFIG.publicServerUrl,'wss://gene-order.onrender.com/ws');
 });
 test('a configured public WSS endpoint is selected automatically',()=>{
  const config={...ONLINE_CONFIG,publicServerUrl:'wss://fixture.example.test/ws'};assert.equal(connectionTarget({hostname:'example.test',protocol:'https:'},'',config).url,config.publicServerUrl);
@@ -47,3 +47,5 @@ test('invalid length, ambiguous characters and internal separators are rejected'
 test('four-character guessing has a stricter five-failure per-minute limit',async t=>{
  const f=await fixture(t);for(let i=0;i<6;i++){const c=await f.client();c.send('join',{code:'AAAA'});assert.equal((await c.next('error')).code,i<5?'ROOM_NOT_FOUND':'RATE_LIMIT');}
 });
+
+test('GitHub Pages automatically uses the actual Render WSS endpoint',()=>{assert.equal(connectionTarget({hostname:'b16e17f18.github.io',protocol:'https:'}).url,'wss://gene-order.onrender.com/ws');});

@@ -1197,7 +1197,7 @@ const geneOrderAI = (() => {
     const publicBase = Object.fromEntries(["character_id", "name", "hp", "element_1", "element_2", "energy_charge",
       "evasion_percent", "regen_value", ...STATS].map((key) => [key, base[key]]));
     if (own) Object.assign(publicBase, { ai_type: base.ai_type, ai_setup_skill: base.ai_setup_skill, ai_main_skill: base.ai_main_skill });
-    publicBase.skillIds = fighter.transform && own ? [...base.skillIds] : skillIds;
+    publicBase.skillIds = own ? [...base.skillIds] : [...skillIds];
     const { hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage, pending, decoy } = fighter;
     const passiveEffects = fighter.passiveEffects.map((effect) => ({ ...effect, condition: effect.condition && { ...effect.condition } }));
     const profile = geneOrderBattle.battleBase(fighter);
@@ -1206,7 +1206,7 @@ const geneOrderAI = (() => {
       originalStages: { ...fighter.transform.originalStages },
       base: { ...publicBase, ...Object.fromEntries([...STATS, "regen_value"].map(k => [k, profile[k]])), skillIds: [...skillIds] },
       passiveEffects: [...fighter.transform.passiveEffects] };
-    const ownForm=fighter.form && {...fighter.form,base:{...publicBase,...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge"].map(k=>[k,fighter.form.base[k]]))}};
+    const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge"].map(k=>[k,fighter.form.base[k]]))}};
     return { statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
       stages: { ...fighter.stages }, pending: pending && { ...pending }, decoy: decoy && { ...decoy },
       statuses: fighter.statuses.map((status) => ({ ...status })), timedEffects: new Map(fighter.timedEffects),
@@ -1231,6 +1231,7 @@ const geneOrderAI = (() => {
     own.forEach((fighter, index) => copyBind(fighter, team[index]));
     copyBind(target, opponent);
     const moveIds = new Set([COMMON_DODGE, ...seenMoves, ...team.flatMap(fighter => [...go.battleSkills(fighter), ...fighter.base.skillIds]),
+      ...team.flatMap(fighter => (fighter.formDefs ?? []).flatMap(definition => geneOrderFormData.skillColumns.map(column => definition[column]).filter(Boolean))),
       ...team.map((fighter) => fighter.pending?.moveId)]);
     const skills = new Map();
     for (const id of moveIds) if (battle.skills.has(id)) skills.set(id, battle.skills.get(id));
