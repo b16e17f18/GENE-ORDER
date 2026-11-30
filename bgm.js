@@ -2,21 +2,24 @@ const BGM_VOLUME = 0.65;
 
 const bgmRuntime = {
   audio: null,
+  primedAudio: null,
   currentBgmId: "",
   pendingBgmId: "",
   volumeTimer: null,
 };
 
+function bgmText(value) { return typeof safeText === "function" ? safeText(value) : String(value ?? "").trim(); }
+
 function getBgmById(bgmId) {
-  return state.bgmMap.get(safeText(bgmId)) ?? null;
+  return state.bgmMap.get(bgmText(bgmId)) ?? null;
 }
 
 function playBgm(bgmId, options = {}) {
-  const id = safeText(bgmId);
+  const id = bgmText(bgmId);
   if (!id) return false;
   const audibleDelayMs = normalizeBgmAudibleDelayMs(options?.audibleDelayMs);
 
-  const bgm = getBgmById(id);
+  const bgm = options.bgmMap ? options.bgmMap.get(id) : getBgmById(id);
   if (!bgm) {
     console.warn("[BGM] bgm_id not found", { bgmId: id });
     return false;
@@ -74,6 +77,9 @@ function playBgm(bgmId, options = {}) {
 
 function stopBgm() {
   clearBgmVolumeTimer();
+  const primed = bgmRuntime.primedAudio;
+  bgmRuntime.primedAudio = null;
+  if (primed) { try { primed.pause(); primed.removeAttribute?.("src"); primed.load?.(); } catch {} }
   const audio = bgmRuntime.audio;
   bgmRuntime.audio = null;
   bgmRuntime.currentBgmId = "";
@@ -129,7 +135,8 @@ function createBgmAudio(path, bgmId, options = {}) {
   }
 
   try {
-    const audio = new Audio(path);
+    const audio = bgmRuntime.primedAudio ?? new Audio(path);
+    if (bgmRuntime.primedAudio) { bgmRuntime.primedAudio = null; audio.src = path; }
     audio.loop = options.loop !== false;
     audio.volume = BGM_VOLUME;
     if (!audio.loop && typeof options.onEnded === "function") {
@@ -194,3 +201,24 @@ function registerGoBattleBgm(map) {
     map.set(id, { bgm_id: id, name, bgm_path: "./asset/bgm/" + name + ".mp3" });
   }
 }
+
+
+// The same selection and player are shared by offline and online GO.
+function randomGoBattleBgmId(map, random = Math.random) {
+  const candidates = [...map.values()].filter(bgm => bgm.bgm_path && /^(battle_|arena_)/.test(bgmText(bgm.name)));
+  return candidates.length ? candidates[Math.floor(random() * candidates.length)].bgm_id : "";
+}
+function primeGoBattleBgm() {
+  if (bgmRuntime.audio || bgmRuntime.primedAudio || typeof Audio !== "function") return;
+  // One silent PCM sample unlocks this element in a user gesture; no lobby music.
+  let audio;
+  try { audio = new Audio("data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQEAAACAAA==");
+  audio.volume = 0; bgmRuntime.primedAudio = audio;
+  } catch { return; }
+  try { Promise.resolve(audio.play()).then(() => {
+    if (bgmRuntime.primedAudio === audio) { audio.pause(); audio.currentTime = 0; }
+  }).catch(() => { if (bgmRuntime.primedAudio === audio) bgmRuntime.primedAudio = null; }); }
+  catch { bgmRuntime.primedAudio = null; }
+}
+globalThis.geneOrderBattleBgm = Object.freeze({register:registerGoBattleBgm,choose:randomGoBattleBgmId,
+  play:(id,map)=>playBgm(id,{bgmMap:map}),stop:stopBgm,prime:primeGoBattleBgm});

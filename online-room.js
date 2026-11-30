@@ -1,10 +1,12 @@
 import {connectionTarget} from './online-config.mjs';
 import {openOnlineSocket,CONNECTION_TIMING} from './online-connect.mjs';
+import {createOnlineBattleMusic} from './online-bgm.mjs';
 import {loadLocalDataVersion} from './online-data.mjs';
 import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-view.mjs?phase=5a';
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
+  const battleMusic = createOnlineBattleMusic();
   const errors = { INVALID_MESSAGE:'入力が正しくありません。', INVALID_CODE:'合言葉は英数字4文字です。', ROOM_NOT_FOUND:'その合言葉の部屋はありません。', ROOM_FULL:'部屋は満員です。', ALREADY_IN_ROOM:'先に現在の部屋を退出してください。', NOT_IN_ROOM:'部屋に参加していません。', SERVER_FULL:'サーバーが混み合っています。', RATE_LIMIT:'操作が多すぎます。少し待って再接続してください。', DUPLICATE_REQUEST:'同じ操作を重複して送信できません。', INVALID_TEAM:'3体と先発を正しく指定してください。', DATA_MISMATCH:'CSVのバージョンが一致しません。ページとサーバーのデータを確認してください。', BATTLE_STARTED:'戦闘開始後は編成・準備状態を変更できません。', ROOM_CLOSED:'この部屋は戦闘開始済みです。', BATTLE_INIT_FAILED:'戦闘初期化に失敗しました。', ILLEGAL_ACTION:'その行動は現在選択できません。', WRONG_TURN:'ターンが一致しません。', STALE_REVISION:'古い入力は受け付けられません。', ACTION_LOCKED:'このターンの行動は確定済みです。', WRONG_PHASE:'現在は入力を受け付けていません。', BATTLE_FINISHED:'この戦闘は終了しています。', ILLEGAL_REPLACEMENT:'その交代先は選択できません。', WRONG_BATTLE:'対戦IDが一致しません。', NOT_IN_BATTLE:'対戦を開始していません。', DUPLICATE_ACK:'演出完了は通知済みです。',SERVER_ERROR:'通信サーバーでエラーが発生したため対戦を停止しました。',BATTLE_PAUSED:'接続の復帰を待っています。',INVALID_TOKEN:'再接続の本人確認に失敗しました。',RECONNECT_EXPIRED:'再接続の猶予時間が終了しました。' };
   let socket = null, connecting = null, connectionAbort = null, inRoom = false, sequence = 0, pending = false, responseTimer;
   let catalog=null,roomState=null,team=[],lead=null,localVersion=null,battleId=null,battleUI=null;
@@ -35,6 +37,10 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
     if(generation!==mountGeneration||!inRoom)return;
     $('online-battle').replaceChildren(view);$('online-lobby').hidden=true;$('online-battle').hidden=false;
     battleUI=bindOnlineBattle(view,{...data,paused:!!data.paused||networkPaused||!socket},elements,payload=>{if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({...payload,requestId:'r'+(++sequence)}));},catalog.effectiveness);
+    const bgmToggle=view.querySelector('#online-bgm');bgmToggle.checked=battleMusic.enabled;bgmToggle.onchange=()=>battleMusic.setEnabled(bgmToggle.checked);
+    view.addEventListener('pointerdown',()=>battleMusic.retry());
+    view.addEventListener('keydown',()=>battleMusic.retry());
+    battleMusic.start(data.battle_id);
     view.querySelector('#online-fast').checked=fast;view.querySelector('#online-fast').dispatchEvent(new Event('change'));
     for(const packet of battleQueue)battleUI.handle(packet);battleQueue=[];
     $('online-battle-leave').onclick=()=>command('leave');
@@ -76,7 +82,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
     while ($('online-notices').children.length > 12) $('online-notices').firstElementChild.remove();
   }
   function finish() { pending = false; clearTimeout(responseTimer); controls(); }
-  function resetRoom() { clearResume();mountGeneration++;  battleUI?.dispose();battleUI=null;inRoom = false;roomState=null;team=[];lead=null;battleId=null;$('online-battle').replaceChildren();$('online-battle').hidden=true;$('online-lobby').hidden=false; $('online-code').textContent = ''; $('online-self').textContent = ''; $('online-peer').textContent = ''; }
+  function resetRoom() { battleMusic.leave();clearResume();mountGeneration++;  battleUI?.dispose();battleUI=null;inRoom = false;roomState=null;team=[];lead=null;battleId=null;$('online-battle').replaceChildren();$('online-battle').hidden=true;$('online-lobby').hidden=false; $('online-code').textContent = ''; $('online-self').textContent = ''; $('online-peer').textContent = ''; }
   async function connect() {
     if (connecting) return connecting;
     const target=connectionTarget(location,$('online-endpoint').value);if(!target.url)throw Error(target.message);
@@ -149,9 +155,9 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
   $('online-create').onclick = () => command('create');
   $('online-join-form').onsubmit = event => { event.preventDefault(); command('join'); };
   $('online-leave').onclick = () => command('leave');
-  $('online-ready').onclick=()=>command('ready',{ready:!roomState.ready[roomState.you],dataVersion:localVersion});
+  $('online-ready').onclick=()=>{if(!roomState.ready[roomState.you])battleMusic.prime();command('ready',{ready:!roomState.ready[roomState.you],dataVersion:localVersion});};
   $('online-setup').onclick=event=>{const button=event.target.closest('button');if(!button||button.disabled||pending)return;const pick=button.dataset.onlinePick,remove=button.dataset.onlineRemove,chosenLead=button.dataset.onlineLead;let next=[...team];if(pick)next=next.includes(pick)?next.filter(id=>id!==pick):[...next,pick];if(remove)next=next.filter(id=>id!==remove);const nextLead=chosenLead||(next.includes(lead)?lead:next[0]||null);if(pick||remove||chosenLead)command('team',{team:next,lead:nextLead,dataVersion:localVersion});};
-  window.addEventListener('pagehide', () => {connectionAbort?.abort();if(resumeInfo?.active){resumeInfo.expiresAt=Date.now()+resumeInfo.reconnectGraceMs;saveResume();}socket?.close(1000,'Leaving page');});
+  window.addEventListener('pagehide', () => {battleMusic.leave();connectionAbort?.abort();if(resumeInfo?.active){resumeInfo.expiresAt=Date.now()+resumeInfo.reconnectGraceMs;saveResume();}socket?.close(1000,'Leaving page');});
   if(resumeInfo?.active){$('online-endpoint').value=resumeInfo.endpoint;retryResume();}
   controls();
 })();

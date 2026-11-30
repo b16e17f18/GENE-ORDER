@@ -913,12 +913,7 @@ function playRankBattleBgm(rankBattleId) {
 }
 
 function randomBattleModeBgmId(random = Math.random) {
-  const candidates = [...state.bgmMap.values()].filter((bgm) => {
-    const battleId = safeText(bgm.name);
-    return bgm.bgm_path && (battleId.startsWith("battle_") || battleId.startsWith("arena_"));
-  });
-  if (!candidates.length) return "";
-  return candidates[Math.floor(random() * candidates.length)].bgm_id;
+  return randomGoBattleBgmId(state.bgmMap, random);
 }
 
 function playBattleModeBgm() {
