@@ -1,0 +1,444 @@
+const goeTraining = (() => {
+  const rules = geneOrderTraining;
+  const labels = { gene_order: '遺伝子補助', learnset: '習得技', individual: '個体', team: 'チーム' };
+  const descriptions = {
+    gene_order: ['遺伝子補助ID', '遺伝子補助名', '物理攻撃倍率', '物理防御倍率', '特殊攻撃倍率', '特殊防御倍率', '素早さ倍率'],
+    learnset: ['キャラクターID', 'キャラクター名（確認用）', '習得段階', '技ID'],
+    individual: ['個体ID', 'キャラクターID', ...rules.skillSlots.map((_, i) => '技' + (i + 1) + 'のID'), ...rules.stats.map(stat => stat.toUpperCase() + '強化ポイント'), '遺伝子補助ID'],
+    team: ['チームID', 'チーム名', 'チーム説明', ...rules.teamSlots.map((_, i) => '個体' + (i + 1) + 'のID')],
+  };
+  const has = key => Object.hasOwn(labels, key);
+  const find = (key, id, field = db[key].headers[0]) => db[key].rows.find(row => row[field] === id);
+  const named = key => db[key].rows.filter(row => row.name?.trim());
+  const usable = (key, id) => find(key, id)?.name?.trim();
+  const validId = value => typeof value === 'string' && /^[^\s]+$/.test(value);
+  const keyOf = (key, row) => key === 'learnset' ? JSON.stringify([row.character_id, row.skill_id]) : row[db[key].headers[0]];
+  const displaySkill = skill => skill.name + ' · ' + skill.skill_id;
+
+  function validate(types, rows) {
+    const errors = [];
+    const seen = new Set();
+    const pairs = new Set();
+    function reference(add, field, key, id, requireName = false) {
+      if (!validId(id)) add(field, 'IDを選択してください');
+      else if (!(requireName ? usable(key, id) : find(key, id))) add(field, key + '.csv に参照先がありません（' + id + '）');
+    }
+    for (const [index, row] of rows.entries()) {
+      const add = (field, message) => errors.push(types + '.csv ' + (index + 3) + '行 ' + field + '：' + message);
+      const idField = db[types].headers[0];
+      const id = keyOf(types, row);
+      if (!validId(row[idField])) add(idField, '空白を含まないIDが必要です');
+      if (seen.has(id)) add(idField, 'ID重複');
+      seen.add(id);
+      switch (types) {
+        case 'gene_order': {
+          if (!row.name?.trim()) add('name', '名称を入力してください');
+          const pair = rules.orderPair(row);
+          if (!pair) add('pa–sp', '異なる能力に1.1と0.9を一つずつ設定するか、全て1.0にしてください');
+          else {
+            const pairKey = pair.up + '/' + pair.down;
+            if (pairs.has(pairKey)) add('pa–sp', '補助の組み合わせが重複しています');
+            pairs.add(pairKey);
+          }
+          break;
+        }
+        case 'learnset':
+          reference(add, 'character_id', 'character', row.character_id, true);
+          reference(add, 'skill_id', 'skill', row.skill_id, true);
+          if (rules.integer(row.phase, 1) === null) add('phase', '1以上の整数が必要です');
+          break;
+        case 'individual': {
+          reference(add, 'character_id', 'character', row.character_id, true);
+          reference(add, 'order_id', 'gene_order', row.order_id);
+          if (find('gene_order', row.order_id) && !rules.orderPair(find('gene_order', row.order_id))) {
+            add('order_id', '参照先の補正倍率が不正です');
+          }
+          const { points, total } = rules.pointAllocation(row);
+          for (const [i, stat] of rules.stats.entries()) {
+            if (points[i] === null) add(stat, '0〜' + rules.pointLimit + 'の整数が必要です');
+          }
+          if (total > rules.totalLimit) add('hp–sp', '合計は' + rules.totalLimit + 'ポイントまでです');
+          const allowed = new Set(rules.learnedSkills(db.learnset.rows, row.character_id).map(learned => learned.skill_id));
+          for (const slot of rules.skillSlots) {
+            if (!row[slot]) continue;
+            reference(add, slot, 'skill', row[slot], true);
+            if (!allowed.has(row[slot])) add(slot, 'このキャラクターの習得技ではありません');
+          }
+          break;
+        }
+        case 'team': {
+          if (!row.name?.trim()) add('name', '名称を入力してください');
+          const slots = rules.teamSlots.filter(slot => row[slot]);
+          if (!slots.length) add('individual1–6', '1体以上の個体を選択してください');
+          for (const slot of slots) reference(add, slot, 'individual', row[slot]);
+          break;
+        }
+      }
+    }
+    return errors;
+  }
+
+  function references(key, row) {
+    if (!row) return [];
+    const matched = [];
+    if (key === 'individual') {
+      for (const team of db.team.rows) {
+        if (rules.teamSlots.some(slot => team[slot] === row.individual_id)) matched.push('チーム ' + team.name + '（' + team.team_id + '）');
+      }
+    } else if (key === 'gene_order' || key === 'learnset' || key === 'character' || key === 'skill') {
+      for (const individual of db.individual.rows) {
+        const skillUsed = rules.skillSlots.some(slot => individual[slot] === row.skill_id);
+        if ((key === 'gene_order' && individual.order_id === row.order_id)
+          || (key === 'character' && individual.character_id === row.character_id)
+          || (key === 'skill' && skillUsed)
+          || (key === 'learnset' && individual.character_id === row.character_id && skillUsed)) {
+          matched.push('個体 ' + individual.individual_id);
+        }
+      }
+      for (const learned of db.learnset.rows) {
+        if ((key === 'character' && learned.character_id === row.character_id) || (key === 'skill' && learned.skill_id === row.skill_id)) {
+          matched.push('習得技 ' + learned.character_id + ' / ' + learned.skill_id);
+        }
+      }
+    }
+    return matched;
+  }
+
+  function removalError(key, row) {
+    if (!row) return '';
+    if (key === 'individual' && !db.team.source) return '参照確認のため team.csv を読み込んでください。';
+    const used = references(key, row);
+    return used.length ? '参照中のため変更できません。\n' + used.join('\n') : '';
+  }
+
+  function defaults(key) {
+    if (key === 'gene_order') return rules.orderMultipliers('', '');
+    if (key === 'learnset') return { character_id: characterFilter, phase: '1', character_name: find('character', characterFilter)?.name ?? '' };
+    if (key === 'individual') {
+      return { ...Object.fromEntries(rules.stats.map(stat => [stat, '0'])),
+        order_id: db.gene_order.rows.find(row => rules.orderPair(row)?.up === '')?.order_id ?? '' };
+    }
+    return {};
+  }
+
+  function updateNames(data) {
+    for (const row of data.rows) {
+      const name = find('character', row.character_id)?.name;
+      if (name && row.character_name !== name) {
+        row.character_name = name;
+        data.dirty = true;
+      }
+    }
+  }
+
+  // All pairs in the official catalog are occupied. A replacement exchanges the two pairs.
+  function stageRows(key, data, row, index) {
+    const rows = data.rows.slice();
+    let swapped = null;
+    if (key === 'gene_order' && index >= 0) {
+      const oldPair = rules.orderPair(rows[index]);
+      const newPair = rules.orderPair(row);
+      if (oldPair && newPair && (oldPair.up !== newPair.up || oldPair.down !== newPair.down)) {
+        const otherIndex = rows.findIndex((other, i) => {
+          const pair = rules.orderPair(other);
+          return i !== index && pair?.up === newPair.up && pair.down === newPair.down;
+        });
+        if (otherIndex >= 0) {
+          swapped = rows[otherIndex];
+          rows[otherIndex] = { ...swapped, ...rules.orderMultipliers(oldPair.up, oldPair.down) };
+        }
+      }
+    }
+    rows[index < 0 ? rows.length : index] = { ...row };
+    return { rows, swapped };
+  }
+
+  let characterFilter = '';
+  function renderListFilter(key, container) {
+    container.replaceChildren();
+    if (key !== 'learnset') return;
+    select(container, 'キャラクターで絞り込み', characterOptions(), characterFilter, value => {
+      characterFilter = value;
+      openRow(db.learnset.rows.findIndex(row => row.character_id === value || !value));
+    }, '全キャラクター');
+  }
+
+  function visible(key, row) {
+    return key !== 'learnset' || !characterFilter || row.character_id === characterFilter;
+  }
+
+  function rowLabel(key, row) {
+    if (key === 'learnset') {
+      const skill = find('skill', row.skill_id);
+      return (find('character', row.character_id)?.name || row.character_name || row.character_id) +
+        ' · ' + (skill?.name || row.skill_id) + ' · phase ' + row.phase;
+    }
+    if (key === 'individual') return row.individual_id + ' · ' + (find('character', row.character_id)?.name || row.character_id);
+    return row.name + ' · ' + row[db[key].headers[0]];
+  }
+
+  function characterOptions() {
+    return named('character').map(row => [row.character_id, row.name + ' · ' + row.character_id]);
+  }
+
+  function field(parent, title, control) {
+    const label = el('label', title);
+    control.setAttribute('aria-label', title);
+    label.append(control);
+    parent.append(label);
+    return control;
+  }
+
+  function select(parent, title, entries, value, change, empty = '選択してください') {
+    const input = el('select');
+    const options = [['', empty], ...entries];
+    if (value && !options.some(([id]) => id === value)) options.push([value, '参照先不明 · ' + value]);
+    for (const [id, label] of options) {
+      const option = el('option', label);
+      option.value = id;
+      input.append(option);
+    }
+    input.value = value || '';
+    input.onchange = () => change(input.value);
+    return field(parent, title, input);
+  }
+
+  function input(parent, title, key, { multiline = false, numeric = false, change } = {}) {
+    const control = el(multiline ? 'textarea' : 'input');
+    if (numeric) control.inputMode = 'numeric';
+    control.value = draft[key] ?? '';
+    control.oninput = () => {
+      draft[key] = control.value;
+      change?.();
+    };
+    return field(parent, title, control);
+  }
+
+  function button(parent, title, action, disabled = false) {
+    const control = el('button', title);
+    control.type = 'button';
+    control.disabled = disabled;
+    control.onclick = action;
+    parent.append(control);
+    return control;
+  }
+
+  function box(parent, className) {
+    const control = el('div');
+    control.className = className;
+    parent.append(control);
+    return control;
+  }
+
+  function renderOrder(grid) {
+    const id = input(grid, '遺伝子補助ID', 'order_id');
+    id.readOnly = selected >= 0;
+    input(grid, '名称', 'name');
+    const choices = rules.boostedStats.map(stat => [stat, stat.toUpperCase()]);
+    let { up, down } = rules.orderPair(draft) ?? { up: '', down: '' };
+    const set = (edit = true) => {
+      const multipliers = rules.orderMultipliers(up, down);
+      if (edit) Object.assign(draft, multipliers ?? Object.fromEntries(rules.boostedStats.map(stat => [stat, ''])));
+      status.textContent = multipliers ? rules.boostedStats.map(stat => stat.toUpperCase() + ' ×' + Number(multipliers[stat]).toFixed(1)).join(' / ')
+        : '異なる能力を両方選ぶか、両方を「なし」にしてください。';
+    };
+    const upControl = select(grid, '強化能力', choices, up, value => { up = value; set(); }, 'なし');
+    const downControl = select(grid, '低下能力', choices, down, value => { down = value; set(); }, 'なし');
+    const status = box(grid, 'wide training-summary');
+    button(grid, '補助なしにする', () => {
+      up = down = upControl.value = downControl.value = '';
+      set();
+    });
+    if (rules.orderPair(draft)) set(false);
+    else status.textContent = 'CSVの補正倍率が不正です。強化能力と低下能力を選び直してください。';
+  }
+
+  function skillDetails(container, skill) {
+    container.replaceChildren();
+    if (!skill) return;
+    container.append(el('strong', displaySkill(skill)));
+    container.append(el('p', [skill.element, skill.element2 === 'none' ? '' : skill.element2,
+      skill.category, skill.attack_type === 'none' ? '' : skill.attack_type, '威力 ' + skill.power, 'EN ' + skill.cost].filter(Boolean).join(' · ')));
+    if (skill.text) container.append(el('p', skill.text));
+  }
+
+  function renderLearnset(grid) {
+    select(grid, 'キャラクター', characterOptions(), draft.character_id, value => {
+      draft.character_id = value;
+      draft.character_name = find('character', value)?.name ?? '';
+      draft.skill_id = '';
+      renderForm();
+    });
+    input(grid, '習得phase', 'phase', { numeric: true });
+    const count = rules.learnedSkills(db.learnset.rows, draft.character_id).length;
+    box(grid, 'wide training-summary').textContent = '登録済みの習得可能技 ' + count + ' 件';
+    const search = el('input');
+    field(grid, '技名・IDで検索', search);
+    const skills = named('skill');
+    const options = values => Array.from(new Set(values.filter(Boolean)), value => [value, value]);
+    let element = '';
+    let category = '';
+    let attackType = '';
+    select(grid, '属性', options(skills.flatMap(skill => [skill.element, skill.element2 === 'none' ? '' : skill.element2])), '', value => { element = value; refresh(); }, '全属性');
+    select(grid, '技分類', options(skills.map(skill => skill.category)), '', value => { category = value; refresh(); }, '全分類');
+    select(grid, '攻撃タイプ', options(skills.map(skill => skill.attack_type)), '', value => { attackType = value; refresh(); }, '全タイプ');
+    const skillField = box(grid, 'wide');
+    const detail = box(grid, 'wide training-summary');
+    function refresh() {
+      const registered = new Set(db.learnset.rows.filter((row, i) => i !== selected && row.character_id === draft.character_id).map(row => row.skill_id));
+      const query = search.value.trim().toLowerCase();
+      const choices = skills.filter(skill => skill.skill_id === draft.skill_id || (
+        !registered.has(skill.skill_id) && displaySkill(skill).toLowerCase().includes(query)
+        && (!element || skill.element === element || skill.element2 === element)
+        && (!category || skill.category === category) && (!attackType || skill.attack_type === attackType)
+      ));
+      skillField.replaceChildren();
+      select(skillField, '習得技（候補 ' + choices.length + ' 件）', choices.map(skill => [skill.skill_id, displaySkill(skill)]), draft.skill_id, value => {
+        draft.skill_id = value;
+        skillDetails(detail, find('skill', value));
+      }).disabled = !draft.character_id;
+      skillDetails(detail, find('skill', draft.skill_id));
+    }
+    search.oninput = refresh;
+    refresh();
+  }
+
+  function statTable(container, row, compare) {
+    const character = find('character', row.character_id);
+    const trained = rules.calculateStats(character, row, find('gene_order', row.order_id));
+    if (!trained) return;
+    const table = el('table');
+    const header = el('tr');
+    for (const title of ['能力', ...(compare ? ['基礎'] : []), '育成後', 'ランク']) header.append(el('th', title));
+    table.append(header);
+    for (const [stat, key] of Object.entries(rules.statFields)) {
+      const tr = el('tr');
+      tr.append(el('th', stat.toUpperCase()));
+      if (compare) tr.append(el('td', character[key]));
+      tr.append(el('td', String(trained[key])));
+      const rank = goStatRank(key, trained[key]);
+      const grade = el('td', rank.letter);
+      grade.style.color = rank.color;
+      tr.append(grade);
+      table.append(tr);
+    }
+    container.append(table);
+  }
+
+  function renderIndividual(grid) {
+    input(grid, '個体ID', 'individual_id');
+    select(grid, 'キャラクター', characterOptions(), draft.character_id, value => {
+      if (draft.character_id === value) return;
+      draft.character_id = value;
+      for (const slot of rules.skillSlots) draft[slot] = '';
+      renderForm();
+    });
+    const learned = rules.learnedSkills(db.learnset.rows, draft.character_id);
+    const moves = learned.flatMap(row => {
+      const skill = find('skill', row.skill_id);
+      return skill?.name ? [[row.skill_id, displaySkill(skill) + ' · phase ' + row.phase]] : [];
+    });
+    for (const [i, slot] of rules.skillSlots.entries()) {
+      select(grid, '技 ' + (i + 1), moves, draft[slot], value => { draft[slot] = value; }, '未設定');
+    }
+    select(grid, '遺伝子補助', db.gene_order.rows.map(row => [row.order_id, row.name + ' · ' + row.order_id]),
+      draft.order_id, value => { draft.order_id = value; refresh(); });
+    const points = box(grid, 'wide fields training-points');
+    const controls = new Map();
+    for (const stat of rules.stats) {
+      const group = box(points, 'training-point');
+      const control = input(group, stat.toUpperCase(), stat, { numeric: true, change: () => refresh() });
+      controls.set(stat, control);
+      const actions = box(group, 'training-actions');
+      for (const [delta, title] of [[-1, '−'], [1, '＋']]) {
+        const step = button(actions, title, () => {
+          const current = rules.integer(draft[stat], 0, rules.pointLimit) ?? 0;
+          const next = current + delta;
+          const other = rules.stats.filter(key => key !== stat).reduce((sum, key) => sum + (rules.integer(draft[key], 0, rules.pointLimit) ?? 0), 0);
+          if (next < 0 || next > rules.pointLimit || (delta > 0 && other + next > rules.totalLimit)) return;
+          control.value = draft[stat] = String(next);
+          refresh();
+        });
+        step.setAttribute('aria-label', stat.toUpperCase() + (delta < 0 ? 'を1減らす' : 'を1増やす'));
+      }
+    }
+    const summary = box(grid, 'wide training-summary');
+    button(grid, 'ポイント配分を初期化', () => {
+      for (const [stat, control] of controls) control.value = draft[stat] = '0';
+      refresh();
+    });
+    const comparison = box(grid, 'wide training-summary');
+    function refresh() {
+      const { total, valid } = rules.pointAllocation(draft);
+      summary.textContent = total === null ? '各能力は0〜32の整数で入力してください。'
+        : '使用済み ' + total + ' / 65 · 残り ' + (65 - total) + (valid ? '' : '（合計上限を超えています）');
+      comparison.replaceChildren();
+      statTable(comparison, draft, true);
+    }
+    refresh();
+  }
+
+  function teamMember(container, individual) {
+    if (!individual) return;
+    const character = find('character', individual.character_id);
+    const imagePath = characterImagePath(character?.image);
+    if (imagePath) {
+      const image = el('img');
+      image.alt = character.name;
+      image.loading = 'lazy';
+      const candidates = characterImageCandidates(character.image);
+      image.src = candidates.shift();
+      image.onerror = () => { if (candidates.length) image.src = candidates.shift(); else image.hidden = true; };
+      container.append(image);
+    }
+    container.append(el('strong', character?.name || individual.character_id));
+    const order = find('gene_order', individual.order_id);
+    container.append(el('p', '遺伝子補助 · ' + (order?.name || individual.order_id)));
+    statTable(container, individual, false);
+    const list = el('ul');
+    for (const slot of rules.skillSlots) {
+      const id = individual[slot];
+      if (id) list.append(el('li', find('skill', id)?.name || id));
+    }
+    if (list.childNodes.length) container.append(list);
+    else container.append(el('p', '技未設定'));
+  }
+
+  function renderTeam(grid) {
+    input(grid, 'チームID', 'team_id');
+    input(grid, 'チーム名', 'name');
+    input(grid, 'チーム説明', 'description', { multiline: true }).parentElement.classList.add('wide');
+    const entries = db.individual.rows.map(row => [row.individual_id, rowLabel('individual', row)]);
+    for (const [index, slot] of rules.teamSlots.entries()) {
+      const member = box(grid, 'training-member');
+      const summary = el('div');
+      const refresh = () => {
+        summary.replaceChildren();
+        teamMember(summary, find('individual', draft[slot]));
+      };
+      select(member, '個体 ' + (index + 1), entries, draft[slot], value => {
+        draft[slot] = value;
+        renderForm();
+      }, '空き枠');
+      const order = box(member, 'training-actions');
+      for (const [delta, title] of [[-1, '前へ'], [1, '後ろへ']]) {
+        const other = rules.teamSlots[index + delta];
+        button(order, title, () => {
+          [draft[slot], draft[other]] = [draft[other], draft[slot]];
+          renderForm();
+        }, !other || !draft[slot]);
+      }
+      member.append(summary);
+      refresh();
+    }
+  }
+
+  const renderers = { gene_order: renderOrder, learnset: renderLearnset, individual: renderIndividual, team: renderTeam };
+  function render(key) {
+    $('stats').textContent = '';
+    renderers[key](box($('form'), 'fields training-fields'));
+  }
+
+  return { labels, descriptions, has, keyOf, validate, removalError, defaults, updateNames, stageRows,
+    renderListFilter, visible, rowLabel, render };
+})();

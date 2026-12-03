@@ -1,0 +1,2 @@
+individual_id,character_id,skill1,skill2,skill3,skill4,hp,pa,pd,sa,sd,sp,order_id
+個体ID,キャラクターID,技1のID,技2のID,技3のID,技4のID,HP強化ポイント,PA強化ポイント,PD強化ポイント,SA強化ポイント,SD強化ポイント,SP強化ポイント,遺伝子補助ID

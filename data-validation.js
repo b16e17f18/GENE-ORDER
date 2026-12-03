@@ -383,3 +383,24 @@ function validateGeneOrderData(tables, imageExists) {
   }
   return diagnostics;
 }
+
+const GO_STAT_RANKS = [
+  { max: 20, letter: "G", color: "#A855F7" },
+  { max: 40, letter: "F", color: "#35CFFF" },
+  { max: 60, letter: "E", color: "#9ACD32" },
+  { max: 80, letter: "D", color: "#FFFF00" },
+  { max: 100, letter: "C", color: "#FFA500" },
+  { max: 120, letter: "B", color: "#FF0000" },
+  { max: 140, letter: "A", color: "#FF69B4" },
+  { max: 205, letter: "S", color: "#F7B9D4" },
+  { max: 380, letter: "SS", color: "#FFD700" },
+  { max: 580, letter: "SSS", color: "#7DF9FF" },
+  { max: Infinity, letter: "EX", color: "#FFFFFF" },
+];
+const GO_STAT_RANK_OFFSETS = { hp: 75, phy_atk: 20, phy_def: 20, sp_atk: 20, sp_def: 20, speed: 20 };
+
+function goStatRank(stat, currentValue) {
+  if (!Object.hasOwn(GO_STAT_RANK_OFFSETS, stat) || !Number.isFinite(currentValue)) return null;
+  const score = currentValue - GO_STAT_RANK_OFFSETS[stat];
+  return GO_STAT_RANKS.find(({ max }) => score <= max);
+}
