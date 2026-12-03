@@ -15,18 +15,18 @@ export async function renderInitialBattle(packet,elements) {
   view.querySelector('#battleLog').classList.add('is-visible');
   const footer=document.createElement('div');footer.className='go-battle-footer';footer.innerHTML='<p id="online-reconnect-status" role="status" hidden></p><label><input type="checkbox" id="online-fast"> 演出Skip</label><label><input type="checkbox" id="online-bgm" checked> BGM</label><button type="button" class="small-button" id="online-battle-leave">部屋を退出</button><details><summary>戦闘ログ</summary><ol id="online-battle-log"></ol></details><section id="online-result" hidden role="status"></section>';
   view.querySelector('.battle-card').append(footer);
-  const message=document.createElement('p');message.id='online-battle-message';message.className='command-note';message.setAttribute('role','status');message.textContent='接続を確認しています…';view.querySelector('#moveGrid').prepend(message);
+  const message=document.createElement('div');message.id='online-battle-message';message.className='command-note';message.setAttribute('role','status');message.textContent='接続を確認しています…';view.querySelector('#moveGrid').prepend(message);
   view.querySelector('#battleStatusPanel').classList.add('is-hidden');
   return view;
 }
 
 export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
   const $=selector=>view.querySelector(selector);
-  let state=initial.state,prompt=null,busy=false,stopped=false,disposed=false,revision=initial.revision,expanded=null,switching=false,inspectSide=null,sending=false,paused=!!initial.paused,playSequence=0;
+  let state=initial.state,prompt=null,busy=false,stopped=false,disposed=false,revision=initial.revision,expanded=null,switching=false,inspectSide=null,dodgeDetail=false,switchPreview=null,sending=false,paused=!!initial.paused,playSequence=0;
   const message=$('#online-battle-message'),label=()=>message;
   const details=document.createElement('dialog');details.id='online-details';details.className='detail-panel go-chart-panel';view.append(details);
   $('#online-fast').onchange=()=>view.classList.toggle('go-fast',$('#online-fast').checked);
-  function inspect(which){if(busy||disposed)return;inspectSide=which;expanded=null;switching=false;controls();}
+  function inspect(which){if(busy||disposed)return;dodgeDetail=false;switchPreview=null;inspectSide=which;expanded=null;switching=false;controls();}
   function update(next) {
     state=next;$('#online-turn').textContent=state.turn+'ターン';
     for(const [side,f,own]of [['player',state.self,true],['enemy',state.opponent,false]]) {
@@ -53,11 +53,11 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
     const grid=$('#moveGrid'),panel=$('#enemyInfoPanel'),available=!busy&&!sending&&!stopped&&!paused&&prompt;
     grid.classList.toggle('switch-grid',!!(switching||prompt?.phase==='replacement'));
     function draw(html){grid.innerHTML=html;grid.prepend(message);}
-    const inspecting=inspectSide&&!busy&&!disposed;
+    const inspecting=(inspectSide||switchPreview)&&!busy&&!disposed;
     panel.classList.toggle('is-hidden',!inspecting);grid.classList.toggle('is-hidden',!!inspecting);
     $('#glossaryButton').disabled=busy||disposed;
     $('#online-dodge').disabled=true;$('#switchTab').disabled=true;
-    if(inspecting){const own=inspectSide==='player',f=own?state.self:state.opponent;panel.innerHTML=onlineInspectMarkup(f,own,attributes(f.elements,elements),own?state.fields.self:state.fields.opponent);return;}
+    if(inspecting){const own=!!switchPreview||inspectSide==='player',f=switchPreview?state.ownTeam.find(f=>f.index===switchPreview.index):own?state.self:state.opponent;panel.innerHTML=onlineInspectMarkup(f,own,attributes(f.elements,elements),switchPreview?[]:own?state.fields.self:state.fields.opponent);if(switchPreview)panel.innerHTML=panel.innerHTML.replace('data-online-inspect-back','data-online-switch-back')+'<button type="button" class="primary-button" data-online-confirm-switch>交代</button>';return;}
     if(!available){draw('');label().textContent=stopped?'この対戦は終了しました。':paused?'再接続を待っています…':busy?'戦闘演出中…':'相手の入力・確認を待っています…';return;}
     if(prompt.phase==='replacement') {
       draw(prompt.replacement?prompt.replacement.candidates.map(c=>'<button class="switch-button" type="button" data-online-replace="'+c.index+'"><span class="switch-name">'+esc(c.name)+'</span><span class="switch-meta">体力 '+c.hp+'/'+c.maxHp+'</span></button>').join(''):'');
@@ -68,24 +68,28 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
     $('#online-dodge').disabled=!c.actions.some(a=>a.type==='move'&&a.moveId==='skill_000');$('#switchTab').disabled=!c.actions.some(a=>a.type==='switch');
     if(c.actions.some(a=>a.type==='skip')){draw('<button class="move-button" data-online-skip type="button">行動不可（ターンを進める）</button>');label().textContent='使用可能な技と交代先がありません。';return;}
     if(switching){draw(c.actions.filter(a=>a.type==='switch').map(a=>{const f=state.ownTeam.find(f=>f.index===a.index);return '<button class="switch-button" data-online-switch="'+a.index+'" type="button"><span class="switch-name">'+esc(f.name)+'</span><span class="switch-meta">体力 '+f.hp+'/'+f.maxHp+' / '+onlineEnergyBadge(f.energy)+'</span></button>';}).join('')+'<button class="small-button" data-online-back type="button">戻る</button>');label().textContent='自分の交代先を選択してください。';return;}
+    if(dodgeDetail){draw('<div class="go-expanded-move"><button class="move-button" type="button" data-online-confirm-dodge><span class="move-name">回避</span><span class="move-text">回避率 '+state.self.evasionPercent+'%</span></button><button class="small-button go-move-back" type="button" data-online-back>戻る</button></div>');label().textContent='回避を確認';return;}
     const expandedMove=c.moves.find(m=>m.id===expanded);
     draw(expandedMove?'<div class="go-expanded-move">'+card(expandedMove,true)+'<button class="small-button go-move-back" data-online-back type="button">戻る</button></div>':c.moves.filter(m=>m.id!=='skill_000').map(m=>'<div class="go-move-card">'+card(m)+'</div>').join(''));
     label().textContent=expandedMove?'自分の技を確認':prompt.selected.opponent?'相手は行動確定済みです。自分の行動を選択してください。':'自分の行動を選択';
   }
   function request(type,extra={}) {
     if(!prompt||busy||sending||stopped||paused)return;
-    sending=true;expanded=null;switching=false;inspectSide=null;controls();send({type,battle_id:initial.battle_id,turn:prompt.turn,revision:prompt.revision,...extra});
+    sending=true;expanded=null;switching=false;inspectSide=null;dodgeDetail=false;switchPreview=null;controls();send({type,battle_id:initial.battle_id,turn:prompt.turn,revision:prompt.revision,...extra});
   }
   view.addEventListener('keydown',event=>{const target=event.target.closest('[data-online-inspect]');if(target&&['Enter',' '].includes(event.key)){event.preventDefault();inspect(target.dataset.onlineInspect);}});
   view.addEventListener('click',event=>{const target=event.target.closest('[data-online-inspect]');if(target){inspect(target.dataset.onlineInspect);return;}if(event.target.closest('[data-online-inspect-back]')){inspectSide=null;controls();return;}if(event.target.closest('[data-online-detail-close]')){details.close();return;}const b=event.target.closest('button');if(!b||b.disabled)return;
     if(b.id==='glossaryButton'){const ids=[...elements.keys()];details.innerHTML='<h2>基本属性相性</h2><div class="go-chart-scroll"><table class="go-chart-table"><thead><tr><th>攻撃↓ 防御→</th>'+ids.map(id=>'<th>'+attributes([id],elements)+'</th>').join('')+'</tr></thead><tbody>'+ids.map(attack=>'<tr><th>'+attributes([attack],elements)+'</th>'+ids.map(defense=>'<td>×'+chart.find(r=>r.attack===attack&&r.defense===defense)?.multiplier+'</td>').join('')+'</tr>').join('')+'</tbody></table></div><button class="small-button" type="button" data-online-detail-close>戻る</button>';details.showModal();}
-    else if(b.id==='online-dodge')request('action',{action:{type:'move',moveId:'skill_000'}});
-    else if(b.id==='switchTab'){inspectSide=null;switching=!switching;expanded=null;controls();}
-    else if(b.hasAttribute('data-online-back')){switching=false;expanded=null;controls();}
-    else if(b.dataset.onlineOpen){expanded=b.dataset.onlineOpen;controls();}
+    else if(b.id==='online-dodge'){if(dodgeDetail)request('action',{action:{type:'move',moveId:'skill_000'}});else{dodgeDetail=true;inspectSide=null;switching=false;controls();}}
+    else if(b.hasAttribute('data-online-confirm-dodge'))request('action',{action:{type:'move',moveId:'skill_000'}});
+    else if(b.hasAttribute('data-online-switch-back')){switchPreview=null;controls();}
+    else if(b.hasAttribute('data-online-confirm-switch')){const choice=switchPreview;if(choice)request(choice.replacement?'replace':'action',choice.replacement?{index:choice.index}:{action:{type:'switch',index:choice.index}});}
+    else if(b.id==='switchTab'){inspectSide=null;dodgeDetail=false;switching=!switching;expanded=null;controls();}
+    else if(b.hasAttribute('data-online-back')){switching=false;dodgeDetail=false;expanded=null;controls();}
+    else if(b.dataset.onlineOpen){dodgeDetail=false;expanded=b.dataset.onlineOpen;controls();}
     else if(b.dataset.onlineUse)request('action',{action:{type:'move',moveId:b.dataset.onlineUse}});
-    else if(b.dataset.onlineSwitch!=null)request('action',{action:{type:'switch',index:Number(b.dataset.onlineSwitch)}});
-    else if(b.dataset.onlineReplace!=null)request('replace',{index:Number(b.dataset.onlineReplace)});
+    else if(b.dataset.onlineSwitch!=null){switchPreview={index:Number(b.dataset.onlineSwitch),replacement:false};controls();}
+    else if(b.dataset.onlineReplace!=null){switchPreview={index:Number(b.dataset.onlineReplace),replacement:true};controls();}
     else if(b.hasAttribute('data-online-skip'))request('action',{action:{type:'skip'}});
   });
   async function wait(ms) {const start=performance.now();while(!disposed&&!stopped&&!paused&&!$('#online-fast').checked&&performance.now()-start<ms)await new Promise(r=>setTimeout(r,16));}
@@ -99,7 +103,7 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
   }
   async function play(packet) {
     if(disposed||stopped||packet.revision<=revision)return;
-    const sequence=++playSequence;revision=packet.revision;inspectSide=null;if(details.open)details.close();busy=true;sending=false;prompt=null;controls();
+    const sequence=++playSequence;revision=packet.revision;inspectSide=null;dodgeDetail=false;switchPreview=null;if(details.open)details.close();busy=true;sending=false;prompt=null;controls();
     for(const event of packet.events) {
       if(disposed||stopped||paused)return;
       if(event.text){$('#battleLog').textContent=event.text;const li=document.createElement('li');li.textContent=event.text;$('#online-battle-log').append(li);}
@@ -108,16 +112,16 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
     }
     if(disposed||stopped||paused||sequence!==playSequence)return;update(packet.state);busy=false;label().textContent='相手の演出完了を待っています…';controls();send({type:'battle_ack',battle_id:initial.battle_id,revision:packet.revision});
   }
-  function finish(result) {inspectSide=null;stopped=true;busy=false;sending=false;controls();$('#online-result').hidden=false;$('#online-result').textContent={win:'あなたの勝利です！',lose:'あなたの敗北です。',draw:'引き分けです。'}[result]||'対戦は終了しました。';label().textContent=$('#online-result').textContent;$('#online-battle-leave').textContent='ルーム画面へ戻る（退出）';}
+  function finish(result) {dodgeDetail=false;switchPreview=null;inspectSide=null;stopped=true;busy=false;sending=false;controls();$('#online-result').hidden=false;$('#online-result').textContent={win:'あなたの勝利です！',lose:'あなたの敗北です。',draw:'引き分けです。'}[result]||'対戦は終了しました。';label().textContent=$('#online-result').textContent;$('#online-battle-leave').textContent='ルーム画面へ戻る（退出）';}
   prompt=initial.prompt||null;update(state);controls();
   if(initial.result)finish(initial.result);
   else if(!paused&&(initial.type!=='battle_restored'||initial.ackRequired))send({type:'battle_ack',battle_id:initial.battle_id,revision:initial.revision});
   if(paused)label().textContent='相手との接続が切れました。再接続を待っています。';
   return {
     handle(packet){if(packet.battle_id!==initial.battle_id)return;if(packet.type==='battle_update')void play(packet);else if(packet.type==='battle_prompt'){if(packet.revision<revision)return;revision=packet.revision;prompt=packet;sending=false;controls();}else if(packet.type==='battle_finished'){if(packet.state)update(packet.state);finish(packet.result);}else if(packet.type==='battle_stopped')this.stop(packet.reason);},
-    pause(text='相手との接続が切れました。再接続を待っています。'){inspectSide=null;paused=true;playSequence++;busy=false;sending=false;if(details.open)details.close();controls();label().textContent=text;},
+    pause(text='相手との接続が切れました。再接続を待っています。'){inspectSide=null;dodgeDetail=false;switchPreview=null;paused=true;playSequence++;busy=false;sending=false;if(details.open)details.close();controls();label().textContent=text;},
     error(text){sending=false;controls();label().textContent=text;},
-    stop(){inspectSide=null;stopped=true;busy=false;sending=false;controls();label().textContent='相手が退出・切断したため、この対戦は停止しました。';},
+    stop(){dodgeDetail=false;switchPreview=null;inspectSide=null;stopped=true;busy=false;sending=false;controls();label().textContent='相手が退出・切断したため、この対戦は停止しました。';},
     dispose(){disposed=true;stopped=true;if(details.open)details.close();},
   };
 }

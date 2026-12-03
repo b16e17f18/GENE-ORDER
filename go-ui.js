@@ -123,7 +123,7 @@ const geneOrderUI = (() => {
   function captureFrame(battle) {
     const teams = Object.fromEntries(SIDES.map((side) => [side, battle.teams[side].map((fighter) => {
       const { base, hp, maxHp, energy, fainted, dodgeActive, halfGuard, bind, pending, decoy, stages, statuses, defenses, timedEffects, nextElementPower, passive } = fighter;
-      return { base, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])),  form:fighter.form, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), transform: fighter.transform, currentElements: fighter.currentElements && [...fighter.currentElements], hp, maxHp, energy, fainted, dodgeActive, halfGuard, bind: bind && { turns: bind.turns },
+      return { base, dodgeUses:fighter.dodgeUses??0, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])),  form:fighter.form, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), transform: fighter.transform, currentElements: fighter.currentElements && [...fighter.currentElements], hp, maxHp, energy, fainted, dodgeActive, halfGuard, bind: bind && { turns: bind.turns },
         pending: pending && { ...pending }, decoy: decoy && { ...decoy }, stages: { ...stages },
         statuses: statuses.map((status) => ({ ...status })), defenses: new Map([...defenses].map(([id, entry]) => [id, { ...entry }])),
         nextElementPower: new Map(nextElementPower),
@@ -289,6 +289,7 @@ const geneOrderUI = (() => {
     let selected = {};
     let switchOpen = false;
     let inspectSide = null;
+    let switchPreview = null;
     let expandedMoveId = null;
     let epoch = 0;
     let motion;
@@ -582,13 +583,14 @@ const geneOrderUI = (() => {
     function openInspect(candidate) {
       if (phase !== "choice" || !match) return;
       expandedMoveId = null;
-      inspectSide = candidate;
+      inspectSide = candidate; switchPreview = null;
       switchOpen = false;
       renderCommands();
     }
 
-    function inspectMarkup(battle, side) {
-      const fighter = go.activeFighter(battle, side);
+    function inspectMarkup(battle, side, index = battle.active[side]) {
+      const fighter = battle.teams[side][index];
+      const detailBattle = index === battle.active[side] ? battle : {...battle,active:{...battle.active,[side]:index}};
       const opponent = go.activeFighter(battle, otherSide(side));
       const hidden = side === "enemy";
       const conditions = flags(fighter, battle, side);
@@ -598,7 +600,7 @@ const geneOrderUI = (() => {
         ? conditions.map(label => '<span class="effect-chip ' + (statusClasses.get(label) ?? 'effect-other') + '">' + esc(label) + '</span>').join("")
         : '<span class="effect-chip effect-none">なし</span>';
       const stats = BATTLE_INSPECT_GRAPH_STAT_KEYS.map(stat => {
-        const value = stat === "speed" ? go.effectiveSpeed(battle, side) : go.statValue(fighter, stat, { opponent });
+        const value = stat === "speed" ? go.effectiveSpeed(detailBattle, side) : go.statValue(fighter, stat, { opponent });
         return battleStatMarkup(stat, value, fighter.stages[stat], hidden);
       });
       if (!hidden) stats.push(battleStatMarkup("regen_value", go.battleBase(fighter).regen_value));
@@ -622,8 +624,8 @@ const geneOrderUI = (() => {
       </div>
       <div class="battle-inspect-body">
         <div class="dex-data-row battle-inspect-row"><span>状態</span><strong class="battle-info-chips">${chips}</strong></div>
-        ${hidden ? "" : `<div class="dex-data-row battle-inspect-row"><span>回避率</span><strong>${go.evasionRate(fighter, battle.turn)}%</strong></div>
-        <div class="dex-data-row battle-inspect-row"><span>EN回復</span><strong>${go.effectiveEnergyCharge(fighter, battle.turn)} EN / ターン</strong></div>`}
+        <div class="dex-data-row battle-inspect-row"><span>回避率</span><strong>${go.evasionRate(fighter, battle.turn)}%</strong></div>
+        ${hidden ? "" : `<div class="dex-data-row battle-inspect-row"><span>EN回復</span><strong>${go.effectiveEnergyCharge(fighter, battle.turn)} EN / ターン</strong></div>`}
         <div class="battle-inspect-stats">
           <div class="detail-section-title">能力値</div>
           <div class="detail-stats battle-inspect-stat-list">${stats.join("")}</div>
@@ -640,8 +642,8 @@ const geneOrderUI = (() => {
       const actor = go.activeFighter(battle, candidate);
       const blocking = !["choice", "switch"].includes(phase);
       const forced = phase === "switch";
-      const switching = forced || switchOpen;
-      const inspecting = phase === "choice" && inspectSide;
+      const switching = (forced || switchOpen) && switchPreview === null;
+      const inspecting = (phase === "choice" && inspectSide) || switchPreview !== null;
       $("moveGrid").classList.toggle("is-hidden", Boolean(switching || inspecting || phase === "finished"));
       $("switchGrid").classList.toggle("is-hidden", !switching || phase === "finished");
       $("enemyInfoPanel").classList.toggle("is-hidden", phase !== "finished" && !inspecting);
@@ -668,6 +670,11 @@ const geneOrderUI = (() => {
         $("switchGrid").querySelectorAll("button").forEach((button) => { button.disabled = true; });
         return;
       }
+      if (switchPreview !== null) {
+        $("enemyInfoPanel").innerHTML = inspectMarkup(battle, candidate, switchPreview).replace("data-go-inspect-back", "data-go-switch-back") +
+          '<button type="button" class="primary-button" data-go-confirm-switch="' + switchPreview + '">交代</button>';
+        return;
+      }
       if (inspecting) {
         $("enemyInfoPanel").innerHTML = inspectMarkup(battle, inspectSide);
         return;
@@ -692,6 +699,10 @@ const geneOrderUI = (() => {
       if (!go.checkAction(battle, candidate, { type: "skip" })) {
         $("moveGrid").innerHTML = '<div class="command-note">使用可能な技と交代先がありません。</div>' +
           '<button class="move-button" type="button" data-go-skip>行動不可（ターンを進める）</button>';
+        return;
+      }
+      if (expandedMoveId === DODGE) {
+        $("moveGrid").innerHTML = '<div class="command-note">回避を確認</div><div class="go-expanded-move"><button type="button" class="move-button" data-go-move="'+DODGE+'"><span class="move-name">回避</span><span class="move-text">回避率 '+go.evasionRate(actor,battle.turn)+'%</span></button><button type="button" class="small-button go-move-back" data-go-move-back>戻る</button></div>';
         return;
       }
       const moveIds = [...new Set(go.battleSkills(actor))].filter((id) => id !== DODGE);
@@ -754,7 +765,7 @@ const geneOrderUI = (() => {
       turnSide = "player";
       selected = {};
       switchOpen = false;
-      inspectSide = null;
+      inspectSide = null; switchPreview = null;
       $("go-official-log").replaceChildren();
       setPage("battle");
       currentBattleBgm = randomBattleModeBgmId(aiRandom);
@@ -861,7 +872,7 @@ const geneOrderUI = (() => {
         await waitPlayback(PLAYBACK_TIMING.turnEnd, current);
         if (current !== epoch) return;
         const battle = running.battle;
-        inspectSide = null;
+        inspectSide = null; switchPreview = null;
         drawBoard(captureFrame(battle));
         $("battleAnimationLayer").replaceChildren();
         message("");
@@ -888,7 +899,7 @@ const geneOrderUI = (() => {
         if (go.checkAction(match.battle, turnSide, action)) return;
         expandedMoveId = null;
         selected[turnSide] = action;
-        inspectSide = null;
+        inspectSide = null; switchPreview = null;
         if (settings.mode === "manual" && turnSide === "player") {
           turnSide = "enemy";
           switchOpen = false;
@@ -930,14 +941,15 @@ const geneOrderUI = (() => {
       const control = event.target.closest("button");
       if (!control || control.disabled) return;
       const command = control.dataset;
-      const battleAction = ["goMove", "goOpenMove", "goSwitch", "goSkip", "goTurn", "goReplay", "goRandomBattle", "goRerollOpponent"].some((key) => Object.hasOwn(command, key));
+      const battleAction = ["goMove", "goOpenMove", "goSwitch", "goConfirmSwitch", "goSkip", "goTurn", "goReplay", "goRandomBattle", "goRerollOpponent"].some((key) => Object.hasOwn(command, key));
       // Opening and confirming a move are separate steps, even within a double-click.
       // choose() clears expandedMoveId on acceptance; resolving phases still reject actions.
-      const moveCardStep = command.goOpenMove || (command.goMove && command.goMove === expandedMoveId);
+      const moveCardStep = command.goConfirmSwitch !== undefined || command.goOpenMove || (command.goMove && command.goMove === expandedMoveId);
       if (battleAction && event.detail > 1 && !moveCardStep) return;
       if (command.goPage) return showPage(command.goPage);
       if (Object.hasOwn(command, "goRandomBattle")) return startRandomBattle();
       if (Object.hasOwn(command, "goRerollOpponent")) return start();
+      if (Object.hasOwn(command,"goSwitchBack")) { switchPreview=null;renderCommands();return; }
       if (command.goOpenMove) {
         if (phase !== "choice") return;
         expandedMoveId = command.goOpenMove;
@@ -1003,15 +1015,21 @@ const geneOrderUI = (() => {
         start({ random: Object.hasOwn(command, "goReplay") && randomBattle, replay: Object.hasOwn(command, "goReplay") });
       } else if (control.id === "switchTab" || control.id === "fightTab" || Object.hasOwn(command, "goInspectBack")) {
         if (phase !== "choice") return;
-        inspectSide = null;
+        inspectSide = null; switchPreview = null;
         expandedMoveId = null;
         switchOpen = control.id === "switchTab";
         renderCommands();
       } else if (command.goSwitch !== undefined) {
-        const index = Number(command.goSwitch);
+        if (!["choice","switch"].includes(phase)) return;
+        switchPreview=Number(command.goSwitch);renderCommands();
+      } else if (command.goConfirmSwitch !== undefined) {
+        const index = Number(command.goConfirmSwitch);
+        if (!["choice","switch"].includes(phase) || index !== switchPreview) return;
+        switchPreview=null;
         if (phase === "switch") play(() => match.resume(index));
         else choose({ type: "switch", index });
       } else if (command.goMove) {
+        if(command.goMove===DODGE && expandedMoveId!==DODGE){if(phase!=="choice")return;expandedMoveId=DODGE;switchOpen=false;inspectSide=null;switchPreview=null;renderCommands();return;}
         choose({ type: "move", moveId: command.goMove });
       } else if (Object.hasOwn(command, "goSkip")) {
         choose({ type: "skip" });

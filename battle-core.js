@@ -746,7 +746,7 @@ const geneOrderBattle = (() => {
     for (const effect of (fighter.timedEffects ?? new Map()).values()) {
       if (activeTimed(effect, turn) && effectKind(effect.definition) === "evasion-boost") rate *= effect.definition.damage_value;
     }
-    return Math.max(0, Math.min(100, rate));
+    return Math.max(0, Math.min(100, rate)) * ((fighter.dodgeUses ?? 0) > 0 ? 0.5 : 1);
   }
 
   function priorityDetails(battle, side, move) {
@@ -1016,6 +1016,7 @@ const geneOrderBattle = (() => {
           applyPassiveStages(actor, side, "dodge-action", events);
           const chance = evasionRate(actor, battle.turn);
           const success = rollChance(chance, battle.random);
+          actor.dodgeUses = (actor.dodgeUses ?? 0) + 1;
           if (success) {
             actor.dodgeActive = true;
             setTimedEffect(actor.defenses, effect, battle.turn);
@@ -1387,6 +1388,7 @@ const geneOrderBattle = (() => {
     from.timedEffects.clear();
     from.defenses.clear();
     from.nextElementPower.clear();
+    from.dodgeUses = 0;
     from.dodgeActive = false;
     from.halfGuard = 0;
     from.pending = null;
@@ -1482,6 +1484,7 @@ const geneOrderBattle = (() => {
 
   function recordFaint(battle, side, fighter, events) {
     clearTransform(fighter, events, side);
+    fighter.dodgeUses = 0;
     fighter.statExchange = null;
     fighter.currentElements = null;
     fighter.bind = null;
@@ -1701,6 +1704,7 @@ const geneOrderBattle = (() => {
         actor.pending = null;
         continue;
       }
+      if (move.skill_id !== COMMON_MOVE_ID) actor.dodgeUses = 0;
       geneOrderPassives.recordMoveUse(actor, priorityInfo, side, events);
       for (const nextPower of result.nextPowers ?? []) {
         const { element, modifier } = nextPower;

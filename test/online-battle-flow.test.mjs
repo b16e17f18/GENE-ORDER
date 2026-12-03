@@ -36,7 +36,7 @@ test('both actions resolve once; next turn waits for BOTH playback acknowledgeme
 });
 test('all event snapshots and logs omit opposing exact HP/EN, seed, and private bench details',()=>{
  const h=make({patch:b=>{deterministicTarget(b);fixtureMove(b,hit);}});h.ack();h.turn({type:'move',moveId:hit.skill_id});
- for(const side of ['player','enemy']){const p=latest(h,side);assert.ok(p.events.length>0);for(const state of [p.state,...p.events.map(e=>e.state)])for(const key of ['hp','maxHp','energy','maxEnergy','stats','skills','stages','base','passiveState','evasionPercent','energyCharge'])assert.equal(Object.hasOwn(state.opponent,key),false,key);
+ for(const side of ['player','enemy']){const p=latest(h,side);assert.ok(p.events.length>0);for(const state of [p.state,...p.events.map(e=>e.state)])for(const key of ['hp','maxHp','energy','maxEnergy','stats','skills','stages','base','passiveState','energyCharge'])assert.equal(Object.hasOwn(state.opponent,key),false,key);
  const text=JSON.stringify(p);for(const key of ['actualDamage','decoyDamage','random','seed','history','powerRules','effectiveness'])assert.equal(text.includes('"'+key+'"'),false,key);}
  const safe=publicEvent({type:'residual',side:'enemy',actor:'相手',name:'毒',damage:123456},'player');assert.equal(JSON.stringify(safe).includes('123456'),false);
 });

@@ -163,3 +163,10 @@ test('formal manual UI and server adapter produce the same turn and replacement 
 });
 
 test('missing master files fail explicitly without MHB or browser fallback',()=>assert.throws(()=>loadBattleAdapter({root:new URL('../.cache/no-such-formal-masters/',import.meta.url).pathname}),/ENOENT/));
+
+
+test('own reserve details use their current form and only opposing evasion becomes public',()=>{
+ const session=start(),f=session.battle.teams.player[1];f.form={form_id:'fixture_form',base:{...f.base,phy_atk:f.base.phy_atk+100,evasion_percent:37},definition:{persist:true}};
+ const view=adapter.initialView(session,'player');assert.equal(view.ownTeam[1].stats.phy_atk,f.form.base.phy_atk);assert.equal(view.ownTeam[1].evasionPercent,37);assert.ok(view.ownTeam[1].skills.length);assert.ok(view.ownTeam[1].grades.phy_atk);
+ assert.equal(typeof view.opponent.evasionPercent,'number');for(const field of ['hp','maxHp','energy','stats','skills','passive'])assert.equal(Object.hasOwn(view.opponent,field),false,field);
+});

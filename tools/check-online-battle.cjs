@@ -25,7 +25,7 @@ async function run(edge,chrome,base,endpoint,mode){
  for(const p of pages)await p.locator('#online-battle-view').waitFor({state:'visible'});
  for(const p of pages)await p.locator('#online-fast').check();
  if(mode==='normal')await pages[0].locator('#online-fast').uncheck();
- for(const p of pages){await p.locator('#online-dodge:enabled').waitFor();await p.locator('#enemySprite').click();await p.locator('#online-details').waitFor({state:'visible'});assert.equal(await p.locator('#online-details [data-own-value]').count(),0);await p.locator('[data-online-detail-close]').click();await p.locator('#glossaryButton').click();assert.equal(await p.locator('#online-details tbody tr').count(),9);await p.locator('[data-online-detail-close]').click();}
+ for(const p of pages){await p.locator('#online-dodge:enabled').waitFor();await p.locator('#enemySprite').click();await p.locator('#enemyInfoPanel').waitFor({state:'visible'});assert.equal(await p.locator('#enemyInfoPanel [data-own-value]').count(),0);await p.locator('[data-online-inspect-back]').click();await p.locator('#glossaryButton').click();assert.equal(await p.locator('#online-details tbody tr').count(),9);await p.locator('[data-online-detail-close]').click();}
  if(reconnect){
   if(mode==='normal'){await reconnectPage(pages[0],pages[1],true);await pages[0].locator('#online-dodge:enabled').waitFor();}
   else{
@@ -41,13 +41,13 @@ async function run(edge,chrome,base,endpoint,mode){
   assert.ok(Date.now()-started<90000,mode+' browser timeout');let progressed=false;
   for(let side=0;side<2;side++){
    const p=pages[side];done[side]=await p.evaluate(()=>!!window.__onlineResult);if(done[side])continue;
-   const replacement=p.locator('[data-online-replace]:enabled');if(await replacement.count()){if(reconnect&&!replacementChecked){await reconnectPage(p,pages[1-side]);replacementChecked=true;await replacement.first().waitFor({state:'visible'});}await replacement.first().click();replacements++;progressed=true;continue;}
+   const replacement=p.locator('[data-online-replace]:enabled');if(await replacement.count()){if(reconnect&&!replacementChecked){await reconnectPage(p,pages[1-side]);replacementChecked=true;await replacement.first().waitFor({state:'visible'});}await replacement.first().click();await p.locator('[data-online-confirm-switch]').click();replacements++;progressed=true;continue;}
    const canChoose=await p.locator('[data-online-open]:enabled,#online-dodge:enabled,[data-online-skip]:enabled').count();if(!canChoose)continue;
    const input=await p.evaluate(()=>({state:window.__onlineState,prompt:window.__onlinePrompt}));if(input.prompt?.phase!=='choice'||input.prompt.selected.self)continue;
    const action=plan.choose(input.state,input.prompt.controls,side===0?'player':'enemy',mode,memo[side===0?'player':'enemy']);assert.ok(action);
-   if(action.type==='switch'){await p.locator('#switchTab').click();await p.locator('[data-online-switch="'+action.index+'"]').click();}
+   if(action.type==='switch'){await p.locator('#switchTab').click();await p.locator('[data-online-switch="'+action.index+'"]').click();await p.locator('[data-online-confirm-switch]').click();}
    else if(action.type==='skip')await p.locator('[data-online-skip]').click();
-   else if(action.moveId==='skill_000')await p.locator('#online-dodge').click();
+   else if(action.moveId==='skill_000'){await p.locator('#online-dodge').click();await p.locator('[data-online-confirm-dodge]').click();}
    else{await p.locator('[data-online-open="'+action.moveId+'"]').click();await p.locator('[data-online-use="'+action.moveId+'"]').click();}
    actions++;progressed=true;
    if(reconnect&&mode==='normal'&&!lockedChecked&&side===0){await reconnectPage(p,pages[1]);assert.equal(await p.evaluate(()=>window.__onlinePrompt.selected.self),true);lockedChecked=true;}
@@ -72,7 +72,7 @@ async function run(edge,chrome,base,endpoint,mode){
  const reports=[];
  for(let side=0;side<2;side++){
   const p=pages[side];await p.locator('#online-result').waitFor({state:'visible'});await p.screenshot({path:path.join(shots,mode+'-'+(side===0?'edge':'chrome')+'.png'),fullPage:true});
-  const report=await p.evaluate(()=>{const packets=window.__onlinePackets,updates=packets.filter(p=>p.type==='battle_update'||p.type==='battle_restored').map(p=>({...p,events:p.events||[]})),ids=[...new Set(packets.filter(p=>p.battle_id).map(p=>p.battle_id))];for(const p of updates)for(const s of [p.state,...p.events.map(e=>e.state)])for(const key of ['hp','maxHp','energy','maxEnergy','stats','skills','base','passiveState','evasionPercent','energyCharge'])if(Object.hasOwn(s.opponent,key))throw Error('Private opponent field '+key);return {result:window.__onlineResult,turn:window.__onlineState.turn,battleIds:ids,events:[...new Set(updates.flatMap(p=>p.events.map(e=>e.type)))],images:[...new Set(updates.flatMap(p=>p.events.flatMap(e=>[e.state.self.imageSrc,e.state.opponent.imageSrc])))]};});
+  const report=await p.evaluate(()=>{const packets=window.__onlinePackets,updates=packets.filter(p=>p.type==='battle_update'||p.type==='battle_restored').map(p=>({...p,events:p.events||[]})),ids=[...new Set(packets.filter(p=>p.battle_id).map(p=>p.battle_id))];for(const p of updates)for(const s of [p.state,...p.events.map(e=>e.state)])for(const key of ['hp','maxHp','energy','maxEnergy','stats','skills','base','passiveState','energyCharge'])if(Object.hasOwn(s.opponent,key))throw Error('Private opponent field '+key);return {result:window.__onlineResult,turn:window.__onlineState.turn,battleIds:ids,events:[...new Set(updates.flatMap(p=>p.events.map(e=>e.type)))],images:[...new Set(updates.flatMap(p=>p.events.flatMap(e=>[e.state.self.imageSrc,e.state.opponent.imageSrc])))]};});
   assert.equal(report.battleIds.length,1);reports.push(report);assert.equal(await p.evaluate(()=>typeof geneOrderBattle),'undefined');
  }
  assert.equal(reports[0].battleIds[0],reports[1].battleIds[0]);assert.deepEqual(reports.map(r=>r.result).sort(),['lose','win']);assert.equal(reports[0].turn,reports[1].turn);assert.deepEqual(errors,[]);

@@ -113,6 +113,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     const view = (fighter, own) => {
       const appearance = go.battleAppearance(fighter), opponent = go.activeFighter(battle, own ? other : side);
       const common = { character_id: appearance.character_id, name: fighter.base.name, imageSrc: appearance.imageSrc,
+        evasionPercent:go.evasionRate(fighter,battle.turn),
         elements: [...go.currentElements(fighter)], hpPercent: Math.ceil(100 * fighter.hp / fighter.maxHp),
         energySegments: Array.from({length: go.MAX_ENERGY}, (_, i) => i < fighter.energy),
         statuses: fighter.statuses.map(s => ({ id:s.definition.effect_id,name: s.definition.name, turns: s.turns })),
@@ -128,7 +129,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     };
     const fields = which => [...go.fieldEffectsForSide(battle,which).values()].map(e=>({name:e.definition.name,turns:Math.max(0,e.expires-battle.turn)}));
     return clone({ turn:battle.turn, self:view(go.activeFighter(battle,side),true), opponent:view(go.activeFighter(battle,other),false),
-      ownTeam:battle.teams[side].map((f,index)=>({index,character_id:f.base.character_id,name:f.base.name,hp:f.hp,maxHp:f.maxHp,energy:f.energy,fainted:f.fainted})), opponentCount:battle.teams[other].length,
+      ownTeam:battle.teams[side].map((f,index)=>({...view(f,true),index,character_id:f.base.character_id})), opponentCount:battle.teams[other].length,
       fields:{self:fields(side),opponent:fields(other)} });
   }
 
