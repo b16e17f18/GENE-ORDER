@@ -207,17 +207,25 @@ const geneOrderUI = (() => {
       '<header class="go-mobile-battle-header"><strong>GENE ORDER</strong><span id="go-mobile-turn"></span></header>');
     const dex = clone("#dexOverlay");
     title.querySelector(".title-stage").innerHTML = `
-      <div class="team-panel go-title-panel">
-        <h1>GENE ORDER</h1><p>v0.66</p>
-        <button class="primary-button" id="battleModeButton" type="button">BattleMode</button>
-        <button class="primary-button" type="button" data-go-random-battle>Random(3vs3)</button>
-        <p id="go-random-notice" role="status"></p>
-        <a class="small-button" id="onlineRoomButton" href="./online.html">通信対戦</a>
-        <div class="setup-actions">
-          <button class="small-button" data-go-page="dex" type="button">GENE名鑑</button>
-          <button class="small-button" data-go-chart type="button">属性相性表</button>
-          <button class="small-button" data-go-page="debug" type="button">Debug</button>
-        </div>
+      <div class="go-start-backdrop" aria-hidden="true"></div>
+      <div class="go-title-panel">
+        <header class="go-start-header">
+          <h1><img class="go-start-logo" src="./asset/ui/gene-order-logo.jpg" width="1280" height="426" alt="GENE ORDER" decoding="async" fetchpriority="high"></h1>
+        </header>
+        <nav class="go-start-menu" aria-label="メインメニュー">
+          <div class="go-start-primary-menu">
+            <button class="go-start-button go-start-primary" id="battleModeButton" type="button"><span>BattleMode</span></button>
+            <button class="go-start-button go-start-primary" type="button" data-go-random-battle><span>Random(3vs3)</span></button>
+            <a class="go-start-button go-start-primary" id="onlineRoomButton" href="./online.html"><span>通信対戦</span></a>
+          </div>
+          <div class="go-start-secondary-menu">
+            <button class="go-start-button go-start-secondary" data-go-page="dex" type="button"><span>GENE名鑑</span></button>
+            <button class="go-start-button go-start-secondary" data-go-chart type="button"><span>属性相性表</span></button>
+            <button class="go-start-button go-start-secondary go-start-debug" data-go-page="debug" type="button"><span>Debug</span></button>
+          </div>
+          <p id="go-random-notice" role="status"></p>
+        </nav>
+        <footer class="go-start-footer"><span class="go-start-footer-line" aria-hidden="true"></span><span class="go-title-version">v0.66</span></footer>
       </div>`;
     setup.querySelector(".brand-mark").textContent = "GO";
     setup.querySelector(".brand-sub").textContent = "GENE ORDER";
