@@ -1,0 +1,176 @@
+/* GO shared UI foundation. Tokens alone do not recolor existing game components.
+   Opt in per screen with data-go-theme="sf" and the go-theme-* component classes. */
+:root {
+  --go-color-background: #050507;
+  --go-color-panel: #171222;
+  --go-color-accent: #8050e8;
+  --go-color-text: #d9dce3;
+  --go-color-text-strong: #f4f0ff;
+  --go-color-text-muted: #aaa4ba;
+  --go-color-border: #59446f;
+  --go-color-border-soft: #b99bff26;
+  --go-color-accent-bright: #c9aaff;
+  --go-color-control-top: #271c3e;
+  --go-color-control: #100d19;
+  --go-color-control-bottom: #1b132a;
+  --go-color-selected: #2b1b46;
+  --go-color-disabled: #1b1922;
+  --go-color-disabled-border: #45414d;
+  --go-color-disabled-text: #a39daa;
+  --go-color-ambient-primary: #21103755;
+  --go-color-ambient-secondary: #15102980;
+  --go-color-ambient-line: #8e5de326;
+  --go-color-note: #e1c7ff;
+  --go-font-ui: "Segoe UI", "Noto Sans JP", "Yu Gothic", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+  --go-font-weight-control: 700;
+  --go-tracking-control: .055em;
+  --go-border-width: 1px;
+  --go-panel-radius: 6px;
+  --go-input-radius: 3px;
+  --go-cut-control: 14px;
+  --go-cut-prominent: 20px;
+  --go-focus-width: 2px;
+  --go-focus-offset: 4px;
+  --go-control-min-height: 44px;
+  --go-duration-interaction: 160ms;
+  --go-duration-logo: 1250ms;
+  --go-duration-ambient: 12s;
+  --go-glow-quiet: drop-shadow(0 0 3px #8050e838);
+  --go-glow-prominent: drop-shadow(0 0 5px #8050e866);
+  --go-glow-interactive: drop-shadow(0 0 7px #b17cff) drop-shadow(0 0 15px #8050e875);
+  --go-glow-focus: drop-shadow(0 0 6px #c9aaff) drop-shadow(0 0 14px #8050e8);
+  --go-glow-pressed: drop-shadow(0 0 12px #b17cff);
+  --go-glow-combat: drop-shadow(0 0 2px #8050e866);
+  --go-shadow-panel: 0 0 0 transparent;
+  --go-color-control-border: linear-gradient(110deg, var(--go-color-text), var(--go-color-accent) 18%, var(--go-color-accent) 70%, var(--go-color-accent-bright));
+  --go-color-secondary-border: linear-gradient(110deg, var(--go-color-text-muted), var(--go-color-border) 45%, var(--go-color-text-muted));
+  --go-color-hover-border: linear-gradient(110deg, var(--go-color-text-strong), var(--go-color-accent-bright) 30%, var(--go-color-accent-bright) 70%, var(--go-color-text-strong));
+}
+[data-go-theme="sf"] {
+  --go-glow-idle: var(--go-glow-quiet);
+  --go-glow-hover: var(--go-glow-interactive);
+  --go-decoration-low: .15;
+  --go-decoration-high: .25;
+  color: var(--go-color-text);
+  color-scheme: dark;
+  font-family: var(--go-font-ui);
+}
+/* These atmosphere presets only affect opted-in components. Stage 1 uses showcase. */
+[data-go-theme="sf"][data-go-atmosphere="showcase"] {
+  --go-glow-idle: var(--go-glow-prominent);
+  --go-decoration-low: .22;
+  --go-decoration-high: .42;
+}
+[data-go-theme="sf"][data-go-atmosphere="tactical"] {
+  --go-glow-idle: var(--go-glow-quiet);
+}
+[data-go-theme="sf"][data-go-atmosphere="combat"] {
+  --go-glow-idle: none;
+  --go-glow-hover: var(--go-glow-combat);
+  --go-glow-focus: var(--go-glow-combat);
+  --go-glow-pressed: var(--go-glow-combat);
+  --go-decoration-low: 0;
+  --go-decoration-high: 0;
+}
+[data-go-theme="sf"][data-go-atmosphere="research"] {
+  --go-glow-idle: none;
+  --go-glow-hover: var(--go-glow-quiet);
+  --go-glow-focus: var(--go-glow-quiet);
+  --go-glow-pressed: var(--go-glow-quiet);
+  --go-panel-radius: 4px;
+  --go-decoration-low: .08;
+  --go-decoration-high: .12;
+}
+[data-go-theme="sf"] .go-theme-panel {
+  color: var(--go-color-text);
+  background: var(--go-color-panel);
+  border: var(--go-border-width) solid var(--go-color-border);
+  border-radius: var(--go-panel-radius);
+  box-shadow: var(--go-shadow-panel);
+}
+[data-go-theme="sf"] .go-theme-button {
+  --go-button-cut: var(--go-cut-control);
+  --go-button-border: var(--go-color-control-border);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: var(--go-control-min-height);
+  margin: 0;
+  padding: 10px 24px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  color: var(--go-color-text-strong);
+  background: transparent;
+  font-family: var(--go-font-ui);
+  font-weight: var(--go-font-weight-control);
+  font-size: 1rem;
+  letter-spacing: var(--go-tracking-control);
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  filter: var(--go-glow-idle);
+  transition: filter var(--go-duration-interaction) ease, transform var(--go-duration-interaction) ease;
+}
+[data-go-theme="sf"] .go-theme-button::before,
+[data-go-theme="sf"] .go-theme-button::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  clip-path: polygon(var(--go-button-cut) 0, calc(100% - var(--go-button-cut)) 0, 100% 50%, calc(100% - var(--go-button-cut)) 100%, var(--go-button-cut) 100%, 0 50%);
+}
+[data-go-theme="sf"] .go-theme-button::before { inset: 0; background: var(--go-button-border); }
+[data-go-theme="sf"] .go-theme-button::after {
+  inset: var(--go-border-width) calc(var(--go-border-width) * 2);
+  background: linear-gradient(180deg, var(--go-color-control-top), var(--go-color-control) 52%, var(--go-color-control-bottom));
+}
+[data-go-theme="sf"] .go-theme-button > span { position: relative; z-index: 1; overflow-wrap: anywhere; }
+[data-go-theme="sf"] .go-theme-button[data-go-variant="secondary"] { --go-button-border: var(--go-color-secondary-border); }
+[data-go-theme="sf"] .go-theme-button:is(.is-active, [aria-pressed="true"], [aria-selected="true"])::before { background: var(--go-color-accent); }
+[data-go-theme="sf"] .go-theme-button:is(.is-active, [aria-pressed="true"], [aria-selected="true"])::after { background: var(--go-color-selected); }
+[data-go-theme="sf"] .go-theme-button:focus-visible {
+  outline: var(--go-focus-width) solid var(--go-color-accent-bright);
+  outline-offset: var(--go-focus-offset);
+  filter: var(--go-glow-focus);
+}
+[data-go-theme="sf"] .go-theme-button:focus-visible::before { background: var(--go-color-accent-bright); }
+[data-go-theme="sf"] .go-theme-button:active:not(:disabled):not([aria-disabled="true"]) { transform: scale(.985); filter: var(--go-glow-pressed); }
+[data-go-theme="sf"] .go-theme-button:active:not(:disabled):not([aria-disabled="true"])::before { background: var(--go-color-accent-bright); }
+@media (hover: hover) {
+  [data-go-theme="sf"] .go-theme-button:hover:not(:disabled):not([aria-disabled="true"]) { transform: translateY(-1px); filter: var(--go-glow-hover); }
+  [data-go-theme="sf"] .go-theme-button:hover:not(:disabled):not([aria-disabled="true"])::before { background: var(--go-color-hover-border); }
+}
+/* Disabled appearance never changes hit testing; existing UI remains responsible for legality. */
+[data-go-theme="sf"] .go-theme-button:is(:disabled, [aria-disabled="true"]) {
+  color: var(--go-color-disabled-text);
+  opacity: 1;
+  filter: none;
+  transform: none;
+  cursor: not-allowed;
+}
+[data-go-theme="sf"] .go-theme-button:is(:disabled, [aria-disabled="true"])::before { background: var(--go-color-disabled-border); }
+[data-go-theme="sf"] .go-theme-button:is(:disabled, [aria-disabled="true"])::after { background: var(--go-color-disabled); }
+[data-go-theme="sf"] .go-theme-input {
+  min-height: var(--go-control-min-height);
+  color: var(--go-color-text);
+  background: var(--go-color-control);
+  border: var(--go-border-width) solid var(--go-color-border);
+  border-radius: var(--go-input-radius);
+  font: inherit;
+}
+[data-go-theme="sf"] .go-theme-input:focus-visible {
+  outline: var(--go-focus-width) solid var(--go-color-accent-bright);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-go-theme="sf"] .go-theme-button { transition: none; }
+}

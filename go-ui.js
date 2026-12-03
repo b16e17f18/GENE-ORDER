@@ -201,6 +201,8 @@ const geneOrderUI = (() => {
     const shell = document.createElement("main");
     shell.className = "app-shell";
     const title = clone("#titleView");
+    title.dataset.goTheme = "sf";
+    title.dataset.goAtmosphere = "showcase";
     const setup = clone("#setupView");
     const arena = clone("#battleView");
     arena.querySelector(".battle-card").insertAdjacentHTML("afterbegin",
@@ -214,14 +216,14 @@ const geneOrderUI = (() => {
         </header>
         <nav class="go-start-menu" aria-label="メインメニュー">
           <div class="go-start-primary-menu">
-            <button class="go-start-button go-start-primary" id="battleModeButton" type="button"><span>BattleMode</span></button>
-            <button class="go-start-button go-start-primary" type="button" data-go-random-battle><span>Random(3vs3)</span></button>
-            <a class="go-start-button go-start-primary" id="onlineRoomButton" href="./online.html"><span>通信対戦</span></a>
+            <button class="go-theme-button go-start-button go-start-primary" id="battleModeButton" type="button"><span>バトルモード</span></button>
+            <button class="go-theme-button go-start-button go-start-primary" type="button" data-go-random-battle><span>ランダムバトル（3対3）</span></button>
+            <a class="go-theme-button go-start-button go-start-primary" id="onlineRoomButton" href="./online.html"><span>通信対戦</span></a>
           </div>
           <div class="go-start-secondary-menu">
-            <button class="go-start-button go-start-secondary" data-go-page="dex" type="button"><span>GENE名鑑</span></button>
-            <button class="go-start-button go-start-secondary" data-go-chart type="button"><span>属性相性表</span></button>
-            <button class="go-start-button go-start-secondary go-start-debug" data-go-page="debug" type="button"><span>Debug</span></button>
+            <button class="go-theme-button go-start-button go-start-secondary" data-go-variant="secondary" data-go-page="dex" type="button"><span>ジーン名鑑</span></button>
+            <button class="go-theme-button go-start-button go-start-secondary" data-go-variant="secondary" data-go-chart type="button"><span>属性相性表</span></button>
+            <button class="go-theme-button go-start-button go-start-secondary go-start-debug" data-go-variant="secondary" data-go-page="debug" type="button"><span>デバッグ</span></button>
           </div>
           <p id="go-random-notice" role="status"></p>
         </nav>

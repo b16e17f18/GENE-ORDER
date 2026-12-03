@@ -1,7 +1,7 @@
-/* Start screen only. Other GO screens retain their existing palette and layout. */
+/* Title layout and scene decoration. Shared skin lives in go-theme.css. */
 body:has(#go-app #titleView:not(.is-hidden)) {
   min-width: 0;
-  background: #030306;
+  background: var(--go-color-background);
 }
 #go-app > .app-shell:has(> #titleView:not(.is-hidden)) {
   width: 100%;
@@ -9,9 +9,6 @@ body:has(#go-app #titleView:not(.is-hidden)) {
   padding: 0;
 }
 #go-app #titleView {
-  --start-purple: #a976ff;
-  --start-silver: #e6e4f4;
-  color-scheme: dark;
   position: relative;
   isolation: isolate;
   display: grid;
@@ -19,11 +16,9 @@ body:has(#go-app #titleView:not(.is-hidden)) {
   min-height: 100svh;
   padding: clamp(14px, 3vw, 32px);
   overflow: clip;
-  color: var(--start-silver);
-  font-family: "Segoe UI", "Yu Gothic", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
   background:
-    radial-gradient(ellipse at 50% 58%, #21103755, transparent 56%),
-    radial-gradient(ellipse at 100% 100%, #15102980, transparent 44%), #030306;
+    radial-gradient(ellipse at 50% 58%, var(--go-color-ambient-primary), transparent 56%),
+    radial-gradient(ellipse at 100% 100%, var(--go-color-ambient-secondary), transparent 44%), var(--go-color-background);
 }
 #go-app #titleView .title-stage {
   position: relative;
@@ -41,12 +36,12 @@ body:has(#go-app #titleView:not(.is-hidden)) {
 }
 #go-app #titleView .title-stage::before {
   inset: 0;
-  border: 1px solid #b99bff26;
+  border: var(--go-border-width) solid var(--go-color-border-soft);
   clip-path: polygon(0 0, 28% 0, 28% 1px, 1px 1px, 1px 30%, 0 30%, 0 0, 100% 0, 100% 100%, 72% 100%, 72% calc(100% - 1px), calc(100% - 1px) calc(100% - 1px), calc(100% - 1px) 70%, 100% 70%, 100% 0);
 }
 #go-app #titleView .title-stage::after {
   inset: 14% -8% 8%;
-  border-inline: 1px solid #8e5de326;
+  border-inline: var(--go-border-width) solid var(--go-color-ambient-line);
   transform: skewX(-28deg);
 }
 #go-app #titleView .go-start-backdrop {
@@ -62,10 +57,14 @@ body:has(#go-app #titleView:not(.is-hidden)) {
   position: absolute;
   width: min(44vw, 360px);
   height: 290px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='208' viewBox='0 0 240 208'%3E%3Cg fill='%237746a5' fill-opacity='.05' stroke='%239b68dd' stroke-opacity='.5' stroke-width='1'%3E%3Cpath d='M30 0h60l30 52-30 52H30L0 52Zm90 52h60l30 52-30 52h-60L90 104ZM30 104h60l30 52-30 52H30L0 156ZM180 0h60l30 52-30 52h-60l-30-52Z'/%3E%3C/g%3E%3C/svg%3E") 0 0 / 180px 156px;
-  opacity: .4;
-  mask-image: linear-gradient(135deg, #000, transparent 82%);
-  animation: go-start-ambient 12s ease-in-out infinite alternate;
+  --go-hex-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='208' viewBox='0 0 240 208'%3E%3Cg fill='white' fill-opacity='.05' stroke='white' stroke-opacity='.5' stroke-width='1'%3E%3Cpath d='M30 0h60l30 52-30 52H30L0 52Zm90 52h60l30 52-30 52h-60L90 104ZM30 104h60l30 52-30 52H30L0 156ZM180 0h60l30 52-30 52h-60l-30-52Z'/%3E%3C/g%3E%3C/svg%3E");
+  background: linear-gradient(135deg, var(--go-color-accent-bright), transparent 82%);
+  -webkit-mask-image: var(--go-hex-mask);
+  mask-image: var(--go-hex-mask);
+  -webkit-mask-size: 180px 156px;
+  mask-size: 180px 156px;
+  opacity: var(--go-decoration-low);
+  animation: go-start-ambient var(--go-duration-ambient) ease-in-out infinite alternate;
 }
 #go-app #titleView .go-start-backdrop::before { top: 0; left: -8%; }
 #go-app #titleView .go-start-backdrop::after { right: -8%; bottom: 2%; transform: rotate(180deg); animation-delay: -6s; }
@@ -93,84 +92,21 @@ body:has(#go-app #titleView:not(.is-hidden)) {
   user-select: none;
   -webkit-user-drag: none;
 }
-#go-app #titleView:not(.is-hidden) .go-start-logo { animation: go-start-reveal 1.25s ease-out both; }
+#go-app #titleView:not(.is-hidden) .go-start-logo { animation: go-start-reveal var(--go-duration-logo) ease-out both; }
 #go-app #titleView .go-start-menu { width: min(100%, 660px); min-width: 0; margin-inline: auto; }
 #go-app #titleView .go-start-primary-menu { display: grid; gap: 14px; }
 #go-app #titleView .go-start-secondary-menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
 #go-app #titleView .go-start-secondary-menu .go-start-debug { grid-column: 1 / -1; width: 52%; justify-self: center; }
-#go-app #titleView .go-start-button {
-  --cut: 20px;
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  min-width: 0;
-  min-height: 64px;
-  margin: 0;
-  padding: 12px 28px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  outline: none;
-  color: #f3eeff;
-  background: transparent;
-  font: inherit;
-  font-family: "Segoe UI", "Yu Gothic", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
-  font-size: clamp(1.05rem, 2.4vw, 1.4rem);
-  font-weight: 700;
-  letter-spacing: .055em;
-  line-height: 1.3;
-  text-align: center;
-  text-decoration: none;
-  text-shadow: 0 0 12px #b898ff40;
-  cursor: pointer;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  touch-action: manipulation;
-  filter: drop-shadow(0 0 5px #8a46f64d);
-  transition: filter 160ms ease, transform 160ms ease;
-}
-#go-app #titleView .go-start-button::before,
-#go-app #titleView .go-start-button::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% 50%, calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 50%);
-}
-#go-app #titleView .go-start-button::before {
-  inset: 0;
-  background: linear-gradient(110deg, #d0bcf7, #975ee3 18%, #8854cc 70%, #d6beff);
-}
-#go-app #titleView .go-start-button::after {
-  inset: 1px 2px;
-  background: linear-gradient(180deg, #281741, #100d1c 52%, #1d1231);
-  transition: background-color 160ms ease;
-}
-#go-app #titleView .go-start-button > span { position: relative; z-index: 1; overflow-wrap: anywhere; }
-#go-app #titleView .go-start-secondary { --cut: 14px; min-height: 50px; font-size: 1rem; letter-spacing: .045em; }
-#go-app #titleView .go-start-secondary::before { background: linear-gradient(110deg, #a8a1c4, #685178 45%, #aaa0be); }
-#go-app #titleView .go-start-button:focus-visible {
-  filter: drop-shadow(0 0 6px #c48aff) drop-shadow(0 0 14px #9b45e8);
-  outline: 2px solid #e5ceff;
-  outline-offset: 4px;
-}
-#go-app #titleView .go-start-button:focus-visible::before,
-#go-app #titleView .go-start-button:active::before { background: #e2c9ff; }
-#go-app #titleView .go-start-button:active { transform: scale(.985); filter: drop-shadow(0 0 12px #b772ff); }
-@media (hover: hover) {
-  #go-app #titleView .go-start-button:hover { transform: translateY(-1px); filter: drop-shadow(0 0 7px #b97bff) drop-shadow(0 0 15px #6d3dc875); }
-  #go-app #titleView .go-start-button:hover::before { background: linear-gradient(110deg, #f1e6ff, #b578ff 30%, #bd8bff 70%, #f1e6ff); }
-}
-#go-app #titleView #go-random-notice { margin: 12px 0 0; color: #e1c7ff; font-size: .85rem; line-height: 1.6; }
+#go-app #titleView .go-start-button { width: 100%; min-height: 64px; padding: 12px 28px; font-size: clamp(1.05rem, 2.4vw, 1.4rem); }
+#go-app #titleView .go-start-primary { --go-button-cut: var(--go-cut-prominent); }
+#go-app #titleView .go-start-secondary { min-height: 50px; font-size: 1rem; letter-spacing: .045em; }
+#go-app #titleView #go-random-notice { margin: 12px 0 0; color: var(--go-color-note); font-size: .85rem; line-height: 1.6; }
 #go-app #titleView #go-random-notice:empty { display: none; }
 #go-app #titleView .go-start-footer { display: flex; align-items: center; gap: 24px; margin-top: 10px; }
-#go-app #titleView .go-start-footer-line { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #7c48c8, #c6b0e3 70%, #7c48c855); box-shadow: 0 0 7px #a55bff3b; }
-#go-app #titleView .go-title-version { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 2; color: #a7a1b7; font-size: .75rem; letter-spacing: .08em; white-space: nowrap; }
+#go-app #titleView .go-start-footer-line { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--go-color-accent), var(--go-color-text-muted) 70%, var(--go-color-border-soft)); }
+#go-app #titleView .go-title-version { position: fixed; right: max(18px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); z-index: 2; color: var(--go-color-text-muted); font-size: .75rem; letter-spacing: .08em; white-space: nowrap; }
 @keyframes go-start-reveal { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes go-start-ambient { from { opacity: .22; } to { opacity: .42; } }
+@keyframes go-start-ambient { from { opacity: var(--go-decoration-low); } to { opacity: var(--go-decoration-high); } }
 @media (max-width: 600px) {
   #go-app #titleView { padding: max(12px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
   #go-app #titleView .title-stage { padding: 20px 8px 16px; }
