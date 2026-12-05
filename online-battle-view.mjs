@@ -9,6 +9,7 @@ export async function renderInitialBattle(packet,elements) {
   const view=doc.querySelector('#legacy-screens').content.querySelector('#battleView').cloneNode(true);
   view.querySelector('.battle-card').insertAdjacentHTML('afterbegin','<header class="go-mobile-battle-header"><strong>GENE ORDER</strong><span id="online-turn">1ターン</span></header>');
   view.classList.remove('is-hidden');view.id='online-battle-view';view.setAttribute('aria-label','通信対戦');
+  view.dataset.goTheme='sf';view.dataset.goAtmosphere='combat';view.dataset.goLayout='legacy';
   view.querySelectorAll('#battleTutorialOverlay,#glossaryPanel,#exchangePanel,#switchGrid,#dexButton').forEach(n=>n.remove());
   const dodge=document.createElement('button');dodge.className='tab-button';dodge.id='online-dodge';dodge.textContent='回避';view.querySelector('.command-tabs').prepend(dodge);
   view.querySelector('#glossaryButton').textContent='相性';view.querySelectorAll('button').forEach(b=>b.disabled=true);
@@ -24,7 +25,7 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
   const $=selector=>view.querySelector(selector);
   let state=initial.state,prompt=null,busy=false,stopped=false,disposed=false,revision=initial.revision,expanded=null,switching=false,inspectSide=null,dodgeDetail=false,switchPreview=null,sending=false,paused=!!initial.paused,playSequence=0;
   const message=$('#online-battle-message'),label=()=>message;
-  const details=document.createElement('dialog');details.id='online-details';details.className='detail-panel go-chart-panel';view.append(details);
+  const details=document.createElement('dialog');details.id='online-details';details.className='detail-panel go-chart-panel';details.dataset.goTheme='sf';details.dataset.goAtmosphere='research';details.dataset.goLayout='legacy';view.append(details);
   $('#online-fast').onchange=()=>view.classList.toggle('go-fast',$('#online-fast').checked);
   function inspect(which){if(busy||disposed)return;dodgeDetail=false;switchPreview=null;inspectSide=which;expanded=null;switching=false;controls();}
   function update(next) {

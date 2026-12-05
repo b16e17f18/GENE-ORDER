@@ -776,5 +776,5 @@ const geneOrderPassives = (() => {
       slot: effect.slot, text: title + (message ? "：" + message : "が発動"), ...details });
   }
 
-  return { isFieldDefinition, readTypes, normalize, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
+  return { isFieldDefinition, readTypes, normalize, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, statCondition, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
 })();

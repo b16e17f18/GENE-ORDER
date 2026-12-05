@@ -1,3 +1,4 @@
+import { battleSkillCatalog } from '../test-support/skill-catalog.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
@@ -24,7 +25,7 @@ const strike = { skill_id: 'attack',name:'Attack',category:'attack',attack_type:
 const wait = { type:'wait' }, use = id => ({ type:'move',moveId:id });
 const base = (o={}) => ({ character_id:'test',name:'Test',hp:200,phy_atk:120,phy_def:100,sp_atk:160,sp_def:100,speed:120,regen_value:0,energy_charge:0,element_1:'none',element_2:null,skillIds:['attack'],...o });
 function make({moves=[strike],player,enemy,random=()=>.99,...other}={}) {
-  return go.createBattle({effects,battleEffects:defenses,passives,powerRules,skills:new Map(moves.map(m=>[m.skill_id,m])),effectiveness:chart,
+  return go.createBattle({effects,battleEffects:defenses,passives,powerRules,skills:battleSkillCatalog(skills,moves),effectiveness:chart,
     player:player??[base({skillIds:moves.map(m=>m.skill_id)})],enemy:enemy??[base({character_id:'target',name:'Target',hp:2000})],random,...other});
 }
 const active = (b,s='player') => go.activeFighter(b,s);

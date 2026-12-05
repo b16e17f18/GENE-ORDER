@@ -1,19 +1,13 @@
-// Stage 1: real browser checks for shared theme components and title-only rollout.
+// All four theme stages: common controls, title routes and strict geometry/meaning checks.
 // Usage: node tools/check-ui-theme.cjs (GO_PLAYWRIGHT_PATH may point to Playwright).
 const {chromium}=require(process.env.GO_PLAYWRIGHT_PATH||'playwright');
+const {compareBattle}=require('./check-ui-theme-stage3.cjs');
+const {compareResearch}=require('./check-ui-theme-stage4.cjs');
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..'),out=path.join(root,'.cache/ui-theme-stage1');
-async function checkUnchanged(page,selectors){
-  const result=await page.evaluate(selectors=>{
-    const sample=()=>selectors.flatMap(selector=>[...document.querySelectorAll(selector)].slice(0,8).map(n=>{const c=getComputedStyle(n),r=n.getBoundingClientRect();return {selector,color:c.color,background:c.backgroundColor,image:c.backgroundImage,border:c.border,font:c.fontFamily,shadow:c.boxShadow,width:r.width,height:r.height};}));
-    // Keep the established title layout active: a modal can share its outer shell.
-    const before=sample(),links=[...document.styleSheets].filter(s=>/go-theme\.css$/.test(s.href||''));
-    links.forEach(s=>s.disabled=true);const after=sample();links.forEach(s=>s.disabled=false);return {before,after};
-  },selectors);
-  assert.deepEqual(result.before,result.after,'shared theme must not restyle screens outside stage 1');
-}
+
 function contrast(a,b){const lum=s=>s.match(/\d+/g).slice(0,3).map(Number).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);}
 (async()=>{
  const {createLocalHttpServer}=await import('./local-http.mjs');const server=createLocalHttpServer(root);await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
@@ -31,12 +25,12 @@ function contrast(a,b){const lum=s=>s.match(/\d+/g).slice(0,3).map(Number).map(v
    for(const b of m.buttons){assert.equal(b.width,m.buttons[0].width);assert.ok(b.height>=44);assert.equal(b.select,'none');assert.ok(b.font.includes('Segoe UI'));assert.ok(b.left>=0&&b.right<=width&&b.bottom<=height);}
    assert.ok(m.buttons[0].bottom<m.buttons[1].top&&m.buttons[1].bottom<m.buttons[2].top);metrics.push(m);await page.screenshot({path:path.join(out,'title-'+width+'x'+height+'.png'),fullPage:true});
    await title.locator('#battleModeButton').focus();assert.equal(await title.locator('#battleModeButton').evaluate(n=>getComputedStyle(n).outlineStyle),'solid');await act(title.locator('#battleModeButton'));await ui.locator('#setupView').waitFor({state:'visible'});
-   await checkUnchanged(page,['body','#setupView .team-panel','#setupView .primary-button','#setupView .character-card','#setupView select']);await act(ui.locator('#setupView [data-go-page="title"]'));
-   await act(title.locator('[data-go-page="dex"]'));await ui.locator('#dexOverlay').waitFor({state:'visible'});await checkUnchanged(page,['#dexPanel','.detail-stat-grade','.go-attribute-icon']);await act(ui.locator('[data-go-close="dex"]'));
-   await act(title.locator('[data-go-chart]'));await page.locator('.go-chart-panel').waitFor({state:'visible'});await checkUnchanged(page,['.go-chart-panel','.go-chart-table td']);await page.keyboard.press('Escape');
-   await act(title.locator('[data-go-page="debug"]'));assert.equal(await page.locator('.go-preview').isVisible(),true);await checkUnchanged(page,['body','.go-preview','.go-report']);await act(page.getByRole('button',{name:'タイトルへ',exact:true}));
-   await act(title.locator('[data-go-random-battle]'));await ui.locator('#battleView').waitFor({state:'visible'});await checkUnchanged(page,['body','#battleView .battle-field','#battleView .move-button','#battleView .hp-fill','#battleView .energy-segment','#battleView .move-kind','#battleView .go-attribute-icon']);await act(ui.locator('.go-battle-footer [data-go-page="title"]'));
-   await act(title.locator('#onlineRoomButton'));await page.waitForURL('**/online.html');assert.equal(await page.locator('#online-create').isVisible(),true);assert.equal(await page.locator('[data-go-theme]').count(),0);assert.equal(await page.locator('link[href="./go-theme.css"]').count(),0);await page.close();console.log('PASS Japanese menus, all original routes, unchanged other screens: '+width+'x'+height);
+   assert.equal(await ui.locator('#setupView').getAttribute('data-go-atmosphere'),'tactical');assert.equal(await ui.locator('#setupView .team-panel').evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(23, 18, 34)');await act(ui.locator('#setupView [data-go-page="title"]'));
+   await act(title.locator('[data-go-page="dex"]'));await ui.locator('#dexOverlay').waitFor({state:'visible'});assert.equal(await ui.locator('#dexOverlay').getAttribute('data-go-atmosphere'),'research');await compareResearch(page,'#dexOverlay');await act(ui.locator('[data-go-close="dex"]'));
+   await act(title.locator('[data-go-chart]'));await page.locator('.go-chart-panel').waitFor({state:'visible'});await compareResearch(page,'.go-chart-panel');await page.keyboard.press('Escape');
+   await act(title.locator('[data-go-page="debug"]'));assert.equal(await page.locator('.go-preview').isVisible(),true);await compareResearch(page,'.go-preview');await act(page.getByRole('button',{name:'タイトルへ',exact:true}));
+   await act(title.locator('[data-go-random-battle]'));await ui.locator('#battleView').waitFor({state:'visible'});assert.equal(await ui.locator('#battleView').getAttribute('data-go-atmosphere'),'combat');await compareBattle(page,'#go-app #battleView');await act(ui.locator('.go-battle-footer [data-go-page="title"]'));
+   await act(title.locator('#onlineRoomButton'));await page.waitForURL('**/online.html');assert.equal(await page.locator('#online-create').isVisible(),true);assert.equal(await page.locator('#online-lobby').getAttribute('data-go-atmosphere'),'tactical');assert.equal(await page.locator('link[href="./go-theme.css"]').count(),1);await page.close();console.log('PASS Japanese menus, all original routes, all themed routes preserve geometry/meaning: '+width+'x'+height);
   }
   const fixture=await chrome.newPage({viewport:{width:800,height:600},reducedMotion:'reduce'});await fixture.setContent('<link rel="stylesheet" href="'+base+'/go-theme.css"><main data-go-theme="sf" data-go-atmosphere="showcase"><section class="go-theme-panel"><button class="go-theme-button" id="normal">通常</button><button class="go-theme-button" id="selected" aria-pressed="true">選択中</button><button class="go-theme-button" id="disabled" disabled>使用不可</button><input class="go-theme-input" value="入力欄"></section></main>');
   await fixture.waitForFunction(()=>getComputedStyle(document.querySelector('#disabled')).color==='rgb(163, 157, 170)');

@@ -1,19 +1,48 @@
 const goeTraining = (() => {
   const rules = geneOrderTraining;
-  const labels = { gene_order: '遺伝子補助', learnset: '習得技', individual: '個体', team: 'チーム' };
+  const labels = { gene_order: '遺伝子補助', learnset: '習得技', equipment: '装備品', individual: '個体', team: 'チーム' };
   const descriptions = {
     gene_order: ['遺伝子補助ID', '遺伝子補助名', '物理攻撃倍率', '物理防御倍率', '特殊攻撃倍率', '特殊防御倍率', '素早さ倍率'],
     learnset: ['キャラクターID', 'キャラクター名（確認用）', '習得段階', '技ID'],
-    individual: ['個体ID', 'キャラクターID', ...rules.skillSlots.map((_, i) => '技' + (i + 1) + 'のID'), ...rules.stats.map(stat => stat.toUpperCase() + '強化ポイント'), '遺伝子補助ID'],
+    equipment: ['装備ID', '装備品名', '装備可能種族', '効果説明', '発動タイミング', '効果タイプ', '効果量', '発動条件', '発動後に消滅するか', '装備品画像ID'],
+    individual: ['個体ID', 'キャラクターID', ...rules.skillSlots.map((_, i) => '技' + (i + 1) + 'のID'), ...rules.stats.map(stat => stat.toUpperCase() + '強化ポイント'), '遺伝子補助ID', '装備ID'],
     team: ['チームID', 'チーム名', 'チーム説明', ...rules.teamSlots.map((_, i) => '個体' + (i + 1) + 'のID')],
   };
   const has = key => Object.hasOwn(labels, key);
-  const find = (key, id, field = db[key].headers[0]) => db[key].rows.find(row => row[field] === id);
+  const find = (key, id, field = db[key]?.headers[0]) => db[key]?.rows.find(row => row[field] === id);
   const named = key => db[key].rows.filter(row => row.name?.trim());
   const usable = (key, id) => find(key, id)?.name?.trim();
   const validId = value => typeof value === 'string' && /^[^\s]+$/.test(value);
   const keyOf = (key, row) => key === 'learnset' ? JSON.stringify([row.character_id, row.skill_id]) : row[db[key].headers[0]];
   const displaySkill = skill => skill.name + ' · ' + skill.skill_id;
+
+  function characterSpecies(characterId) {
+    const species = masterIdLookup(db.species?.rows ?? [], 'species_id');
+    return species.get(find('character', characterId)?.species_id);
+  }
+
+  function equipmentError(individual, equipment = find('equipment', individual.equipment_id)) {
+    if (!individual.equipment_id) return '';
+    if (!equipment) return 'equipment.csv に参照先がありません（' + individual.equipment_id + '）';
+    if (!db.species) return '装備条件の確認には species.csv の読み込みが必要です。';
+    if (!geneOrderEquipment.canEquip(equipment, characterSpecies(individual.character_id))) {
+      return equipment.name + 'はこのキャラクターの種族では装備できません。装備を選び直すか解除してください。';
+    }
+    return '';
+  }
+
+  function equipmentReferenceErrors() {
+    return db.individual.rows.flatMap(row => {
+      const error = equipmentError(row);
+      return error ? ['個体 ' + row.individual_id + '：' + error] : [];
+    });
+  }
+
+  function equipmentSpeciesChangeError(old, replacement) {
+    const affected = db.individual.rows.filter(row => row.equipment_id === old.equipment_id && equipmentError(row, replacement));
+    return affected.length ? '種族の変更で装備条件を満たさなくなる個体があります。\n' +
+      affected.map(row => '個体 ' + row.individual_id).join('\n') : '';
+  }
 
   function validate(types, rows) {
     const errors = [];
@@ -53,6 +82,8 @@ const goeTraining = (() => {
           if (find('gene_order', row.order_id) && !rules.orderPair(find('gene_order', row.order_id))) {
             add('order_id', '参照先の補正倍率が不正です');
           }
+          const equipmentIssue = equipmentError(row);
+          if (equipmentIssue) add('equipment_id', equipmentIssue);
           const { points, total } = rules.pointAllocation(row);
           for (const [i, stat] of rules.stats.entries()) {
             if (points[i] === null) add(stat, '0〜' + rules.pointLimit + 'の整数が必要です');
@@ -66,6 +97,11 @@ const goeTraining = (() => {
           }
           break;
         }
+        case 'equipment':
+          geneOrderEquipment.validate(row, {
+            species: db.species?.rows, elements: db.element?.rows, statCondition: geneOrderPassives.statCondition,
+          }, add);
+          break;
         case 'team': {
           if (!row.name?.trim()) add('name', '名称を入力してください');
           const slots = rules.teamSlots.filter(slot => row[slot]);
@@ -84,6 +120,10 @@ const goeTraining = (() => {
     if (key === 'individual') {
       for (const team of db.team.rows) {
         if (rules.teamSlots.some(slot => team[slot] === row.individual_id)) matched.push('チーム ' + team.name + '（' + team.team_id + '）');
+      }
+    } else if (key === 'equipment') {
+      for (const individual of db.individual.rows) {
+        if (individual.equipment_id === row.equipment_id) matched.push('個体 ' + individual.individual_id);
       }
     } else if (key === 'gene_order' || key === 'learnset' || key === 'character' || key === 'skill') {
       for (const individual of db.individual.rows) {
@@ -107,6 +147,7 @@ const goeTraining = (() => {
   function removalError(key, row) {
     if (!row) return '';
     if (key === 'individual' && !db.team.source) return '参照確認のため team.csv を読み込んでください。';
+    if (key === 'equipment' && !db.individual.source) return '参照確認のため individual.csv を読み込んでください。';
     const used = references(key, row);
     return used.length ? '参照中のため変更できません。\n' + used.join('\n') : '';
   }
@@ -114,6 +155,7 @@ const goeTraining = (() => {
   function defaults(key) {
     if (key === 'gene_order') return rules.orderMultipliers('', '');
     if (key === 'learnset') return { character_id: characterFilter, phase: '1', character_name: find('character', characterFilter)?.name ?? '' };
+    if (key === 'equipment') return { consumable: 'FALSE' };
     if (key === 'individual') {
       return { ...Object.fromEntries(rules.stats.map(stat => [stat, '0'])),
         order_id: db.gene_order.rows.find(row => rules.orderPair(row)?.up === '')?.order_id ?? '' };
@@ -154,8 +196,23 @@ const goeTraining = (() => {
   }
 
   let characterFilter = '';
+  let equipmentSpeciesFilter = '';
+  let equipmentEffectFilter = '';
+  const speciesOptions = () => (db.species?.rows ?? []).map(row => [row.species_id, row.name + ' · ' + row.species_id]);
+  const effectOptions = () => Object.entries(geneOrderEquipment.effects).map(([id, effect]) => [id, effect.name + ' · ' + id]);
   function renderListFilter(key, container) {
     container.replaceChildren();
+    if (key === 'equipment') {
+      select(container, '種族で絞り込み', speciesOptions(), equipmentSpeciesFilter, value => {
+        equipmentSpeciesFilter = value;
+        list();
+      }, '全種族');
+      select(container, '効果で絞り込み', effectOptions(), equipmentEffectFilter, value => {
+        equipmentEffectFilter = value;
+        list();
+      }, '全効果');
+      return;
+    }
     if (key !== 'learnset') return;
     select(container, 'キャラクターで絞り込み', characterOptions(), characterFilter, value => {
       characterFilter = value;
@@ -164,6 +221,10 @@ const goeTraining = (() => {
   }
 
   function visible(key, row) {
+    if (key === 'equipment') {
+      return (!equipmentSpeciesFilter || geneOrderEquipment.canEquip(row, equipmentSpeciesFilter)) &&
+        (!equipmentEffectFilter || row.effect === equipmentEffectFilter);
+    }
     return key !== 'learnset' || !characterFilter || row.character_id === characterFilter;
   }
 
@@ -174,6 +235,10 @@ const goeTraining = (() => {
         ' · ' + (skill?.name || row.skill_id) + ' · phase ' + row.phase;
     }
     if (key === 'individual') return row.individual_id + ' · ' + (find('character', row.character_id)?.name || row.character_id);
+    if (key === 'equipment') {
+      const species = geneOrderEquipment.speciesIds(row).map(id => find('species', id, 'species_id')?.name ?? id).join('・');
+      return [row.name, row.equipment_id, species, geneOrderEquipment.effectOf(row.effect)?.name].filter(Boolean).join(' · ');
+    }
     return row.name + ' · ' + row[db[key].headers[0]];
   }
 
@@ -228,6 +293,90 @@ const goeTraining = (() => {
     control.className = className;
     parent.append(control);
     return control;
+  }
+
+  function equipmentImage(container, id, name) {
+    container.replaceChildren();
+    if (!id) return;
+    const path = geneOrderEquipment.imagePath(id);
+    if (!path) {
+      container.append(el('p', '画像IDの形式が不正です。'));
+      return;
+    }
+    const image = el('img');
+    image.alt = (name || '装備品') + 'の画像';
+    image.onerror = () => container.replaceChildren(el('p', '画像が見つかりません（' + id + '）'));
+    container.append(image);
+    image.src = path;
+  }
+
+  function equipmentDetails(container, id) {
+    container.replaceChildren();
+    if (!id) {
+      container.append(el('p', '装備なし'));
+      return;
+    }
+    const equipment = find('equipment', id);
+    if (!equipment) {
+      container.append(el('p', '装備品参照先不明（' + id + '）'));
+      return;
+    }
+    container.append(el('strong', equipment.name));
+    if (equipment.description) container.append(el('p', equipment.description));
+    equipmentImage(box(container, 'equipment-details'), equipment.image_id, equipment.name);
+  }
+
+  function renderEquipment(grid) {
+    input(grid, '装備品ID', 'equipment_id');
+    input(grid, '装備品名', 'name');
+    const species = el('fieldset');
+    species.className = 'wide';
+    species.append(el('legend', '装備可能種族'));
+    const choices = box(species, 'equipment-species');
+    const selectedSpecies = new Set(geneOrderEquipment.speciesIds(draft));
+    const speciesEntries = speciesOptions();
+    const unknown = [...selectedSpecies].filter(id => !speciesEntries.some(([value]) => value === id));
+    if (!db.species) species.append(el('p', '種族を選択するには species.csv を読み込んでください。'));
+    for (const [id, name] of [...speciesEntries, ...unknown.map(id => [id, '不明な種族ID（' + id + '）'])]) {
+      const control = el('input');
+      control.type = 'checkbox';
+      control.checked = selectedSpecies.has(id);
+      control.onchange = () => {
+        if (control.checked) selectedSpecies.add(id);
+        else selectedSpecies.delete(id);
+        draft.species = [...selectedSpecies].join('|');
+      };
+      field(choices, name, control);
+    }
+    grid.append(species);
+    input(grid, '効果説明', 'description', { multiline: true }).parentElement.classList.add('wide');
+    select(grid, '効果タイプ', effectOptions(), draft.effect, value => {
+      draft.effect = value;
+      draft.trigger = geneOrderEquipment.effectOf(value)?.trigger ?? '';
+      draft.condition = '';
+      renderForm();
+    });
+    select(grid, '発動タイミング', Object.entries(geneOrderEquipment.triggers), draft.trigger, value => { draft.trigger = value; });
+    const amount = input(grid, '効果量', 'value');
+    amount.inputMode = geneOrderEquipment.effectOf(draft.effect)?.value === 'integer' ? 'numeric' : 'decimal';
+    const condition = geneOrderEquipment.effectOf(draft.effect)?.condition;
+    if (condition === 'selfHp') {
+      input(grid, '発動条件', 'condition').placeholder = 'self_hp_lte:1/2';
+    } else if (condition === 'attackType' || condition === 'element') {
+      const conditions = condition === 'attackType'
+        ? Object.entries(geneOrderEquipment.attackTypes).map(([id, name]) => ['attack_type:' + id, name])
+        : (db.element?.rows ?? []).map(row => ['element:' + row.element_id, row.name + ' · ' + row.element_id]);
+      select(grid, '発動条件', conditions, draft.condition, value => { draft.condition = value; });
+      if (condition === 'element' && !db.element) grid.append(el('p', '属性を選択するには element.csv を読み込んでください。'));
+    } else {
+      const control = input(grid, '発動条件', 'condition');
+      control.placeholder = '条件なし';
+      control.disabled = !draft.condition;
+    }
+    select(grid, '消費型', [['FALSE', '非消費型（FALSE）'], ['TRUE', '消費型（TRUE）']], draft.consumable, value => { draft.consumable = value; });
+    input(grid, '装備品画像ID', 'image_id', { change: () => equipmentImage(preview, draft.image_id, draft.name) }).placeholder = '任意 · asset/equipment 内';
+    const preview = box(grid, 'wide equipment-details');
+    equipmentImage(preview, draft.image_id, draft.name);
   }
 
   function renderOrder(grid) {
@@ -343,6 +492,26 @@ const goeTraining = (() => {
     }
     select(grid, '遺伝子補助', db.gene_order.rows.map(row => [row.order_id, row.name + ' · ' + row.order_id]),
       draft.order_id, value => { draft.order_id = value; refresh(); });
+    const speciesId = characterSpecies(draft.character_id);
+    const equipmentOptions = db.equipment.rows.filter(row => geneOrderEquipment.canEquip(row, speciesId))
+      .map(row => [row.equipment_id, row.name + ' · ' + row.equipment_id]);
+    if (draft.equipment_id && !equipmentOptions.some(([id]) => id === draft.equipment_id)) {
+      const old = find('equipment', draft.equipment_id);
+      equipmentOptions.push([draft.equipment_id, '再選択が必要 · ' + (old?.name || draft.equipment_id)]);
+    }
+    select(grid, '装備品', equipmentOptions, draft.equipment_id, value => {
+      draft.equipment_id = value;
+      refreshEquipment();
+    }, '装備なし');
+    const equipmentNotice = box(grid, 'wide equipment-warning');
+    equipmentNotice.setAttribute('role', 'status');
+    const equipmentSummary = box(grid, 'wide equipment-details');
+    function refreshEquipment() {
+      equipmentNotice.textContent = equipmentError(draft) ||
+        (draft.character_id && !db.species ? '装備候補の表示には species.csv を読み込んでください。' : '');
+      equipmentDetails(equipmentSummary, draft.equipment_id);
+    }
+    refreshEquipment();
     const points = box(grid, 'wide fields training-points');
     const controls = new Map();
     for (const stat of rules.stats) {
@@ -394,6 +563,7 @@ const goeTraining = (() => {
     container.append(el('strong', character?.name || individual.character_id));
     const order = find('gene_order', individual.order_id);
     container.append(el('p', '遺伝子補助 · ' + (order?.name || individual.order_id)));
+    equipmentDetails(box(container, 'equipment-details'), individual.equipment_id);
     statTable(container, individual, false);
     const list = el('ul');
     for (const slot of rules.skillSlots) {
@@ -433,12 +603,12 @@ const goeTraining = (() => {
     }
   }
 
-  const renderers = { gene_order: renderOrder, learnset: renderLearnset, individual: renderIndividual, team: renderTeam };
+  const renderers = { gene_order: renderOrder, learnset: renderLearnset, equipment: renderEquipment, individual: renderIndividual, team: renderTeam };
   function render(key) {
     $('stats').textContent = '';
     renderers[key](box($('form'), 'fields training-fields'));
   }
 
-  return { labels, descriptions, has, keyOf, validate, removalError, defaults, updateNames, stageRows,
+  return { labels, descriptions, has, keyOf, validate, removalError, equipmentReferenceErrors, equipmentSpeciesChangeError, defaults, updateNames, stageRows,
     renderListFilter, visible, rowLabel, render };
 })();

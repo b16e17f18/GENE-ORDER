@@ -204,10 +204,21 @@ const geneOrderUI = (() => {
     title.dataset.goTheme = "sf";
     title.dataset.goAtmosphere = "showcase";
     const setup = clone("#setupView");
+    setup.dataset.goTheme = "sf";
+    setup.dataset.goAtmosphere = "tactical";
+    setup.dataset.goLayout = "legacy";
     const arena = clone("#battleView");
+    arena.dataset.goTheme = "sf";
+    arena.dataset.goAtmosphere = "combat";
+    arena.dataset.goLayout = "legacy";
     arena.querySelector(".battle-card").insertAdjacentHTML("afterbegin",
       '<header class="go-mobile-battle-header"><strong>GENE ORDER</strong><span id="go-mobile-turn"></span></header>');
     const dex = clone("#dexOverlay");
+    for (const view of [dex, setup.querySelector("#detailOverlay")]) {
+      view.dataset.goTheme = "sf";
+      view.dataset.goAtmosphere = "research";
+      view.dataset.goLayout = "legacy";
+    }
     title.querySelector(".title-stage").innerHTML = `
       <div class="go-start-backdrop" aria-hidden="true"></div>
       <div class="go-title-panel">
@@ -231,8 +242,9 @@ const geneOrderUI = (() => {
       </div>`;
     setup.querySelector(".brand-mark").textContent = "GO";
     setup.querySelector(".brand-sub").textContent = "GENE ORDER";
-    setup.querySelector(".roster-panel .panel-title").textContent = "GENE";
-    setup.querySelector("#randomBattleButton").textContent = "Random(3vs3)";
+    setup.querySelector(".roster-panel .panel-title").textContent = "ジーン";
+    setup.querySelector("#detailOverlay").setAttribute("aria-label", "ジーン詳細");
+    setup.querySelector("#randomBattleButton").textContent = "ランダムバトル（3対3）";
     setup.querySelector("#randomBattleButton").setAttribute("data-go-random-battle", "");
     setup.querySelector(".team-panel").insertAdjacentHTML("beforeend", `
       <label class="go-mode">対戦モード<select id="go-official-mode">
@@ -240,7 +252,7 @@ const geneOrderUI = (() => {
       </select></label>
       <p class="command-note" id="go-team-notice" aria-live="polite"></p>
       <button type="button" class="small-button" data-go-chart>属性相性表</button>
-      <button type="button" class="small-button" data-go-page="title">Title</button>`);
+      <button type="button" class="small-button" data-go-page="title">タイトル</button>`);
     arena.querySelector("#battleTutorialOverlay").remove();
     arena.querySelector("#exchangePanel").remove();
     arena.querySelector("#dexButton").remove();
@@ -274,6 +286,11 @@ const geneOrderUI = (() => {
     });
     const skillDialog = document.createElement("dialog");
     skillDialog.className = "detail-panel go-skill-dialog";
+    for (const view of [chartDialog, skillDialog]) {
+      view.dataset.goTheme = "sf";
+      view.dataset.goAtmosphere = "research";
+      view.dataset.goLayout = "legacy";
+    }
     skillDialog.setAttribute("aria-label", "技の詳細");
     skillDialog.innerHTML = '<div class="detail-header"><strong>技の詳細</strong><form method="dialog"><button class="small-button" autofocus>閉じる</button></form></div><div class="go-skill-dialog-content"></div>';
     shell.append(title, setup, arena, dex, chartDialog, skillDialog);

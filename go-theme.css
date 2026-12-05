@@ -21,6 +21,13 @@
   --go-color-ambient-secondary: #15102980;
   --go-color-ambient-line: #8e5de326;
   --go-color-note: #e1c7ff;
+  --go-color-image-surface: #25232d;
+  --go-color-semantic-light-ink: #111111;
+  --go-color-error-text: #ffb4c5;
+  --go-color-error-surface: #301b2a;
+  --go-surface-specimen: linear-gradient(var(--go-color-border-soft) 1px, transparent 1px), linear-gradient(90deg, var(--go-color-border-soft) 1px, transparent 1px);
+  --go-surface-control: linear-gradient(180deg, var(--go-color-control-top), var(--go-color-control) 52%, var(--go-color-control-bottom));
+  --go-font-tactical: var(--pixel-font, monospace);
   --go-font-ui: "Segoe UI", "Noto Sans JP", "Yu Gothic", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
   --go-font-weight-control: 700;
   --go-tracking-control: .055em;
@@ -47,24 +54,27 @@
   --go-color-hover-border: linear-gradient(110deg, var(--go-color-text-strong), var(--go-color-accent-bright) 30%, var(--go-color-accent-bright) 70%, var(--go-color-text-strong));
 }
 [data-go-theme="sf"] {
+  --go-font-active: var(--go-font-ui);
   --go-glow-idle: var(--go-glow-quiet);
   --go-glow-hover: var(--go-glow-interactive);
   --go-decoration-low: .15;
   --go-decoration-high: .25;
   color: var(--go-color-text);
   color-scheme: dark;
-  font-family: var(--go-font-ui);
+  font-family: var(--go-font-active);
 }
-/* These atmosphere presets only affect opted-in components. Stage 1 uses showcase. */
+/* Atmosphere presets only affect opted-in screens and components. */
 [data-go-theme="sf"][data-go-atmosphere="showcase"] {
   --go-glow-idle: var(--go-glow-prominent);
   --go-decoration-low: .22;
   --go-decoration-high: .42;
 }
 [data-go-theme="sf"][data-go-atmosphere="tactical"] {
+  --go-font-active: var(--go-font-tactical);
   --go-glow-idle: var(--go-glow-quiet);
 }
 [data-go-theme="sf"][data-go-atmosphere="combat"] {
+  --go-font-active: var(--go-font-tactical);
   --go-glow-idle: none;
   --go-glow-hover: var(--go-glow-combat);
   --go-glow-focus: var(--go-glow-combat);
@@ -73,6 +83,7 @@
   --go-decoration-high: 0;
 }
 [data-go-theme="sf"][data-go-atmosphere="research"] {
+  --go-font-active: var(--go-font-tactical);
   --go-glow-idle: none;
   --go-glow-hover: var(--go-glow-quiet);
   --go-glow-focus: var(--go-glow-quiet);
@@ -105,7 +116,7 @@
   outline: none;
   color: var(--go-color-text-strong);
   background: transparent;
-  font-family: var(--go-font-ui);
+  font-family: var(--go-font-active);
   font-weight: var(--go-font-weight-control);
   font-size: 1rem;
   letter-spacing: var(--go-tracking-control);
@@ -131,7 +142,7 @@
 [data-go-theme="sf"] .go-theme-button::before { inset: 0; background: var(--go-button-border); }
 [data-go-theme="sf"] .go-theme-button::after {
   inset: var(--go-border-width) calc(var(--go-border-width) * 2);
-  background: linear-gradient(180deg, var(--go-color-control-top), var(--go-color-control) 52%, var(--go-color-control-bottom));
+  background: var(--go-surface-control);
 }
 [data-go-theme="sf"] .go-theme-button > span { position: relative; z-index: 1; overflow-wrap: anywhere; }
 [data-go-theme="sf"] .go-theme-button[data-go-variant="secondary"] { --go-button-border: var(--go-color-secondary-border); }
@@ -173,4 +184,212 @@
 }
 @media (prefers-reduced-motion: reduce) {
   [data-go-theme="sf"] .go-theme-button { transition: none; }
+}
+
+
+/* Legacy layout adapter: skin existing components without resetting their box model.
+   In particular, preserve image frames, padding, line heights, grids and image styles. */
+body:has([data-go-theme="sf"][data-go-layout="legacy"]:not(.is-hidden):not([hidden])) {
+  background: var(--go-color-background);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.brand-mark, .panel-title, .small-button, .primary-button, .setup-mode-button, .team-slot-summary, .detail-button, .character-card, .selected-slot, .detail-panel) { outline: none; }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.team-panel, .roster-panel, .character-card, .selected-slot, .setup-party-slots, .detail-panel, .detail-stat, .detail-passive-card, .detail-skill-card, .dex-data-row) {
+  color: var(--go-color-text);
+  background: var(--go-color-panel);
+  border-color: var(--go-color-border);
+  border-radius: var(--go-input-radius);
+  box-shadow: var(--go-shadow-panel);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.brand-mark, .panel-title) {
+  color: var(--go-color-text-strong);
+  background: var(--go-surface-control);
+  border-color: var(--go-color-border);
+  box-shadow: var(--go-shadow-panel);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] .brand-sub { color: var(--go-color-text); text-shadow: none; }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.slot-meta, .card-slot-meta, .detail-subtitle) { color: var(--go-color-text-muted); }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.slot-name, .card-name, .detail-title, .detail-stat-label, .detail-stat-value) { color: var(--go-color-text); }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.card-image-frame, .detail-image-frame) {
+  background: var(--go-color-image-surface);
+  border-color: var(--go-color-border);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.detail-header, .detail-stat-track) { border-color: var(--go-color-border); }
+[data-go-theme="sf"][data-go-layout="legacy"] .detail-stat-track { background: var(--go-color-control); }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.detail-skill-text, .detail-passive-text, .command-note) {
+  color: var(--go-color-note);
+  background: var(--go-color-control);
+  border-color: var(--go-color-border);
+  box-shadow: var(--go-shadow-panel);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.small-button, .primary-button, .setup-mode-button, .team-slot-summary, .detail-button) {
+  color: var(--go-color-text-strong);
+  background: var(--go-surface-control);
+  border-color: var(--go-color-border);
+  border-radius: var(--go-input-radius) 0 var(--go-input-radius) 0;
+  box-shadow: var(--go-shadow-panel);
+  font-family: var(--go-font-active);
+  text-shadow: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.setup-mode-button.is-active, .team-slot-summary[aria-pressed="true"]) {
+  color: var(--go-color-text-strong);
+  background: var(--go-color-selected);
+  border-color: var(--go-color-accent-bright);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.character-card.is-selected, .setup-party-slots.is-active) {
+  background: var(--go-color-selected);
+  border-color: var(--go-color-accent);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] .card-select-button { color: var(--go-color-text); font-family: var(--go-font-active); }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.small-button, .primary-button, .setup-mode-button, .team-slot-summary, .detail-button):disabled {
+  color: var(--go-color-disabled-text);
+  background: var(--go-color-disabled);
+  border-color: var(--go-color-disabled-border);
+  box-shadow: none;
+  opacity: 1;
+}
+[data-go-theme="sf"][data-go-layout="legacy"] .character-card:has(.card-select-button:disabled) { border-color: var(--go-color-disabled-border); }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(input, select, textarea) {
+  color: var(--go-color-text);
+  background: var(--go-color-control);
+  border-color: var(--go-color-border);
+  accent-color: var(--go-color-accent);
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: var(--go-focus-width) solid var(--go-color-accent-bright);
+  outline-offset: var(--go-focus-offset);
+}
+@media (hover: hover) {
+  [data-go-theme="sf"][data-go-layout="legacy"] :is(.small-button, .primary-button, .setup-mode-button, .team-slot-summary, .detail-button):hover:not(:disabled) {
+    border-color: var(--go-color-accent-bright);
+    filter: var(--go-glow-quiet);
+  }
+}
+[data-go-theme="sf"][data-go-layout="legacy"] :is(.small-button, .primary-button, .setup-mode-button, .team-slot-summary, .detail-button):active:not(:disabled) { border-color: var(--go-color-accent-bright); }
+[data-go-theme="sf"][data-go-layout="legacy"] :is(#online-connection, #online-data-status, #online-ready-status) { color: var(--go-color-note); }
+[data-go-theme="sf"][data-go-layout="legacy"] #online-code { color: var(--go-color-accent-bright); }
+[data-go-theme="sf"][data-go-layout="legacy"] #online-error { color: var(--go-color-error-text); background: var(--go-color-error-surface); }
+[data-go-theme="sf"][data-go-layout="legacy"] summary { color: var(--go-color-text-muted); }
+
+/* Combat skin: shared offline/online components only. Never style the battlefield,
+   sprites, animation layers, HP/EN fills, status/category/element/rank colors here.
+   Keep legacy border widths and all box metrics, including unavailable detail cards. */
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.battle-card, .hud, .battle-console, .command-panel, .command-lights, .battle-status-panel, .battle-inspect-panel, .go-battle-footer, .go-mobile-battle-header) {
+  color: var(--go-color-text);
+  background: var(--go-color-panel);
+  border-color: var(--go-color-border);
+  box-shadow: var(--go-shadow-panel);
+  outline: none;
+}
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.battle-log, .command-note) {
+  color: var(--go-color-text-strong);
+  background: var(--go-color-control);
+  border-color: var(--go-color-border);
+  box-shadow: var(--go-shadow-panel);
+  outline: none;
+  text-shadow: none;
+}
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.hud-name, .hud-value, .hp-line, .energy-line, .battle-info-line, .switch-name, .detail-section-title) { color: var(--go-color-text); }
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.switch-meta, .battle-info-label) { color: var(--go-color-text-muted); }
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] .battle-inspect-header { border-color: var(--go-color-border); }
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button, .switch-button, .move-button, .small-button, .primary-button) {
+  border-color: var(--go-color-border);
+  border-radius: var(--go-input-radius) 0 var(--go-input-radius) 0;
+  box-shadow: var(--go-shadow-panel);
+  outline: none;
+}
+/* A move's element background is a semantic color, so it remains unchanged. */
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button, .switch-button, .small-button, .primary-button, .move-button:not([class*="move-element-"])) {
+  color: var(--go-color-text-strong);
+  background: var(--go-surface-control);
+  text-shadow: none;
+}
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button, .switch-button, .move-button):disabled {
+  border-color: var(--go-color-disabled-border);
+}
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button, .switch-button):disabled {
+  color: var(--go-color-disabled-text);
+  background: var(--go-color-disabled);
+}
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button.is-active, .switch-button.is-active-member) { border-color: var(--go-color-accent-bright); }
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button, .switch-button, .move-button, .small-button, .primary-button):focus-visible {
+  outline: var(--go-focus-width) solid var(--go-color-accent-bright);
+  outline-offset: var(--go-focus-offset);
+}
+@media (hover: hover) {
+  #go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button, .switch-button, .move-button, .small-button, .primary-button):hover:not(:disabled) {
+    border-color: var(--go-color-accent-bright);
+    filter: var(--go-glow-combat);
+  }
+}
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.tab-button, .switch-button, .move-button, .small-button, .primary-button):active:not(:disabled) { border-color: var(--go-color-accent-bright); }
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(#online-reconnect-status, #online-result) { color: var(--go-color-note); }
+
+/* Existing resistance cells have semantic pale red/blue backgrounds. Keep their ink. */
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] .resistance-cell { color: var(--go-color-semantic-light-ink); }
+
+/* Research/data screens reuse the legacy adapter; only paint changes here.
+   Preserve stat fills, grade colors, element artwork and colored matchup cells. */
+[data-go-theme="sf"][data-go-layout="legacy"]:is(.detail-panel, .go-preview) {
+  color: var(--go-color-text);
+  background: var(--go-color-panel);
+  border-color: var(--go-color-border);
+  box-shadow: var(--go-shadow-panel);
+  outline: none;
+}
+[data-go-theme="sf"][data-go-atmosphere="research"] :is(.dex-list, .go-card, .go-report pre) {
+  color: var(--go-color-text);
+  background: var(--go-color-control);
+  border-color: var(--go-color-border);
+  box-shadow: var(--go-shadow-panel);
+}
+[data-go-theme="sf"][data-go-atmosphere="research"] :is(.dex-list-button, .go-battle-form button) {
+  color: var(--go-color-text);
+  background: var(--go-color-panel);
+  border-color: var(--go-color-border);
+  border-radius: var(--go-input-radius) 0 var(--go-input-radius) 0;
+  box-shadow: var(--go-shadow-panel);
+  outline: none;
+}
+[data-go-theme="sf"][data-go-atmosphere="research"] .dex-list-button.is-selected {
+  color: var(--go-color-text-strong);
+  background: var(--go-color-selected);
+  border-color: var(--go-color-accent-bright);
+}
+[data-go-theme="sf"][data-go-atmosphere="research"] :is(.detail-section-title, .go-header) {
+  color: var(--go-color-text);
+  border-color: var(--go-color-border);
+  box-shadow: inset 0 -1px 0 var(--go-color-border-soft);
+}
+[data-go-theme="sf"][data-go-atmosphere="research"] .detail-image-frame {
+  background-image: var(--go-surface-specimen);
+  background-size: 24px 24px;
+}
+[data-go-theme="sf"][data-go-layout="legacy"] a { color: var(--go-color-accent-bright); }
+[data-go-theme="sf"][data-go-atmosphere="research"] #go-status[role="alert"] { color: var(--go-color-error-text); }
+#go-app [data-go-theme="sf"] .go-chart-table :is(th, td) { border-color: var(--go-color-border); }
+#go-app [data-go-theme="sf"] .go-chart-table th {
+  color: var(--go-color-text);
+  background: var(--go-color-control);
+}
+/* The online chart has plain numeric cells, rather than colored matchup classes. */
+#go-app [data-go-theme="sf"] .go-chart-table td:not([class*="go-match-"]) {
+  color: var(--go-color-text);
+  background: var(--go-color-panel);
+}
+#go-app [data-go-theme="sf"][data-go-atmosphere="combat"] :is(.battle-inspect-panel:has([data-go-replay]), #online-result) {
+  color: var(--go-color-text-strong);
+  background: var(--go-surface-control);
+  border-color: var(--go-color-accent-bright);
+}
+
+/* Standalone dialogs have inherited ID-scoped frame rules; recolor, never resize. */
+#go-app [data-go-theme="sf"][data-go-layout="legacy"].detail-panel { border-color: var(--go-color-border); }
+[data-go-theme="sf"][data-go-atmosphere="research"] .go-battle-form button:disabled {
+  color: var(--go-color-disabled-text);
+  background: var(--go-color-disabled);
+  border-color: var(--go-color-disabled-border);
 }

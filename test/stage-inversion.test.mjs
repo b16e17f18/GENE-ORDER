@@ -48,7 +48,18 @@ const cast=(b,m,side='player')=>go.resolveTurn(b,{[side]:use(m.skill_id),[side==
 const snap=v=>JSON.stringify(v,(_,x)=>x instanceof Map?[...x]:x);
 const gains=m=>({...statusMove(m<0?'bf_pa_down2':'bf_pa_up2'),skill_id:'stage_'+m,effect_target1:'self'});
 
-test('new definitions load without changing formal individual passives or skills',()=>{assert.equal(types.types.size,40);assert.deepEqual([...types.issues],[]);assert.equal(go.effectKind(invertEffect),'stage-invert');assert.equal(types.types.get('stat_stage_change_invert').handler,'stat_stage_change_invert');assert.equal(rows('passive').some(r=>[1,2,3].some(n=>r['passive_type'+n]==='stat_stage_change_invert')),false);assert.equal(rows('skill').some(r=>[1,2,3].some(n=>r['effect'+n]==='stat_stage_invert')),false);});
+test('new definitions and formal assignments load without mutating individual passives or skills',()=>{
+ const passiveRows=rows('passive'),skillRows=rows('skill'),before=snap([passiveRows,skillRows]);
+ const loadedTypes=gp.readTypes(rows('passive_type'));
+ const loadedPassives=passiveRows.filter(r=>r.name).map(r=>gp.normalize(r,elements,statusIds,loadedTypes));
+ const loadedSkills=skillRows.filter(r=>r.name).map(r=>get('normalizeSkill')(r,elements));
+ assert.equal(types.types.size,40);assert.deepEqual([...loadedTypes.issues],[]);assert.equal(go.effectKind(invertEffect),'stage-invert');assert.equal(loadedTypes.types.get('stat_stage_change_invert').handler,'stat_stage_change_invert');
+ assert.equal(snap([passiveRows,skillRows]),before);
+ for(const row of passiveRows.filter(r=>[1,2,3].some(n=>r['passive_type'+n]==='stat_stage_change_invert'))){assert.equal(loadedPassives.find(p=>p.passive_id===row.passive_id).status,'implemented');}
+ const assigned=loadedSkills.filter(m=>go.moveEffects(m).some(e=>e.id==='stat_stage_invert'));assert.ok(assigned.length>0);
+ for(const move of assigned){assert.equal(go.moveAvailability(move,{effects,battleEffects:defenses,powerRules}).issues.length,0);}
+ const yinYang=loadedSkills.find(m=>m.skill_id==='skill_121');assert.deepEqual([...go.moveEffects(yinYang).filter(e=>e.id==='stat_stage_invert').map(e=>[e.target,e.chance])],[['self',100],['enemy',100]]);
+});
 for(const target of ['self','enemy'])test('No003 flips +3/-2/0/+1/-4 independently for '+target,()=>{const m=flip(target),b=battle(),f=active(b,target==='self'?'player':'enemy');Object.assign(f.stages,{phy_atk:3,phy_def:-2,sp_atk:0,sp_def:1,speed:-4});const baseBefore=snap(f.base),en=f.energy;const out=cast(b,m);assert.deepEqual(stats.map(s=>f.stages[s]),[-3,2,0,-1,4]);assert.equal(Object.is(f.stages.sp_atk,-0),false);assert.equal(snap(f.base),baseBefore);assert.equal(f.energy,en);const e=out.events.find(e=>e.type==='stage-inverted');assert.equal(e.changes.length,4);assert.match(get('describeGeneOrderEvent')(e),/正負が反転/);});
 test('No003 leaves all zero stages unchanged and emits no invented stage changes',()=>{const b=battle(),out=cast(b,flip());assert.ok(stats.every(s=>active(b,'enemy').stages[s]===0));assert.equal(out.events.find(e=>e.type==='stage-inverted').changes.length,0);});
 for(const [before,request,applied,after]of [[0,2,-2,-2],[0,-2,2,2],[3,2,-2,1],[-3,-2,2,-1],[5,-3,1,6],[-5,3,-1,-6],[6,-2,0,6],[-6,2,0,-6],[2,0,0,2]])test('No007 signed change and cap '+[before,request].join('/'),()=>{const b=battle({playerTrait:trait()}),f=active(b),events=[];f.stages.phy_atk=before;const prediction=go.previewStageChange(f,'phy_atk',request,{source:f});assert.equal(prediction.applied,applied);assert.equal(prediction.stage,after);assert.equal(go.changeStage(f,'phy_atk',request,{source:f,side:'player',events}),applied);assert.equal(f.stages.phy_atk,after);assert.equal(events.filter(e=>e.phase==='before-stage-change').length,request===0?0:1);if(request!==0){assert.equal(events[0].effectiveDelta,-request);assert.equal(events[0].delta,applied);assert.match(get('describeGeneOrderEvent')(events[0]),/変動/);}});

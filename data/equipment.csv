@@ -1,0 +1,7 @@
+equipment_id,name,species,description,trigger,effect,value,condition,consumable,image_id
+装備ID,装備品名,装備可能種族,効果説明,発動タイミング,効果タイプ,効果量,発動条件,発動後に消滅するか,装備品画像ID
+equipment_001,ハートイコライザー,beast,戦闘開始時ENを1加算,battle-start,en_add,1,,FALSE,
+equipment_002,反応活性剤,beast,HP1/2以下でSP1.5倍,stat-multiplier,sp_multiplier,1.5,self_hp_lte:1/2,FALSE,
+equipment_003,バリアチャーム,bird_beast,物理ダメージを1度だけ3/4に軽減する（他効果と重複する）,incoming-damage,conditional_damage_multiplier,0.75,attack_type:physical,TRUE,
+equipment_004,変温補助デバイス,reptile,氷ダメージを半減する,incoming-damage,element_damage_multiplier,0.5,element:ice,FALSE,
+equipment_005,ムーングロウパワー,aberrant,回復力が2倍になる,continuous,regen_multiplier,2,,FALSE,
