@@ -82,16 +82,22 @@ async function resolveCharacterImage(imageName, canLoad) {
   return "";
 }
 
+function goMoveAnimationImagePath(fileName) {
+  if (typeof fileName !== "string" || !/^[a-z0-9_.\[\]-]+\.(png|webp)$/i.test(fileName) || fileName.startsWith(".")) return "";
+  return "./asset/battle-animation/" + encodeURIComponent(fileName);
+}
+
 function normalizeGoMoveAnimation(row) {
   const id = row.animation_id;
-  if (!id || !/^[a-z0-9_]+$/i.test(id) || !/^[a-z0-9_.-]+\.png$/i.test(row.image_file)) return null;
+  const path = goMoveAnimationImagePath(row.image_file);
+  if (!id || !/^[a-z0-9_]+$/i.test(id) || !path) return null;
   const [width, height, columns, rows, fps, repeatCount] =
     [row.frame_width, row.frame_height, row.columns, row.rows, row.fps, row.repeat_count].map(Number);
   if (![width, height, columns, rows, fps, repeatCount].every(n => Number.isSafeInteger(n) && n > 0)) return null;
   if (!/^\d+(?:-\d+)*$/.test(row.frame_order)) return null;
   const order = row.frame_order.split("-").map(Number);
   if (order.some(frame => frame >= columns * rows)) return null;
-  return { id, path: "./asset/battle-animation/" + row.image_file, width, height, columns, rows, order, fps, repeatCount };
+  return { id, path, fileName: row.image_file, width, height, columns, rows, order, fps, repeatCount };
 }
 
 function geneOrderStatusIds(rows) {

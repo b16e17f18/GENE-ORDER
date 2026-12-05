@@ -11,6 +11,9 @@
 #skill-animation-preview summary{cursor:pointer;color:#9ad8ed}
 #skill-animation-preview img{display:block;max-width:100%;height:auto;margin-top:8px}
 #skill-animation-preview img[hidden]{display:none}
+.goe-image-manager{grid-column:1/-1;min-width:0}
+.goe-image-manager select{max-width:100%;width:100%}
+.goe-image-manager p,.goe-preview-info{overflow-wrap:anywhere}
 .goe-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-top:8px;max-height:360px;overflow:auto}
 .goe-gallery button{display:flex;align-items:center;flex-direction:column;gap:5px;overflow-wrap:anywhere;font-size:11px;min-width:0}
 .goe-gallery button[aria-pressed="true"]{border-color:#79cce7;background:#243c52}
@@ -29,7 +32,7 @@
 .equipment-species label input{width:auto}
 .equipment-details img{display:block;width:96px;height:96px;object-fit:contain}
 .equipment-warning{color:#ffd18a}
-</style><header><h1>GENE ORDER <span style="color:#79cce7">EDITOR</span></h1><small>v0.11 • ローカル CSV 管理ツール</small></header><div class="toolbar"><button class="primary" id="load">CSVを読み込む</button><input type="file" id="files" accept=".csv" multiple hidden><button id="export">現在のCSVを出力</button><button id="check">整合性チェック</button><button id="reset">未保存の編集を破棄</button></div><div id="dropzone" role="button" tabindex="0">CSVをここにまとめてドラッグ＆ドロップ<small>クリックでも選択可能 • 日付・連番付きファイル名対応</small></div><div id="loaded"></div><div id="msg">GOの data フォルダからCSVをまとめて選択してください。元ファイルは変更されません。</div><nav id="tabs"></nav><main><aside><div id="training-list-filter"></div><input id="search" placeholder="ID・名称・内容を検索"><p id="count" class="count"></p><div id="list"></div></aside><article><div class="toolbar" style="padding:0"><button id="new">新規</button><button id="clone">複製</button><button id="save" class="primary">登録・更新</button><button id="delete">削除</button></div><h2 id="heading"></h2><div id="stats"></div><div id="form"></div></article></main><script src="./data-validation.js?character-images=gif&shared-ranks=1"></script><script src="./passive.js?stage-inversion=003-007&equipment-conditions=1"></script><script src="./training-data.js"></script><script src="./equipment-data.js"></script><script src="./goe-training.js?equipment=1"></script><script>
+</style><header><h1>GENE ORDER <span style="color:#79cce7">EDITOR</span></h1><small>v0.11 • ローカル CSV 管理ツール</small></header><div class="toolbar"><button class="primary" id="load">CSVを読み込む</button><input type="file" id="files" accept=".csv" multiple hidden><button id="export">現在のCSVを出力</button><button id="check">整合性チェック</button><button id="reset">未保存の編集を破棄</button></div><div id="dropzone" role="button" tabindex="0">CSVをここにまとめてドラッグ＆ドロップ<small>クリックでも選択可能 • 日付・連番付きファイル名対応</small></div><div id="loaded"></div><div id="msg">GOの data フォルダからCSVをまとめて選択してください。元ファイルは変更されません。</div><nav id="tabs"></nav><main><aside><div id="training-list-filter"></div><input id="search" placeholder="ID・名称・内容を検索"><p id="count" class="count"></p><div id="list"></div></aside><article><div class="toolbar" style="padding:0"><button id="new">新規</button><button id="clone">複製</button><button id="save" class="primary">登録・更新</button><button id="delete">削除</button></div><h2 id="heading"></h2><div id="stats"></div><div id="form"></div></article></main><script src="./data-validation.js?character-images=gif&shared-ranks=1&animation-images=2"></script><script src="./passive.js?stage-inversion=003-007&equipment-conditions=1"></script><script src="./training-data.js"></script><script src="./goe-animation-images.js"></script><script src="./equipment-data.js"></script><script src="./goe-training.js?equipment=1"></script><script>
 'use strict';
 // The editor shares the game's passive catalog and target/condition validation.
 function safeText(value,fallback=''){return value==null||String(value).trim()===''?fallback:String(value).trim()}
@@ -53,9 +56,9 @@ function passiveTargets(slot){
 function refreshPassiveTargets(slot){for(const field of ['target_id'+slot,'condition'+slot]){const dl=$('opt_'+field);if(!dl)continue;dl.replaceChildren();for(const [value,label]of choices(field)??[]){const option=el('option');option.value=value;option.label=label;dl.append(option)}}}
 function passiveErrors(row){if(!db.passive_type?.rows.length)return [];const {elements,statuses,catalog,fields}=passiveContext();const passive=geneOrderPassives.normalize(row,elements,statuses,catalog,fields);return [...catalog.issues,...passive.issues,...passive.unconfigured.map(e=>({field:'passive_type'+e.slot,value:'未設定の枠に対象または効果量があります'}))].map(e=>e.field+': '+e.value)}
 
-const schemas={gene_order:"order_id,name,pa,pd,sa,sd,sp",learnset:"character_id,character_name,phase,skill_id",equipment:"equipment_id,name,species,description,trigger,effect,value,condition,consumable,image_id",individual:"individual_id,character_id,skill1,skill2,skill3,skill4,hp,pa,pd,sa,sd,sp,order_id,equipment_id",team:"team_id,name,description,individual1,individual2,individual3,individual4,individual5,individual6",form:'form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed',character:'character_id,name,element_1,element_2,species_id,hp,phy_atk,phy_def,sp_atk,sp_def,speed,evasion_percent,regen_value,cost_charge,slot,skill_1,skill_2,skill_3,skill_4,image,transparent_color,tolerance,render_offset_x,render_offset_y,battle_anchor_x,battle_anchor_y,display_order,ai_type,ai_setup_skill,ai_main_skill,passive_id,content_scope',skill:'skill_id,name,category,power,element,element2,attack_type,hit_type,effect1,effect_target1,effect_chance1,effect2,effect_target2,effect_chance2,effect3,effect_target3,effect_chance3,battle_effect1,battle_effect_chance1,battle_effect2,battle_effect_chance2,target,priority,cost,text,animation_id,animation_duration_ms,repeat_count,power_rule,power_cap,learn_species,learn_elemenr,learn_character,sub_color,attack_stat',passive:'passive_id,name,passive_type1,target_id1,value1,passive_type2,target_id2,value2,passive_type3,target_id3,value3,text,trigger_text1,trigger_text2,trigger_text3,condition1,condition2,condition3',character_skill:'character_id,skill_id',effect:'effect_id,name,effect_group,damage_type,damage_value,turn,can_move,target_stat,start_text,start_delay,stat_modifier_target,stat_modifier_multiplier,action_failure_chance,element,zero_multiplier,max_multiplier',battle_effect:'battle_effect_id,name,battle_effect_group,damage_type,damage_value,turn,can_move,guard_type,weak_hit_type,damage_cut,start_text,start_delay,element,modifier,hp_cost_ratio,decoy_hp_ratio,max_uses,field_target,breakthrough_element,breakthrough_multiplier,field_clearable'};
+const schemas={animation:"animation_id,image_file,frame_width,frame_height,columns,rows,frame_order,fps,repeat_count",gene_order:"order_id,name,pa,pd,sa,sd,sp",learnset:"character_id,character_name,phase,skill_id",equipment:"equipment_id,name,species,description,trigger,effect,value,condition,consumable,image_id",individual:"individual_id,character_id,skill1,skill2,skill3,skill4,hp,pa,pd,sa,sd,sp,order_id,equipment_id",team:"team_id,name,description,individual1,individual2,individual3,individual4,individual5,individual6",form:'form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed',character:'character_id,name,element_1,element_2,species_id,hp,phy_atk,phy_def,sp_atk,sp_def,speed,evasion_percent,regen_value,cost_charge,slot,skill_1,skill_2,skill_3,skill_4,image,transparent_color,tolerance,render_offset_x,render_offset_y,battle_anchor_x,battle_anchor_y,display_order,ai_type,ai_setup_skill,ai_main_skill,passive_id,content_scope',skill:'skill_id,name,category,power,element,element2,attack_type,hit_type,effect1,effect_target1,effect_chance1,effect2,effect_target2,effect_chance2,effect3,effect_target3,effect_chance3,battle_effect1,battle_effect_chance1,battle_effect2,battle_effect_chance2,target,priority,cost,text,animation_id,animation_duration_ms,repeat_count,power_rule,power_cap,learn_species,learn_elemenr,learn_character,sub_color,attack_stat',passive:'passive_id,name,passive_type1,target_id1,value1,passive_type2,target_id2,value2,passive_type3,target_id3,value3,text,trigger_text1,trigger_text2,trigger_text3,condition1,condition2,condition3',character_skill:'character_id,skill_id',effect:'effect_id,name,effect_group,damage_type,damage_value,turn,can_move,target_stat,start_text,start_delay,stat_modifier_target,stat_modifier_multiplier,action_failure_chance,element,zero_multiplier,max_multiplier',battle_effect:'battle_effect_id,name,battle_effect_group,damage_type,damage_value,turn,can_move,guard_type,weak_hit_type,damage_cut,start_text,start_delay,element,modifier,hp_cost_ratio,decoy_hp_ratio,max_uses,field_target,breakthrough_element,breakthrough_multiplier,field_clearable'};
 const trainingEditor=typeof goeTraining==='undefined'?null:goeTraining;
-const editable=Object.keys(schemas), refs=['element','species','animation','power_rule','element_effectiveness','passive_type'];const db={};for(const [k,v] of Object.entries(schemas))db[k]={headers:v.split(','),rows:[],bom:false,eol:'\n',dirty:false,description:trainingEditor?.descriptions[k]};let tab='character',selected=-1,draft=null;const $=id=>document.getElementById(id);const msg=s=>$('msg').textContent=s;const el=(tag,text)=>{let e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
+const editable=Object.keys(schemas).filter(key=>key!=='animation'), refs=['element','species','animation','power_rule','element_effectiveness','passive_type'];const db={};for(const [k,v] of Object.entries(schemas))db[k]={headers:v.split(','),rows:[],bom:false,eol:'\n',dirty:false,description:trainingEditor?.descriptions[k]};let tab='character',selected=-1,draft=null;const $=id=>document.getElementById(id);const msg=s=>$('msg').textContent=s;const el=(tag,text)=>{let e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
 function parse(raw,key){let bom=raw.charCodeAt(0)===65279;if(bom)raw=raw.slice(1);let rows=[],row=[],field='',q=false,closed=false;for(let i=0;i<raw.length;i++){let c=raw[i];if(q){if(c==='"'){if(raw[i+1]==='"'){field+='"';i++}else{q=false;closed=true}}else field+=c;continue}if(closed&&!['\r','\n',','].includes(c))throw Error('引用符の後に不正な文字');if(c==='"'){if(field)throw Error('不正な引用符');q=true}else if(c===','){row.push(field);field='';closed=false}else if(c==='\r'||c==='\n'){if(c==='\r'&&raw[i+1]==='\n')i++;row.push(field);rows.push(row);row=[];field='';closed=false}else field+=c}if(q)throw Error('引用符が閉じていません');if(row.length||field||closed){row.push(field);rows.push(row)}if(!trainingEditor?.has(key))rows=rows.filter(r=>r.some(v=>v!==''));let headers=rows.shift();if(!headers||new Set(headers).size!==headers.length||headers.some(x=>!x))throw Error('ヘッダー不正');let description,migrated=false;
 if(trainingEditor?.has(key)){
   const legacyIndividual=key==='individual'&&headers.join(',')===schemas.individual.slice(0,-',equipment_id'.length);
@@ -147,7 +150,7 @@ function formConditionLinks(row){return (db.passive?.rows??[]).flatMap(passive=>
 function formComparison(row){const base=db.character.rows.find(r=>r.character_id===row.character_id);if(!base)return null;const values=Object.entries(geneOrderFormData.stats).map(([key,stat])=>({key,original:Number(base[stat==='energy_charge'?'cost_charge':stat]),value:row[key]==null||String(row[key]).trim()===''?Number(base[stat==='energy_charge'?'cost_charge':stat]):Number(row[key])}));return {values,total:values.slice(0,6).reduce((n,r)=>n+r.value,0)};}
 function renderFormExtras(){if(tab!=='form'||!draft)return;document.getElementById('form-extra')?.remove();const box=el('div');box.id='form-extra';$('form').append(box);const compare=formComparison(draft);if(compare){box.append(el('h3','通常フォルムとの比較'));const table=el('table'),head=el('tr');for(const text of ['能力','通常','フォルム'])head.append(el('th',text));table.append(head);for(const row of compare.values){const tr=el('tr');for(const v of [row.key,row.original,row.value]){const cell=el('td',String(v));cell.style.padding='4px 16px 4px 0';tr.append(cell)}table.append(tr)}box.append(table);box.append(el('p','基礎6能力合計: '+compare.total))}else box.append(el('p','character.csvを読み込むと能力値を比較できます。'));if(draft.trigger_type==='passive'){box.append(el('p','発動条件の正本はpassive.csvです。ここで編集すると対応するcondition列を更新します。保存時はpassive.csvも出力してください。'));const links=formConditionLinks(draft);if(!links.length)box.append(el('p','パッシブのform_changeのtarget_idにこのform_idを設定してください。'));for(const {passive,slot}of links){const label=el('label',passive.name+' condition'+slot),input=el('input');input.value=passive['condition'+slot]??'';input.oninput=()=>{passive['condition'+slot]=input.value;db.passive.dirty=true};label.append(input);box.append(label)}}if(draft.image_id){const image=el('img');image.src=characterImagePath(draft.image_id);image.alt=draft.name||'フォルム画像';image.style.cssText='max-width:240px;max-height:240px;object-fit:contain';image.onerror=()=>{box.append(el('p','画像が見つかりません: '+draft.image_id))};box.append(image)}}
 
-// Skill preview: use the official PNG sheet validator and go-ui.js effectMotion timing.
+// Use the official sheet validator and go-ui.js effectMotion timing for skill previews.
 const goePreviewFields=new Set(['animation_id','animation_duration_ms','repeat_count']);
 let goePreviewMotion=null,goePreviewTimer=null,goePreviewEpoch=0;
 function goeStopPreview(){
@@ -170,7 +173,7 @@ function goePreviewAsset(id){
   const row=db.animation?.rows.find(r=>r.animation_id===id);
   return row?normalizeGoMoveAnimation(row):null;
 }
-function goeCreatePreview(grid){
+function goeCreatePreview(grid, withGallery=tab==='skill'){
   const box=el('section');box.id='skill-animation-preview';
   box.append(el('h3','アニメーションプレビュー'));
   const stage=el('div');stage.className='goe-preview-stage';stage.id='goe-preview-stage';stage.setAttribute('aria-label','アニメーション再生領域');box.append(stage);
@@ -179,66 +182,171 @@ function goeCreatePreview(grid){
   const play=el('button','▶ 最初から再生');play.type='button';play.id='goe-preview-play';play.onclick=()=>goeRefreshPreview(true);
   const stop=el('button','■ 停止');stop.type='button';stop.id='goe-preview-stop';stop.onclick=()=>goeRefreshPreview(false);
   controls.append(play,stop);box.append(controls);
-  const gallery=el('details');gallery.append(el('summary','画像からアニメーションを選択'));
-  const items=el('div');items.className='goe-gallery';gallery.append(items);box.append(gallery);
-  gallery.ontoggle=()=>{
+  if(withGallery){
+    const gallery=el('details');gallery.append(el('summary','画像からアニメーションを選択'));
+    const items=el('div');items.className='goe-gallery';gallery.append(items);box.append(gallery);
+    gallery.ontoggle=()=>{
     if(!gallery.open||items.childElementCount)return;
     for(const row of db.animation?.rows??[]){
       const asset=normalizeGoMoveAnimation(row);if(!asset)continue;
       const b=el('button');b.type='button';b.dataset.animationId=asset.id;b.setAttribute('aria-pressed',String(draft?.animation_id===asset.id));
       const thumb=el('span');thumb.className='goe-thumb';const scale=Math.min(80/asset.width,60/asset.height,1);
       const cell=asset.order[Math.floor(asset.order.length/2)];
-      Object.assign(thumb.style,{width:asset.width*scale+'px',height:asset.height*scale+'px',backgroundImage:'url("'+asset.path+'")',backgroundSize:asset.width*asset.columns*scale+'px '+asset.height*asset.rows*scale+'px',backgroundPosition:-(cell%asset.columns)*asset.width*scale+'px '+(-Math.floor(cell/asset.columns)*asset.height*scale)+'px'});
+      Object.assign(thumb.style,{width:asset.width*scale+'px',height:asset.height*scale+'px',backgroundImage:'url("'+goeAnimationImages.previewUrl(asset)+'")',backgroundSize:asset.width*asset.columns*scale+'px '+asset.height*asset.rows*scale+'px',backgroundPosition:-(cell%asset.columns)*asset.width*scale+'px '+(-Math.floor(cell/asset.columns)*asset.height*scale)+'px'});
       b.append(thumb,el('span',asset.id));b.onclick=()=>{const input=$('goe-skill-animation-id');if(!input)return;input.value=asset.id;input.oninput();};items.append(b);
     }
     if(!items.childElementCount)items.append(el('span','animation.csvを読み込んでください。'));
-  };
+    };
+  }
   const sheet=el('details');sheet.append(el('summary','元画像（スプライトシート）を表示'));
   const img=el('img');img.id='goe-preview-sheet';img.alt='アニメーションの元画像';img.loading='lazy';img.hidden=true;sheet.append(img);box.append(sheet);
   grid.append(box);
 }
 function goeRefreshPreview(autoplay=true,debounce=0){
   goeStopPreview();const epoch=goePreviewEpoch;
-  if(tab!=='skill'||!draft)return;
+  if(!['skill','animation'].includes(tab)||!draft)return;
   const stage=$('goe-preview-stage'),info=$('goe-preview-info'),sheet=$('goe-preview-sheet'),play=$('goe-preview-play'),stop=$('goe-preview-stop');
   if(!stage||!info)return;
   stage.replaceChildren();sheet.hidden=true;sheet.removeAttribute('src');play.disabled=true;stop.disabled=true;
   const id=String(draft.animation_id??'').trim();
   for(const b of $('skill-animation-preview').querySelectorAll('[data-animation-id]'))b.setAttribute('aria-pressed',String(b.dataset.animationId===id));
   if(!id||id==='none'){info.textContent='アニメーション未設定';return;}
-  if(!db.animation?.rows.length){info.textContent='animation.csvを読み込んでください。';return;}
-  const asset=goePreviewAsset(id);
+  if(tab==='skill'&&!db.animation?.rows.length){info.textContent='animation.csvを読み込んでください。';return;}
+  const asset=tab==='animation'?normalizeGoMoveAnimation(draft):goePreviewAsset(id);
   if(!asset){info.textContent='アニメーションIDまたは定義が不正です: '+id;return;}
-  const config=goePreviewConfig(draft,asset);
+  const config=tab==='skill'?goePreviewConfig(draft,asset):{
+    duration:asset.order.length*1000/asset.fps,
+    iterations:asset.repeatCount,
+    total:asset.order.length*1000/asset.fps*asset.repeatCount,
+  };
   if(!config){info.textContent='再生時間と発生回数は0以上の整数で入力してください。';return;}
-  const summary=asset.path.split('/').at(-1)+' ｜ '+config.duration+' ms/回 ｜ '+config.iterations+'回 ｜ 合計 '+config.total+' ms ｜ '+(asset.order.length*1000/config.duration).toFixed(1)+' fps'+(config.limited?'（GO本体の上限・下限を適用）':'');
+  const imageUrl=goeAnimationImages.previewUrl(asset);
+  const summary=asset.fileName+' ｜ '+Math.round(config.duration)+' ms/回 ｜ '+config.iterations+'回 ｜ 合計 '+Math.round(config.total)+' ms ｜ '+(asset.order.length*1000/config.duration).toFixed(1)+' fps'+(config.limited?'（GO本体の上限・下限を適用）':'');
   info.textContent=summary+' ｜ 読込中…';
   const load=()=>{
     const image=new Image();
     image.onload=()=>{
       if(epoch!==goePreviewEpoch||!stage.isConnected)return;
-      if(image.naturalWidth<asset.width*asset.columns||image.naturalHeight<asset.height*asset.rows){info.textContent='画像の寸法がanimation.csvの定義より小さいです。';return;}
-      sheet.src=asset.path;sheet.hidden=false;
+      const requiredWidth=asset.width*asset.columns,requiredHeight=asset.height*asset.rows;
+      const dimensions='実寸 '+image.naturalWidth+'×'+image.naturalHeight+' px / 必要寸法 '+requiredWidth+'×'+requiredHeight+' px';
+      sheet.src=imageUrl;sheet.hidden=false;
+      if(image.naturalWidth<requiredWidth||image.naturalHeight<requiredHeight){info.textContent='画像の寸法がanimation.csvの定義より小さいです。 ｜ '+dimensions;return;}
       const marker=el('div');const scale=Math.min(1,Math.max(1,stage.clientWidth-16)/asset.width,Math.max(1,stage.clientHeight-16)/asset.height);
       const frames=goePreviewFrames(asset);
-      Object.assign(marker.style,{width:asset.width+'px',height:asset.height+'px',backgroundImage:'url("'+asset.path+'")',backgroundPosition:frames[0].backgroundPosition,transform:'scale('+scale+')'});
-      stage.append(marker);info.textContent=summary;play.disabled=false;
+      Object.assign(marker.style,{width:asset.width+'px',height:asset.height+'px',backgroundImage:'url("'+imageUrl+'")',backgroundPosition:frames[0].backgroundPosition,transform:'scale('+scale+')'});
+      stage.append(marker);info.textContent=summary+' ｜ '+dimensions;play.disabled=false;
       if(!autoplay)return;
       if(typeof marker.animate!=='function'){info.textContent=summary+' ｜ このブラウザーでは再生できません。';return;}
       stop.disabled=false;
       const motion=marker.animate(frames,{duration:config.duration,iterations:config.iterations});goePreviewMotion=motion;
       motion.onfinish=()=>{if(epoch!==goePreviewEpoch)return;marker.style.backgroundPosition=frames[0].backgroundPosition;goePreviewMotion=null;stop.disabled=true;};
     };
-    image.onerror=()=>{if(epoch===goePreviewEpoch)info.textContent='画像が見つかりません: '+asset.path+'（GOEをリポジトリ内から開いてください）';};
-    image.src=asset.path;
+    image.onerror=()=>{if(epoch===goePreviewEpoch)info.textContent='画像を読み込めません: asset/battle-animation/'+asset.fileName;};
+    image.src=imageUrl;
   };
   if(debounce>0)goePreviewTimer=setTimeout(load,debounce);else load();
 }
 
-function renderForm(){goeStopPreview();let d=db[tab],w=editable.includes(tab);if(tab==='form')for(const column of [...geneOrderFormData.skillColumns,'transform_allowed'])if(!d.headers.includes(column)){d.headers.push(column);for(const row of d.rows)row[column]='';d.dirty=true;}$('heading').textContent=tab+'.csv — '+(selected<0?'新規登録':draft?.name||draft?.[d.headers[0]]||'');$('form').replaceChildren();for(let id of ['new','clone','save','delete'])$(id).disabled=!w||((id==='clone'||id==='delete')&&selected<0);if(!draft)return;if(trainingEditor?.has(tab)){if(tab==='learnset')$('clone').disabled=true;trainingEditor.render(tab);return}let grid=el('div');grid.className='fields';$('form').append(grid);for(let f of d.headers){let l=el('label',f),opts=choices(f),v=draft[f]??'',input;if(opts){input=el('input');let dl=el('datalist');dl.id='opt_'+f;for(let [value,label] of opts){let o=el('option');o.value=value;o.label=label;dl.append(o)}input.setAttribute('list',dl.id);l.append(dl)}else if(f==='text'||f.startsWith('trigger_text')){input=el('textarea');l.className='wide'}else input=el('input');input.value=v;if(tab==='form'&&/^skill[1-4]$/.test(f))input.placeholder='通常時の技を引き継ぐ';input.disabled=!w;if(tab==='skill'&&f==='animation_id')input.id='goe-skill-animation-id';input.oninput=()=>{draft[f]=input.value;if(tab==='skill'&&goePreviewFields.has(f))goeRefreshPreview(true,180);if(tab==='passive'&&/^(passive_type|target_id)[123]$/.test(f))refreshPassiveTargets(f.slice(-1));stats();if(tab==='form')renderFormExtras()};l.append(input);grid.append(l);if(tab==='skill'&&f==='repeat_count')goeCreatePreview(grid)}if(tab==='skill'&&!$('skill-animation-preview'))goeCreatePreview(grid);stats();renderFormExtras();if(tab==='skill')goeRefreshPreview()}
+function goeCreateImageManager(grid){
+  const panel=el('section');panel.className='goe-image-manager';
+  panel.append(el('h3','アニメーション画像'));
+  const controls=el('div');controls.className='goe-preview-controls';panel.append(controls);
+  const connect=el('button','GENE ORDERフォルダを選択');
+  const upload=el('button','PNG・WebPをアップロード');
+  const file=el('input');file.type='file';file.accept='.png,.webp,image/png,image/webp';file.hidden=true;
+  controls.append(connect,upload,file);
+  const status=el('p');status.setAttribute('role','status');panel.append(status);
+  const editableRow=Boolean(db.animation?.rows[selected]);
+  const currentDraft=draft;
+  const chooser=el('select');chooser.id='goe-animation-image-pick';
+  if(editableRow){
+    const label=el('label','画像ファイル');label.htmlFor=chooser.id;
+    panel.append(label,chooser);
+    chooser.onchange=()=>{draft.image_file=chooser.value;goeRefreshPreview();};
+  }
+  function refreshNames(){
+    if(!editableRow)return;
+    const names=new Set([...goeAnimationImages.names(),...(db.animation?.rows??[]).map(row=>row.image_file)]);
+    names.add(draft.image_file);
+    chooser.replaceChildren();
+    for(const name of [...names].filter(Boolean).sort((a,b)=>a.localeCompare(b))){
+      const option=el('option',name);option.value=name;chooser.append(option);
+    }
+    chooser.value=draft.image_file;
+  }
+  const supported=typeof window.showDirectoryPicker==='function';
+  connect.disabled=!supported;
+  upload.disabled=!goeAnimationImages.isConnected();
+  status.textContent=!supported?'画像の保存には、ローカルでフォルダ書き込みに対応するブラウザーを使用してください。'
+    :goeAnimationImages.isConnected()?'保存先は asset/battle-animation/ です。':'GOEを開いているGENE ORDERフォルダを選択してください。';
+  const busy=active=>{connect.disabled=active||!supported;upload.disabled=active||!goeAnimationImages.isConnected();};
+  connect.onclick=async()=>{
+    busy(true);
+    try{
+      const root=await goeAnimationImages.connect(options=>window.showDirectoryPicker(options));
+      status.textContent='保存先 '+root+'/asset/battle-animation/';
+      if(panel.isConnected){refreshNames();goeRefreshPreview();}
+    }catch(error){
+      if(error.name!=='AbortError')status.textContent='保存先を開けません。 '+error.message;
+    }finally{busy(false);}
+  };
+  upload.onclick=()=>file.click();
+  file.onchange=async()=>{
+    const image=file.files[0];file.value='';
+    if(!image)return;
+    busy(true);
+    try{
+      const result=await goeAnimationImages.save(image,name=>confirm(name+' はすでに存在します。上書きしますか？'));
+      if(!result){status.textContent='上書きを取り消しました。';return;}
+      status.textContent=result.name+' を保存しました。実寸 '+result.width+'×'+result.height+' px';
+      if(tab==='animation'&&draft===currentDraft&&editableRow){
+        draft.image_file=result.name;
+        refreshNames();
+        goeRefreshPreview();
+      }else if(['skill','animation'].includes(tab))renderForm();
+    }catch(error){status.textContent='画像を保存できません。 '+error.message;}
+    finally{busy(false);}
+  };
+  grid.append(panel);
+  refreshNames();
+}
+
+async function saveAnimationImage(){
+  const data=db.animation,index=selected,row=draft,entry=data.rows[index];
+  const asset=normalizeGoMoveAnimation(row);
+  if(!entry||!asset){msg('アニメーションの定義を確認してください。');return;}
+  const image=new Image();
+  image.src=goeAnimationImages.previewUrl(asset);
+  try{await image.decode();}
+  catch{if(draft===row)msg('画像を読み込めません: '+asset.fileName);return;}
+  if(tab!=='animation'||draft!==row||data!==db.animation||row.image_file!==asset.fileName)return;
+  if(image.naturalWidth<asset.width*asset.columns||image.naturalHeight<asset.height*asset.rows){
+    msg('画像の実寸が定義上のシート寸法を下回っています。');return;
+  }
+  data.rows[index]={...entry,image_file:asset.fileName};
+  data.dirty=true;
+  list();
+  msg('画像の参照を登録しました。CSV出力で保存してください。');
+}
+
+function renderForm(){goeStopPreview();let d=db[tab],w=editable.includes(tab);if(tab==='form')for(const column of [...geneOrderFormData.skillColumns,'transform_allowed'])if(!d.headers.includes(column)){d.headers.push(column);for(const row of d.rows)row[column]='';d.dirty=true;}$('heading').textContent=tab+'.csv — '+(selected<0?'新規登録':draft?.name||draft?.[d.headers[0]]||'');$('form').replaceChildren();for(let id of ['new','clone','save','delete'])$(id).disabled=!w||((id==='clone'||id==='delete')&&selected<0);if(!draft)return;if(trainingEditor?.has(tab)){if(tab==='learnset')$('clone').disabled=true;trainingEditor.render(tab);return}let grid=el('div');grid.className='fields';$('form').append(grid);for(let f of d.headers){if(tab==='animation'&&f==='image_file')continue;let l=el('label',f),opts=choices(f),v=draft[f]??'',input;if(opts){input=el('input');let dl=el('datalist');dl.id='opt_'+f;for(let [value,label] of opts){let o=el('option');o.value=value;o.label=label;dl.append(o)}input.setAttribute('list',dl.id);l.append(dl)}else if(f==='text'||f.startsWith('trigger_text')){input=el('textarea');l.className='wide'}else input=el('input');input.value=v;if(tab==='form'&&/^skill[1-4]$/.test(f))input.placeholder='通常時の技を引き継ぐ';input.disabled=!w;if(tab==='skill'&&f==='animation_id')input.id='goe-skill-animation-id';input.oninput=()=>{draft[f]=input.value;if(tab==='skill'&&goePreviewFields.has(f))goeRefreshPreview(true,180);if(tab==='passive'&&/^(passive_type|target_id)[123]$/.test(f))refreshPassiveTargets(f.slice(-1));stats();if(tab==='form')renderFormExtras()};l.append(input);grid.append(l);if(tab==='skill'&&f==='repeat_count')goeCreatePreview(grid)}if(tab==='skill'&&!$('skill-animation-preview'))goeCreatePreview(grid);stats();renderFormExtras();if(tab==='animation'){
+  goeCreateImageManager(grid);
+  goeCreatePreview(grid);
+  $('save').disabled=selected<0;
+}
+if(['skill','animation'].includes(tab))goeRefreshPreview()}
 function stats(){ $('stats').textContent=tab==='character'&&draft?'基礎能力合計: '+['hp','phy_atk','phy_def','sp_atk','sp_def','speed'].reduce((a,k)=>a+(Number(draft[k])||0),0):tab==='passive'&&draft?passiveErrors(draft).join(' / '):''}
-function switchTab(t){tab=t;selected=-1;draft=null;$('search').value='';$('tabs').replaceChildren();for(let k of [...editable,...refs.filter(x=>db[x])]){let b=el('button',trainingEditor?.labels[k]??k);b.className=k===tab?'active':'';b.onclick=()=>switchTab(k);$('tabs').append(b)}trainingEditor?.renderListFilter(tab,$('training-list-filter'));openRow(db[tab].rows.findIndex(row=>trainingEditor?.visible(tab,row)??true))}
-function validate(d,k){if(trainingEditor?.has(k))return trainingEditor.validate(k,d.rows);let errors=[],seen=new Set();for(let [i,r] of d.rows.entries()){let key=k==='character_skill'?r.character_id+'|'+r.skill_id:r[d.headers[0]];if(!r[d.headers[0]]||(k==='character_skill'&&!r.skill_id))errors.push(`${k} ${i+2}行: IDなし`);if(seen.has(key))errors.push(`${k} ${i+2}行: ID重複 ${key}`);seen.add(key);let old=tab;tab=k;for(let f of d.headers){let ref=lookup(f),v=r[f];if(ref&&db[ref[0]]?.rows.length&&v&&v!=='none'&&!db[ref[0]].rows.some(x=>x[ref[1]]===v||(ref[0]==='passive_type'&&String(x.aliases??'').split('|').includes(v))||((ref[0]==='element'||ref[0]==='species')&&x[ref[0]+'_id']===v)))errors.push(`${k} ${i+2}行 ${f}: 参照候補なし ${v}`);if(/chance\d$|^evasion_percent$|^action_failure_chance$/.test(f)&&v!==''&&(!Number.isFinite(Number(v))||Number(v)<0||Number(v)>100))errors.push(`${k} ${i+2}行 ${f}: 0〜100の範囲外`);if(['effect','battle_effect'].includes(k)&&['damage_value','turn','start_delay','stat_modifier_multiplier','zero_multiplier','max_multiplier','modifier','breakthrough_multiplier','damage_cut'].includes(f)&&v!==undefined&&v!==''&&(!Number.isFinite(Number(v))||(['turn','start_delay'].includes(f)&&(!Number.isSafeInteger(Number(v))||Number(v)<0))))errors.push(k+' '+(i+2)+'行 '+f+': 数値不正')}if(k==='battle_effect'&&r.field_target&&!['self','enemy','both'].includes(r.field_target))errors.push(k+' '+(i+2)+'行 field_target: self/enemy/both');if(k==='battle_effect'&&r.field_clearable&&!/^(true|false)$/i.test(r.field_clearable))errors.push(k+' '+(i+2)+'行 field_clearable: TRUE/FALSE');if(k==='effect'&&r.effect_group==='stat_stage_invert'&&(r.damage_type!=='none'||Number(r.damage_value)!==0||Number(r.turn)!==0||r.target_stat!=='all'))errors.push(k+' '+(i+2)+'行: 能力ランク反転の設定不正');if(k==='effect'&&r.effect_group==='stat_exchange'&&(r.damage_type!=='none'||Number(r.damage_value)!==0||Number(r.turn)!==0||!String(r.target_stat).split('|').every(s=>['phy_atk','phy_def','sp_atk','sp_def','speed'].includes(s))||new Set(String(r.target_stat).split('|')).size!==String(r.target_stat).split('|').length))errors.push(k+' '+(i+2)+'行: 能力交換の設定不正');if(k==='effect'&&r.effect_group==='element_resistance_down'&&(!(Number(r.turn)>0)||!(Number(r.damage_value)>1)||!(Number(r.zero_multiplier)>0)||!(Number(r.max_multiplier)>=Number(r.zero_multiplier))||!r.element))errors.push(k+' '+(i+2)+'行: 耐性低下の設定不正');if(k==='battle_effect'&&r.battle_effect_group==='field_element_power'&&(!(Number(r.modifier)>0)||!r.element||!r.breakthrough_element||r.breakthrough_multiplier===''||!(Number(r.breakthrough_multiplier)>=0)))errors.push(k+' '+(i+2)+'行: 属性フィールドの設定不正');if(k==='battle_effect'&&r.battle_effect_group==='field_periodic_damage'&&(r.damage_type!=='percent_maxhp'||!(Number(r.damage_value)>0)))errors.push(k+' '+(i+2)+'行: 継続ダメージフィールドの設定不正');if(k==='battle_effect'&&['field_element_power','field_periodic_damage'].includes(r.battle_effect_group)&&!(Number.isSafeInteger(Number(r.turn))&&Number(r.turn)>0))errors.push(k+' '+(i+2)+'行 turn: 持続は1以上');tab=old;if(k==='effect'&&['en_charge_modifier','en_cost_modifier'].includes(r.effect_group)&&!(Number(r.turn)>0))errors.push(k+' '+(i+2)+'行 turn: 持続は1以上')}if(k==='form'){const chars=new Map(db.character.rows.map(r=>[r.character_id,r])),elements=new Map((db.element?.rows??[]).map(r=>[r.element_id,r]));for(const issue of geneOrderFormData.issues(d.rows,chars,elements,undefined,new Map(db.skill.rows.map(r=>[r.skill_id,r]))))errors.push('form '+issue.id+' '+issue.field+': '+issue.value);}if(k==='passive')for(const [i,row]of d.rows.entries())for(const issue of passiveErrors(row))errors.push('passive '+(i+2)+'行 '+issue);return errors}
+function switchTab(t){tab=t;selected=-1;draft=null;$('search').value='';$('tabs').replaceChildren();for(let k of [...editable,...refs.filter(x=>db[x])]){let b=el('button',k==='animation'?'アニメーション':trainingEditor?.labels[k]??k);b.className=k===tab?'active':'';b.onclick=()=>switchTab(k);$('tabs').append(b)}trainingEditor?.renderListFilter(tab,$('training-list-filter'));openRow(db[tab].rows.findIndex(row=>trainingEditor?.visible(tab,row)??true))}
+function validate(d,k){if(k==='animation')return validateAnimationRows(d.rows);if(trainingEditor?.has(k))return trainingEditor.validate(k,d.rows);let errors=[],seen=new Set();for(let [i,r] of d.rows.entries()){let key=k==='character_skill'?r.character_id+'|'+r.skill_id:r[d.headers[0]];if(!r[d.headers[0]]||(k==='character_skill'&&!r.skill_id))errors.push(`${k} ${i+2}行: IDなし`);if(seen.has(key))errors.push(`${k} ${i+2}行: ID重複 ${key}`);seen.add(key);let old=tab;tab=k;for(let f of d.headers){let ref=lookup(f),v=r[f];if(ref&&db[ref[0]]?.rows.length&&v&&v!=='none'&&!db[ref[0]].rows.some(x=>x[ref[1]]===v||(ref[0]==='passive_type'&&String(x.aliases??'').split('|').includes(v))||((ref[0]==='element'||ref[0]==='species')&&x[ref[0]+'_id']===v)))errors.push(`${k} ${i+2}行 ${f}: 参照候補なし ${v}`);if(/chance\d$|^evasion_percent$|^action_failure_chance$/.test(f)&&v!==''&&(!Number.isFinite(Number(v))||Number(v)<0||Number(v)>100))errors.push(`${k} ${i+2}行 ${f}: 0〜100の範囲外`);if(['effect','battle_effect'].includes(k)&&['damage_value','turn','start_delay','stat_modifier_multiplier','zero_multiplier','max_multiplier','modifier','breakthrough_multiplier','damage_cut'].includes(f)&&v!==undefined&&v!==''&&(!Number.isFinite(Number(v))||(['turn','start_delay'].includes(f)&&(!Number.isSafeInteger(Number(v))||Number(v)<0))))errors.push(k+' '+(i+2)+'行 '+f+': 数値不正')}if(k==='battle_effect'&&r.field_target&&!['self','enemy','both'].includes(r.field_target))errors.push(k+' '+(i+2)+'行 field_target: self/enemy/both');if(k==='battle_effect'&&r.field_clearable&&!/^(true|false)$/i.test(r.field_clearable))errors.push(k+' '+(i+2)+'行 field_clearable: TRUE/FALSE');if(k==='effect'&&r.effect_group==='stat_stage_invert'&&(r.damage_type!=='none'||Number(r.damage_value)!==0||Number(r.turn)!==0||r.target_stat!=='all'))errors.push(k+' '+(i+2)+'行: 能力ランク反転の設定不正');if(k==='effect'&&r.effect_group==='stat_exchange'&&(r.damage_type!=='none'||Number(r.damage_value)!==0||Number(r.turn)!==0||!String(r.target_stat).split('|').every(s=>['phy_atk','phy_def','sp_atk','sp_def','speed'].includes(s))||new Set(String(r.target_stat).split('|')).size!==String(r.target_stat).split('|').length))errors.push(k+' '+(i+2)+'行: 能力交換の設定不正');if(k==='effect'&&r.effect_group==='element_resistance_down'&&(!(Number(r.turn)>0)||!(Number(r.damage_value)>1)||!(Number(r.zero_multiplier)>0)||!(Number(r.max_multiplier)>=Number(r.zero_multiplier))||!r.element))errors.push(k+' '+(i+2)+'行: 耐性低下の設定不正');if(k==='battle_effect'&&r.battle_effect_group==='field_element_power'&&(!(Number(r.modifier)>0)||!r.element||!r.breakthrough_element||r.breakthrough_multiplier===''||!(Number(r.breakthrough_multiplier)>=0)))errors.push(k+' '+(i+2)+'行: 属性フィールドの設定不正');if(k==='battle_effect'&&r.battle_effect_group==='field_periodic_damage'&&(r.damage_type!=='percent_maxhp'||!(Number(r.damage_value)>0)))errors.push(k+' '+(i+2)+'行: 継続ダメージフィールドの設定不正');if(k==='battle_effect'&&['field_element_power','field_periodic_damage'].includes(r.battle_effect_group)&&!(Number.isSafeInteger(Number(r.turn))&&Number(r.turn)>0))errors.push(k+' '+(i+2)+'行 turn: 持続は1以上');tab=old;if(k==='effect'&&['en_charge_modifier','en_cost_modifier'].includes(r.effect_group)&&!(Number(r.turn)>0))errors.push(k+' '+(i+2)+'行 turn: 持続は1以上')}if(k==='form'){const chars=new Map(db.character.rows.map(r=>[r.character_id,r])),elements=new Map((db.element?.rows??[]).map(r=>[r.element_id,r]));for(const issue of geneOrderFormData.issues(d.rows,chars,elements,undefined,new Map(db.skill.rows.map(r=>[r.skill_id,r]))))errors.push('form '+issue.id+' '+issue.field+': '+issue.value);}if(k==='passive')for(const [i,row]of d.rows.entries())for(const issue of passiveErrors(row))errors.push('passive '+(i+2)+'行 '+issue);return errors}
+function validateAnimationRows(rows){
+  const errors=[],ids=new Set();
+  for(const [i,row] of rows.entries()){
+    if(!normalizeGoMoveAnimation(row))errors.push('animation.csv '+(i+2)+'行: アニメーションIDまたは定義が不正です '+(row.animation_id??''));
+    if(ids.has(row.animation_id))errors.push('animation.csv '+(i+2)+'行: ID重複 '+row.animation_id);
+    ids.add(row.animation_id);
+  }
+  return errors;
+}
 function fileKey(name){return name.replace(/\.csv$/i,'').replace(/(?:\s*\([^()]*\))+$/,'').trim().toLowerCase()}
 let importing=false;
 async function importFiles(files){if(importing)return;importing=true;let messages=[],ok=0;try{for(let f of files){let k=fileKey(f.name);if(!/\.csv$/i.test(f.name)||(!editable.includes(k)&&!refs.includes(k))){messages.push(f.name+' 対象外');continue}try{let raw=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer());let d=parse(raw,k);if(schemas[k]&&schemas[k].split(',').filter((h,i)=>k==='effect'?i<10:k==='battle_effect'?i<10:k==='form'?![...geneOrderFormData.skillColumns,'transform_allowed'].includes(h):true).some(h=>!d.headers.includes(h)))throw Error('既知の必須列が不足');if(db[k]?.dirty&&!confirm(k+' の変更を破棄して読み込みますか？')){messages.push(k+' スキップ');continue}if(messages.some(m=>m.startsWith(k+'.csv ←'))&&!confirm(k+' の重複ファイルを置き換えますか？'))continue;db[k]=d;d.source=f.name;ok++;messages.push(`${k}.csv ← ${f.name}: ${d.rows.length}件`+(d.migrated?'（装備なしとして旧形式を読み込み）':''))}catch(err){messages.push(f.name+': '+err.message)}}if(trainingEditor){
@@ -272,7 +380,7 @@ function saveTrainingRow(){
 }
 $('load').onclick=()=>$('files').click();$('dropzone').onclick=()=>$('files').click();$('dropzone').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('files').click()}};$('files').onchange=async e=>{await requestImport(Array.from(e.target.files));e.target.value=''};
 window.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer.types).includes('Files')){e.preventDefault();$('dropzone').classList.add('over');e.dataTransfer.dropEffect='copy'}});window.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('dropzone').classList.remove('over')});window.addEventListener('drop',e=>{e.preventDefault();$('dropzone').classList.remove('over');requestImport(Array.from(e.dataTransfer.files))});
-$('search').oninput=list;$('new').onclick=()=>openRow(-1);$('clone').onclick=()=>openRow(selected,true);$('reset').onclick=()=>openRow(selected);$('save').onclick=()=>{if(trainingEditor?.has(tab)){saveTrainingRow();return}const errors=tab==='passive'?passiveErrors(draft):['effect','battle_effect','form'].includes(tab)?validate({headers:db[tab].headers,rows:[draft]},tab):[];if(errors.length){msg('検証エラー\n'+errors.join('\n'));return}let d=db[tab],id=d.headers[0];if(!draft[id]||(tab==='character_skill'&&!draft.skill_id)){msg('IDを入力してください');return}if(d.rows.some((r,i)=>i!==selected&&r[id]===draft[id]&&(tab!=='character_skill'||r.skill_id===draft.skill_id))){msg('ID重複');return}if(selected>=0&&d.rows[selected][id]!==draft[id]){const blocked=trainingEditor?.removalError(tab,d.rows[selected]);if(blocked){msg(blocked);return}}if(selected<0){d.rows.push({...draft});selected=d.rows.length-1}else d.rows[selected]={...draft};d.dirty=true;list();renderForm();msg('登録しました。CSV出力で保存してください。')};$('delete').onclick=()=>{if(selected<0)return;const blocked=trainingEditor?.removalError(tab,db[tab].rows[selected]);if(blocked){msg(blocked);return}if(!confirm('選択行を削除しますか？ 参照先は自動変更されません。'))return;db[tab].rows.splice(selected,1);db[tab].dirty=true;openRow(-1);msg('削除しました。整合性チェックを実行してください。')};$('check').onclick=()=>{let errors=editable.flatMap(k=>validate(db[k],k));msg(errors.length?`警告 ${errors.length}件\n`+errors.join('\n'):'検出対象の不整合はありません。未読込の参照マスターは検査対象外です。')};$('export').onclick=()=>{let d=db[tab];if(draft&&JSON.stringify(draft)!==JSON.stringify(d.rows[selected])&&Object.values(draft).some(Boolean)&&!confirm('未登録の編集は出力に含まれません。続行？'))return;if(trainingEditor?.has(tab)){
+$('search').oninput=list;$('new').onclick=()=>openRow(-1);$('clone').onclick=()=>openRow(selected,true);$('reset').onclick=()=>openRow(selected);$('save').onclick=()=>{if(tab==='animation')return saveAnimationImage();if(trainingEditor?.has(tab)){saveTrainingRow();return}const errors=tab==='passive'?passiveErrors(draft):['effect','battle_effect','form'].includes(tab)?validate({headers:db[tab].headers,rows:[draft]},tab):[];if(errors.length){msg('検証エラー\n'+errors.join('\n'));return}let d=db[tab],id=d.headers[0];if(!draft[id]||(tab==='character_skill'&&!draft.skill_id)){msg('IDを入力してください');return}if(d.rows.some((r,i)=>i!==selected&&r[id]===draft[id]&&(tab!=='character_skill'||r.skill_id===draft.skill_id))){msg('ID重複');return}if(selected>=0&&d.rows[selected][id]!==draft[id]){const blocked=trainingEditor?.removalError(tab,d.rows[selected]);if(blocked){msg(blocked);return}}if(selected<0){d.rows.push({...draft});selected=d.rows.length-1}else d.rows[selected]={...draft};d.dirty=true;list();renderForm();msg('登録しました。CSV出力で保存してください。')};$('delete').onclick=()=>{if(selected<0)return;const blocked=trainingEditor?.removalError(tab,db[tab].rows[selected]);if(blocked){msg(blocked);return}if(!confirm('選択行を削除しますか？ 参照先は自動変更されません。'))return;db[tab].rows.splice(selected,1);db[tab].dirty=true;openRow(-1);msg('削除しました。整合性チェックを実行してください。')};$('check').onclick=()=>{let errors=[...editable,'animation'].flatMap(k=>validate(db[k],k));msg(errors.length?`警告 ${errors.length}件\n`+errors.join('\n'):'検出対象の不整合はありません。未読込の参照マスターは検査対象外です。')};$('export').onclick=()=>{let d=db[tab];if(draft&&JSON.stringify(draft)!==JSON.stringify(d.rows[selected])&&Object.values(draft).some(Boolean)&&!confirm('未登録の編集は出力に含まれません。続行？'))return;if(tab==='animation'||trainingEditor?.has(tab)){
   if(tab==='learnset')trainingEditor.updateNames(d);
   const errors=validate(d,tab);
   if(tab==='equipment')errors.push(...trainingEditor.equipmentReferenceErrors());
