@@ -15,7 +15,7 @@ skill_012,貯水,status,0,地,none,none,normal,none,enemy,0,none,enemy,0,none,en
 skill_013,スパイラルブレイク,attack,90,風,none,physical,normal,bf_pd_down1,enemy,100,none,enemy,0,none,enemy,0,none,0,none,0,enemy,0,2,相手のPDを1段階下げる。,magic_enhance03,150,5,,,,,,,
 skill_014,膨らむ,status,0,無,none,none,normal,bf_sd_up2,self,100,none,enemy,0,none,enemy,0,none,0,none,0,self,0,1,自分のSDが2段階上がる。,magic_circle01,500,2,,,,,,,
 skill_015,鎌鼬,attack,60,風,none,special,normal,none,enemy,0,none,enemy,0,none,enemy,0,none,0,none,0,enemy,0,1,相手よりSPが高いほど威力が上がる。最大90。,attack_slashfire01_custom,250,1,speed_advantage,90,,,,,
-skill_016,レインフォール,attack,110,水,none,special,ignore_dodge,bf_pa_down1,enemy,100,none,enemy,0,none,enemy,0,none,0,none,0,enemy,0,4,相手のPAを1段階下げる。回避不可。,magic_holy01,150,8,,,,,,,
+skill_016,レインフォール,attack,110,水,none,special,ignore_dodge,bf_pa_down1,enemy,100,none,enemy,0,none,enemy,0,none,0,none,0,enemy,0,4,相手のPAを1段階下げる。回避不可。,magic_bulletrain01,500,3,,,,,,,
 skill_017,ニードルブレイク,attack,50,無,none,physical,normal,bf_sd_down1,enemy,100,none,enemy,0,none,enemy,0,none,0,none,0,enemy,0,1,相手のSDを1段階下げる。,attack_hit02,500,1,,,,,,,
 skill_018,スパークニードル,attack,80,雷,none,physical,normal,none,enemy,0,none,enemy,0,none,enemy,0,none,0,none,0,enemy,0,2,ENが高い程威力が上がる。最大140。,magic_sound01_custom,250,1,en_value,140,,,,,
 skill_019,吸血,attack,60,闇,none,physical,normal,bf_drain_50,self,100,none,enemy,0,none,enemy,0,none,0,none,0,enemy,0,1,与えたダメージの50%を回復する。,magic_shadow01,500,1,,,,,,,
