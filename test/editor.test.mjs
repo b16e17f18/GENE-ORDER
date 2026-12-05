@@ -132,3 +132,44 @@ test('GOE form transform permission offers blank/TRUE/FALSE, roundtrips and vali
  run("permissionBack.rows[0].transform_allowed='invalid'");assert.ok(run("validate(permissionBack,'form').some(e=>e.includes('transform_allowed'))"));
  assert.equal(run("permissionForm.rows.find(r=>r.form_id==='copen_true').transform_allowed"),'FALSE');assert.equal(run("permissionForm.rows.filter(r=>r.form_id.startsWith('quantum_')).every(r=>r.transform_allowed==='')"),true);
 });
+
+
+test('GOE stage1-A uses existing 16 columns and exposes each instant group with scoped targets/help',()=>{
+ ctx.instantCsv=readFileSync(new URL('../data/effect.csv',import.meta.url),'utf8');run("db.effect=parse(instantCsv);tab='effect'");
+ for(const group of ['status_cure','clear_buff','clear_debuff','clear_stat_stages','en_set']){
+  ctx.group=group;assert.ok(run("choices('effect_group').has(group)"));assert.ok(run('instantEffectHelp(group).length')>0);
+  run('draft={effect_group:group}');
+  if(group==='status_cure'){for(const id of ['all','poison','burn','paralysis','frostbite','sleep'])assert.ok(run("choices('target_stat').has("+JSON.stringify(id)+")"));assert.equal(run("choices('target_stat').has('hp')"),false);}
+  else if(group==='en_set'){assert.deepEqual(JSON.parse(run("JSON.stringify([...choices('target_stat').keys()])")),['en']);}
+  else{for(const stat of ['all','phy_atk','phy_def','sp_atk','sp_def','speed'])assert.ok(run("choices('target_stat').has("+JSON.stringify(stat)+")"));assert.equal(run("choices('target_stat').has('poison')"),false);}
+ }
+});
+test('GOE stage1-A creates, clones, edits and roundtrips cure, rank-clear and EN-set values',()=>{
+ run("instantData=parse(instantCsv);instantData.dirty=true;instantClone={...instantData.rows.find(r=>r.effect_id==='status_cure_sleep'),effect_id:'fixture_custom_cure',name:'個別治療'};instantData.rows.push(instantClone);instantData.rows.find(r=>r.effect_id==='clear_debuff').target_stat='sp_def';instantData.rows.find(r=>r.effect_id==='en_set').damage_value='7';instantBack=parse(serialize(instantData),'effect')");
+ assert.equal(run("validate(instantBack,'effect').length"),0);assert.equal(run('JSON.stringify(instantData.rows)'),run('JSON.stringify(instantBack.rows)'));assert.equal(run('instantBack.headers.length'),16);
+});
+test('GOE stage1-A rejects unknown status, invalid rank targets, EN limits/fractions and lasting instant effects',()=>{
+ for(const [id,patch]of [['status_cure_all',{target_stat:'missing_status'}],['clear_debuff',{target_stat:'hp'}],['clear_stat_stages',{turn:'2'}],['en_set',{damage_value:'-1'}],['en_set',{damage_value:'8'}],['en_set',{damage_value:'1.5'}],['en_set',{damage_value:''}]]){
+  ctx.id=id;ctx.patch=patch;run("instantBad=parse(instantCsv);Object.assign(instantBad.rows.find(r=>r.effect_id===id),patch)");assert.ok(run("validate(instantBad,'effect').length")>0,id+JSON.stringify(patch));
+ }
+});
+test('GOE stage1-A discovers custom status IDs while excluding bind, fields and EN modifiers',()=>{
+ run("db.effect=parse(instantCsv);db.effect.rows.push({...db.effect.rows.find(r=>r.effect_id==='paralysis'),effect_id:'fixture_status',name:'独自状態異常'});tab='effect';draft={effect_group:'status_cure'}");assert.ok(run("choices('target_stat').has('fixture_status')"));for(const id of ['bind','en_charge_zero','status_cure_all'])assert.equal(run("choices('target_stat').has("+JSON.stringify(id)+")"),false);
+ run("instantCustom={headers:schemas.effect.split(','),rows:[...db.effect.rows,{...db.effect.rows.find(r=>r.effect_id==='status_cure_all'),effect_id:'fixture_cure',target_stat:'fixture_status'}]}");assert.equal(run("validate(instantCustom,'effect').length"),0);
+});
+test('GOE stage1-A skill slots preserve self/enemy targets, proc chances and reject both',()=>{
+ ctx.instantSkillCsv=readFileSync(new URL('../data/skill.csv',import.meta.url),'utf8');run("db.effect=parse(instantCsv);instantSkills=parse(instantSkillCsv);instantSkills.rows=[{...instantSkills.rows[0],skill_id:'fixture_instant',name:'即時効果',category:'status',attack_type:'none',effect1:'status_cure_all',effect_target1:'self',effect_chance1:'100',effect2:'clear_debuff',effect_target2:'enemy',effect_chance2:'35',effect3:'en_set',effect_target3:'self',effect_chance3:'75',battle_effect1:'none',battle_effect2:'none'}];instantSkills.dirty=true;instantSkillBack=parse(serialize(instantSkills),'skill')");assert.equal(run("validate(instantSkillBack,'skill').length"),0);assert.equal(run('JSON.stringify(instantSkills.rows)'),run('JSON.stringify(instantSkillBack.rows)'));run("instantSkillBack.rows[0].effect_target3='both'");assert.ok(run("validate(instantSkillBack,'skill').some(e=>e.includes('effect_target3'))"));
+});
+
+
+test('GOE instant group selection refreshes target candidates and locks only fixed fields',()=>{
+ const nodes=new Map(),node=()=>({children:[],append(child){this.children.push(child);if(child.id)nodes.set(child.id,child)},replaceChildren(){this.children=[]}});
+ const previousGet=ctx.document.getElementById,previousCreate=ctx.document.createElement;
+ ctx.document.getElementById=id=>nodes.get(id)??null;ctx.document.createElement=()=>node();
+ for(const id of ['form','opt_target_stat','effect-field-damage_type','effect-field-damage_value','effect-field-turn','effect-field-target_stat'])nodes.set(id,node());
+ try{
+  run("tab='effect';db.effect=parse(instantCsv);draft={effect_group:'status_cure'};selectInstantEffectGroup()");assert.equal(run('draft.target_stat'),'all');assert.equal(nodes.get('effect-field-turn').value,'0');assert.equal(nodes.get('effect-field-damage_value').readOnly,true);assert.ok(nodes.get('opt_target_stat').children.some(option=>option.value==='sleep'));assert.match(nodes.get('instant-effect-help').textContent,/状態異常/);
+  run("draft.effect_group='en_set';selectInstantEffectGroup()");assert.equal(run('draft.target_stat'),'en');assert.equal(nodes.get('effect-field-damage_value').readOnly,false);assert.equal(nodes.get('effect-field-turn').readOnly,true);assert.deepEqual(nodes.get('opt_target_stat').children.map(option=>option.value),['en']);
+  run("draft.effect_group='heal';refreshInstantEffectForm()");assert.equal(nodes.get('effect-field-turn').readOnly,false);assert.equal(nodes.get('effect-field-damage_value').readOnly,false);assert.equal(nodes.get('instant-effect-help').hidden,true);
+ }finally{ctx.document.getElementById=previousGet;ctx.document.createElement=previousCreate;}
+});

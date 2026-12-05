@@ -100,6 +100,41 @@ function normalizeGoMoveAnimation(row) {
   return { id, path, fileName: row.image_file, width, height, columns, rows, order, fps, repeatCount };
 }
 
+// Immediate individual effects share the same contract in battle, validation and GOE.
+const geneOrderInstantEffects = (() => {
+  const stats = ["phy_atk", "phy_def", "sp_atk", "sp_def", "speed"];
+  const groups = new Set(["status_cure", "clear_buff", "clear_debuff", "clear_stat_stages", "en_set"]);
+  function spec(row, maxEnergy = 7) {
+    if (!row || !groups.has(row.effect_group)) return null;
+    const group = row.effect_group, target = String(row.target_stat ?? "").trim();
+    // Legacy clear_buff has always cleared all positive stages, with target_stat=none.
+    if (group === "clear_buff") return ["", "none", "all", ...stats].includes(target)
+      ? { kind: "clear-buff", mode: "positive", stats: stats.includes(target) ? [target] : stats } : null;
+    if (row.damage_type !== "none" || String(row.damage_value ?? "").trim() === "" ||
+      String(row.turn ?? "").trim() === "" || Number(row.turn) !== 0) return null;
+    const value = Number(row.damage_value);
+    if (group === "en_set") return target === "en" && Number.isSafeInteger(value) && value >= 0 && value <= maxEnergy
+      ? { kind: "set-en", energy: value } : null;
+    if (value !== 0) return null;
+    if (group === "status_cure") return target && target !== "none" ? { kind: "status-cure", status: target } : null;
+    if (target !== "all" && !stats.includes(target)) return null;
+    return { kind: "stage-clear", mode: group === "clear_debuff" ? "negative" : "all", stats: target === "all" ? stats : [target] };
+  }
+  function statusTargets(rows) {
+    return new Map(rows.filter(row => row.effect_id && row.name && ["damage", "status", "control"].includes(row.effect_group) && Number(row.turn) > 0)
+      .map(row => [row.effect_id, row.name]));
+  }
+  function issues(row, rows) {
+    if (!groups.has(row.effect_group)) return [];
+    const definition = spec(row);
+    if (!definition) return [{ field: "target_stat", message: "即時効果の種類・対象・値・持続ターンの組み合わせが不正です。" }];
+    if (definition.kind === "status-cure" && definition.status !== "all" && !statusTargets(rows).has(definition.status))
+      return [{ field: "target_stat", message: "解除対象の状態異常IDが存在しません。" }];
+    return [];
+  }
+  return { groups, stats, spec, statusTargets, issues };
+})();
+
 function geneOrderStatusIds(rows) {
   return new Set(rows.filter((row) => row.name && ["status-damage", "status"].includes(geneOrderBattle.effectKind(normalizeEffect(row))))
     .map((row) => row.effect_id));
@@ -341,6 +376,9 @@ function validateGeneOrderData(tables, imageExists) {
           }
         }
         if (["status", "control", "damage", "en_charge_modifier", "en_cost_modifier"].includes(row.effect_group)) range(table, id, row, ["turn"], 1, Infinity, true);
+      }
+      if (table === "effects") for (const issue of geneOrderInstantEffects.issues(row, tables.effects)) {
+        add("効果未対応", table, id, issue.field, issue.message);
       }
       if (table === "effects" && !geneOrderBattle.effectKind(row)) {
         add("効果未対応", table, id, "damage_type", row.damage_type);

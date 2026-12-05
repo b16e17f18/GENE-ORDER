@@ -9501,9 +9501,11 @@ function describeGeneOrderEvent(event) {
     "stage-inverted": e => e.changes.length ? e.actor + "の能力ランクの正負が反転した！（" +
       e.changes.map(c => statLabels[c.stat] + " " + (c.before > 0 ? "+" : "") + c.before + " → " + (c.stage > 0 ? "+" : "") + c.stage).join("、") + "）" :
       e.actor + "の能力ランクはすべて0のため変化しなかった。",
-    stage: (e) => e.delta === 0 ? `${e.actor}の${statLabels[e.stat]}ランクは変化しなかった`
+    stage: (e) => e.direct ? `${e.actor}の${statLabels[e.stat]}ランクが0に戻った！` : e.delta === 0 ? `${e.actor}の${statLabels[e.stat]}ランクは変化しなかった`
       : `${e.actor}の${statLabels[e.stat]} ${e.delta > 0 ? "+" : ""}${e.delta}${e.stage ? `（現在 ${e.stage}）` : ""}`,
     heal: (e) => `${e.actor}の${e.source === "natural" ? "自然回復で" : ""}HP +${e.recovered}`,
+    "status-cured": e => e.actor + "の" + e.removed.map(status => status.name).join("・") + "が解除された！",
+    "energy-set": e => e.actor + "のENが" + e.energy + "になった！（技効果）",
     "effect-energy": (e) => e.actor + "のEN " + (e.recovered < 0 ? "−" : "+") + Math.abs(e.recovered) + "（技効果）",
     "en-drain": (e) => e.user + "は" + e.actor + "のENを" + e.lost + "吸収（自身のEN +" + e.recovered + "）",
     "form-changed": e => e.actor + "は" + e.name + "になった！",

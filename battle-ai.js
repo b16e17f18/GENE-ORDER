@@ -1382,7 +1382,7 @@ const geneOrderAI = (() => {
     };
 
     let score = 0;
-    let exchangeBoard = board, exchangeSnapshot, stageBoard = board;
+    let exchangeBoard = board, exchangeSnapshot, stageBoard = board, instantEnergyPaid = false;
     const projectStages = (destination, fighter) => {
       const team = stageBoard.teams[destination].slice();
       team[stageBoard.active[destination]] = fighter;
@@ -1511,12 +1511,20 @@ const geneOrderAI = (() => {
         }
       } else if (kind === "field-speed" && !already(board.fields[side], id)) {
         value = (position.speed <= position.otherSpeed ? config.FIELD_VALUE : config.FIELD_VALUE / 3) * effect.damage_value * (self ? 1 : -1);
-      } else if (kind === "clear-buff") {
-        const destinationSide = self ? side : other, current = go.activeFighter(stageBoard, destinationSide);
-        value = STATS.reduce((sum, stat) => sum + Math.max(0, current.stages[stat]) * config.STAGE_WEIGHT / 2, 0) * (self ? -1 : 1);
-        const cleared = { ...current, stages: { ...current.stages } };
-        for (const stat of STATS) if (cleared.stages[stat] > 0) go.setStage(cleared, stat, 0);
-        stageBoard = projectStages(destinationSide, cleared);
+      } else if (["clear-buff", "stage-clear", "status-cure", "set-en"].includes(kind)) {
+        const destinationSide = self ? side : other;
+        let current = go.activeFighter(stageBoard, destinationSide);
+        if (self && !instantEnergyPaid) {
+          current = { ...current };
+          go.changeEnergy(current, -go.effectiveMoveCost(actor, move, board.turn));
+          instantEnergyPaid = true;
+        }
+        const projection = go.previewInstantEffect(current, effect);
+        const projected = projectStages(destinationSide, projection.fighter);
+        if (kind === "set-en") value = (projection.energy - projection.before) * config.EN_WEIGHT * (self ? 1 : -1);
+        else if (kind === "status-cure") value = matchup(projected, side, config).score - matchup(stageBoard, side, config).score;
+        else value = projection.changes.reduce((sum, change) => sum + change.delta, 0) * config.STAGE_WEIGHT / 2 * (self ? 1 : -1);
+        stageBoard = projected;
       } else if (kind === "decoy" || kind === "tail-purge") {
         const decoy = go.decoyValues(actor, effect);
         value = Math.min(decoy.maxHp, position.danger * config.STATUS_HORIZON) * config.DECOY_WEIGHT - decoy.cost * config.SUPPORT_RISK;

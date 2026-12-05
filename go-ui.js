@@ -35,7 +35,7 @@ const geneOrderUI = (() => {
     if (["reflected", "revenge", "recoil", "decoy-hit"].includes(event.type)) return PLAYBACK_TIMING.damage;
     if (["stage", "stage-inverted"].includes(event.type)) return PLAYBACK_TIMING.stage;
     if (["passive","form-changed","form-ended"].includes(event.type)) return PLAYBACK_TIMING.passive;
-    if (["energy", "effect-energy", "en-drain", "en-modifier", "insufficient-energy"].includes(event.type)) return PLAYBACK_TIMING.energy;
+    if (["energy", "energy-set", "effect-energy", "en-drain", "en-modifier", "insufficient-energy"].includes(event.type)) return PLAYBACK_TIMING.energy;
     return PLAYBACK_TIMING.message;
   }
   const aiRandom = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;

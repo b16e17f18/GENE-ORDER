@@ -46,6 +46,30 @@ const geneOrderBattle = (() => {
     return { fighter: projected, changes };
   }
 
+  function previewInstantEffect(fighter, definition) {
+    const spec = geneOrderInstantEffects.spec(definition, MAX_ENERGY);
+    if (!spec) return null;
+    const projected = { ...fighter, stages: { ...fighter.stages }, statuses: [...fighter.statuses] };
+    const changes = [], removed = [];
+    if (spec.kind === "status-cure") {
+      projected.statuses = projected.statuses.filter(status => {
+        if (spec.status !== "all" && status.definition.effect_id !== spec.status) return true;
+        removed.push({ id: status.definition.effect_id, name: status.definition.name });
+        return false;
+      });
+    } else if (spec.kind === "set-en") {
+      changeEnergy(projected, spec.energy - projected.energy);
+    } else {
+      for (const stat of spec.stats) {
+        const before = projected.stages[stat];
+        if (before === 0 || (spec.mode === "positive" && before < 0) || (spec.mode === "negative" && before > 0)) continue;
+        setStage(projected, stat, 0);
+        changes.push({ stat, before, stage: 0, delta: -before });
+      }
+    }
+    return { fighter: projected, kind: spec.kind, changes, removed, before: fighter.energy, energy: projected.energy };
+  }
+
   function previewStageChange(fighter, stat, delta, { source } = {}) {
     if (!STATS.includes(stat) || !Number.isInteger(delta)) throw new Error("無効な能力ランク変更です。");
     const before = fighter.stages[stat];
@@ -476,7 +500,7 @@ const geneOrderBattle = (() => {
       Number(effect.turn) === 0 && exchangeStatTargets(effect).length) return "stat-exchange";
     if (effect.effect_group === "transform" && effect.damage_type === "none" && Number(effect.turn) === 0) return "transform";
     if (effect.effect_group === "clear_field") return "clear-field";
-    if (effect.effect_group === "clear_buff") return "clear-buff";
+    if (geneOrderInstantEffects.groups.has(effect.effect_group)) return geneOrderInstantEffects.spec(effect, MAX_ENERGY)?.kind ?? null;
     if (effect.effect_group === "recoil" && effect.damage_type === "actual_damage_percent" && value > 0) return "recoil";
     if (effect.effect_group === "en_drain" && effect.target_stat === "en" && effect.damage_type === "none" && Number.isSafeInteger(value) && value >= 0) return "en-drain";
     if (effect.effect_group === "en_charge_modifier" && effect.target_stat === "cost_charge" && lasting &&
@@ -632,6 +656,10 @@ const geneOrderBattle = (() => {
       else issues.push(id);
       if (kind === "transform" && (!["status", "attack"].includes(move.category) || target !== "enemy")) issues.push("変身効果の対象は相手のみ");
       if (kind === "stage-invert" && !["self", "enemy"].includes(target)) issues.push("能力ランク反転の対象はselfまたはenemyです。");
+      if (table === "effects" && geneOrderInstantEffects.groups.has(definition?.effect_group)) {
+        if (!["self", "enemy"].includes(target)) issues.push("即時個体効果の対象はselfまたはenemyです。");
+        for (const issue of geneOrderInstantEffects.issues(definition, [...(data.effects?.values() ?? [])])) issues.push(issue.message);
+      }
       if (kind === "stat-exchange" && (move.category !== "status" || !["self", "enemy"].includes(target))) issues.push("能力交換はselfまたはenemy対象の変化技のみ");
       if (kind === "bind-damage" && target !== "enemy") issues.push("締め付けの対象は相手のみ");
     }
@@ -798,8 +826,50 @@ const geneOrderBattle = (() => {
     return !fighter.transform && fighter.formDefs?.some(row=>row.trigger_type==="passive" && row.form_id!==fighter.form?.form_id && !(row.once&&(fighter.formUses?.get(row.form_id)??0)>0));
   }
   function previewDamage(battle,side,move) {
-    return [activeFighter(battle,side),activeFighter(battle,opposingSide(side))].some(canChangeForm)
+    const result = [activeFighter(battle,side),activeFighter(battle,opposingSide(side))].some(canChangeForm)
       ? previewFormDamage(battle,side,move) : previewDamageBase(battle,side,move);
+    return previewInstantMoveEffects(battle, side, move, result);
+  }
+
+  function previewInstantMoveEffects(battle, side, move, result) {
+    const actor = activeFighter(battle, side), defender = activeFighter(battle, opposingSide(side));
+    const slots = moveEffectsWithPassive(actor, move);
+    if (!slots.some(slot => slot.table === "effects" && geneOrderInstantEffects.groups.has(battle.effects.get(slot.id)?.effect_group))) return result;
+    const actorAfter = cloneFighter(result.actorAfter ?? actor), targetAfter = cloneFighter(result.targetAfter ?? defender);
+    actorAfter.hp = result.actorHp; targetAfter.hp = result.targetHp;
+    actorAfter.fainted = actorAfter.hp <= 0; targetAfter.fainted = targetAfter.hp <= 0;
+    if (result.wakesTarget) targetAfter.statuses = targetAfter.statuses.filter(status => status.definition.effect_id !== "sleep");
+    changeEnergy(actorAfter, -result.energyCost);
+    const projections = [];
+    if (["hp-cost-faint", "no-target"].includes(result.reason)) return result;
+    const blocked = geneOrderPassives.statusMoveBlock(defender, actor, move);
+    const hidden = defender.pending?.definition.battle_effect_group === "position" && move.hit_type !== defender.pending.definition.weak_hit_type;
+    for (const slot of slots) {
+      if (slot.table !== "effects" || !(slot.chance > 0) || actorAfter.fainted) continue;
+      const self = slot.target === "self", recipient = self ? actorAfter : targetAfter;
+      if (self && actor.pending?.moveId === move.skill_id) continue;
+      if (!self && (targetAfter.fainted || result.reason === "charging" || (move.category === "attack" && result.reason !== "hit") ||
+        (move.category === "status" && (hidden || blocked)))) continue;
+      const definition = battle.effects.get(slot.id), kind = effectKind(definition);
+      // Preserve slot order when an old effect precedes/follows an immediate effect.
+      if (slot.chance >= 100) {
+        if (kind === "stage") changeStage(recipient, definition.target_stat, definition.damage_value, { source: actorAfter });
+        if (kind === "stage-invert") recipient.stages = previewStageInversion(recipient).fighter.stages;
+        if (["status", "status-damage"].includes(kind)) applyStatus(recipient, definition, {}, []);
+        if (kind === "recover-en") changeEnergy(recipient, definition.damage_value);
+        if (kind === "en-drain") {
+          const before = recipient.energy;
+          changeEnergy(recipient, -definition.damage_value);
+          changeEnergy(actorAfter, before - recipient.energy);
+        }
+      }
+      const projection = previewInstantEffect(recipient, definition);
+      if (!projection) continue;
+      projections.push({ id: slot.id, target: slot.target, chance: slot.chance, ...projection });
+      if (slot.chance >= 100) Object.assign(recipient, { stages: projection.fighter.stages, statuses: projection.fighter.statuses, energy: projection.energy });
+    }
+    return { ...result, actorAfter, targetAfter, instantEffects: projections,
+      targetActionFailureChanceAfterDamage: actionFailureChance(targetAfter) };
   }
   function previewFormDamage(battle, side, move) {
     const result = evaluateMoveDamage(battle, side, move);
@@ -1061,12 +1131,17 @@ const geneOrderBattle = (() => {
         const projection = previewStageInversion(recipient);
         recipient.stages = projection.fighter.stages;
         events.push({ ...event, type: "stage-inverted", changes: projection.changes });
-      } else if (kind === "clear-buff") {
-        for (const stat of STATS) {
-          if (recipient.stages[stat] <= 0) continue;
-          const delta = setStage(recipient, stat, 0);
-          events.push({ ...event, type: "stage", stat, delta, stage: recipient.stages[stat] });
-        }
+      } else if (["clear-buff", "stage-clear", "status-cure", "set-en"].includes(kind)) {
+        const projection = previewInstantEffect(recipient, effect);
+        if (kind === "status-cure" && !projection.removed.length) continue;
+        recipient.stages = projection.fighter.stages;
+        recipient.statuses = projection.fighter.statuses;
+        recipient.energy = projection.energy;
+        if (kind === "status-cure") {
+          if (projection.removed.length) events.push({ ...event, type: "status-cured", removed: projection.removed });
+        } else if (kind === "set-en") {
+          events.push({ ...event, type: "energy-set", before: projection.before, energy: projection.energy, delta: projection.energy - projection.before });
+        } else for (const change of projection.changes) events.push({ ...event, type: "stage", ...change, direct: true });
       } else if (kind === "bind-damage") {
         recipient.bind = { source: actor, turns: effect.turn, definition: effect };
         events.push({ ...event, type: "bind", turns: effect.turn });
@@ -1859,7 +1934,7 @@ const geneOrderBattle = (() => {
     }
   }
 
-  return { exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
+  return { previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
     isFieldKind, fieldDestination, fieldClearable, fieldPowerMultiplier, elementResistanceMultiplier, effectivePriority, priorityDetails, currentElements, attackElementChange, moveElements, moveHasElement, moveWeaknessMultiplier, sameElementBonusForMove, calculateDamage, effectivenessFor, previewDamage, previewRelease, previewSwitch, moveEffects, moveEffectsWithPassive, decoyValues, residualDamage,
     naturalRecovery, previewTurnEndRecovery, statusStatMultiplier, actionFailureChance, effectiveEnergyCharge, effectiveMoveCost,
     guardApplies, activeTimed, effectiveSpeed, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };
