@@ -4457,6 +4457,8 @@ function normalizeSkill(raw, elementNames) {
     element2: !row.element2 || row.element2 === "none" ? null : elementNames.get(row.element2) ?? row.element2,
     attack_type: safeText(row.attack_type, "none"),
     attack_stat: safeText(row.attack_stat),
+    attack_stat_source: safeText(row.attack_stat_source, "self"),
+    defense_stat: safeText(row.defense_stat),
     hit_type: safeText(row.hit_type, "normal"),
     effect1: safeText(row.effect1, "none"),
     effect_target1: normalizeEffectTarget(row.effect_target1),

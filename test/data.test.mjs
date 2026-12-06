@@ -788,7 +788,7 @@ test("Drumming Beat follows explicit test-CSV gains without triggering the attac
 
 test("an invalid CSV attack stat is diagnosed and blocks the move", async () => {
   const invalid = runtime({ transforms: {
-    "./data/skill.csv": (csv) => csv.replace(/(^skill_033,.*),phy_def\r?$/m, "$1,hp"),
+    "./data/skill.csv": (csv) => patchCsv(csv, "skill_id", "skill_033", { attack_stat: "hp" }),
   } });
   await invalid.boot();
   assert.equal(invalid.run('state.dataDiagnostics.some(d => d.id === "skill_033" && d.field === "attack_stat")'), true);
@@ -1305,3 +1305,17 @@ test('a removed or absent player lead falls back to the first retained party mem
 
 
 test("GIF is reserved for battle appearances; catalog and setup keep static PNG",()=>{assert.equal(go.run('state.characterMap.get("character_001").imageSrc'),'./asset/character/character_001.png');assert.equal(go.run('state.characterMap.get("character_001").battleImageSrc'),'./asset/characterGIF/character_001.gif');assert.equal(go.run('geneOrderBattle.battleAppearance({base:state.characterMap.get("character_001")}).imageSrc'),'./asset/characterGIF/character_001.gif');assert.equal(go.run('state.forms.get("copen_true").imageSrc'),'./asset/character/character_040_true.png');assert.equal(go.run('geneOrderBattle.battleAppearance({base:state.characterMap.get("character_040"),form:{base:state.characterMap.get("character_040"),definition:state.forms.get("copen_true")}}).imageSrc'),'./asset/character/character_040_true.png');});
+
+for(const [field,value]of [['attack_stat_source','other'],['defense_stat','hp']])test('invalid optional damage reference '+field+' is diagnosed and unavailable',async()=>{
+ const invalid=runtime({transforms:{'./data/skill.csv':text=>{
+  const matrix=go.run('parseCsv')(text.replace(/^\uFEFF/,'')),headers=matrix[0];
+  if(!headers.includes(field)){headers.push(field);for(const row of matrix.slice(1))row.push('');}
+  const cell=value=>'"'+String(value??'').replaceAll('"','""')+'"';
+  const target=matrix.slice(1).find(row=>row[headers.indexOf('skill_id')]==='skill_033');assert.ok(target);target[headers.indexOf(field)]=value;
+  return headers.join(',')+'\n'+matrix.slice(1).filter(row=>row.some(v=>v!=='')).map(row=>row.map(cell).join(',')).join('\n');
+ }}});await invalid.boot();assert.ok(invalid.run('state.dataDiagnostics.some(d=>d.id==="skill_033"&&d.field==='+JSON.stringify(field)+')'));assert.match(invalid.run('geneOrderBattle.unsupportedMoveReason(state.skills.get("skill_033"),state)'),new RegExp(field));
+});
+
+test('legacy skill CSV without optional reference columns loads with identical normalized skills',async()=>{
+ const legacy=runtime({transforms:{'./data/skill.csv':text=>{const matrix=go.run('parseCsv')(text),keep=matrix[0].map((field,index)=>['attack_stat_source','defense_stat'].includes(field)?-1:index).filter(i=>i>=0),quote=value=>{value=String(value??'');return /[",\r\n]/.test(value)?'"'+value.replaceAll('"','""')+'"':value};return matrix.filter(row=>row.some(v=>v!=='')).map(row=>keep.map(i=>quote(row[i])).join(',')).join('\n')+'\n';}}});await legacy.boot();assert.equal(legacy.run('JSON.stringify([...state.skills])'),go.run('JSON.stringify([...state.skills])'));
+});

@@ -58,10 +58,14 @@ const powerMove=(group,patch={})=>({...strike,cost:0,power_rule:group,...patch})
 function table(b,group,entries){b.powerRules=new Map(b.powerRules);b.powerRules.set(group,entries.map(([min,max,mult],i)=>({power_rule_id:group+'_'+i,power_rule_group:group,min_ratio:min,max_ratio:max,power_multiplier:mult})));}
 function trait(f,type,target,value,condition=''){const p=gp.normalize({passive_id:'fixture',name:'fixture',passive_type1:type,target_id1:target,value1:String(value),condition1:condition},elements,statusIds,types);assert.equal(p.status,'implemented');f.passive=p;f.passiveEffects=p.effects;}
 
-test('29 references and five-column sample rules validate with every old rule intact and no new skill assignments',()=>{
+test('29 references retain valid five-column curves and verify formal assignments including unfinished curves',()=>{
  assert.equal(rules.references.size,29);assert.equal(Object.keys(rows('power_rule')[0]).length,5);assert.equal(rules.issues(rows('power_rule'),{complete:true}).length,0);
- for(const group of rules.references.keys()){assert.ok(rules.supported(group,powerRules.get(group)));if(!['bf_hp_exact_1','target_status','en_value','speed_advantage'].includes(group))assert.equal([...skills.values()].some(move=>move.power_rule===group),false);}
- assert.equal(powerRules.get('en_value').find(row=>row.min_ratio===7).power_multiplier,1.5);assert.equal(powerRules.get('bf_hp_exact_1').find(row=>row.min_ratio===1).power_multiplier,2.2857142857142856);
+ for(const group of rules.references.keys()){
+  const entries=powerRules.get(group);assert.ok(rules.supported(group,entries));for(const row of entries){const value=row.min_ratio;if(value>(rules.reference(group).domain.max))continue;const p=rules.preview(group,entries,81,value,100);assert.equal(p.multiplier,row.power_multiplier);assert.equal(p.power,Math.min(100,Math.round(81*row.power_multiplier)));}
+ }
+ for(const m of skills.values())if(m.power_rule&&m.power_rule!=='none'){
+  assert.ok(rules.reference(m.power_rule),m.skill_id+': unknown reference');const entries=powerRules.get(m.power_rule);if(entries)assert.ok(rules.supported(m.power_rule,entries),m.skill_id);else assert.ok(go.moveAvailability(m,{effects,battleEffects:defenses,powerRules,effectiveness:chart}).issues.some(issue=>issue.includes('威力ルール')),m.skill_id+': missing curve must stay unavailable');
+ }
 });
 for(const subject of ['self','target'])for(const id of cureIds)test(subject+' specific status '+id+' returns 0 or 1',()=>{
  const group=subject+'_status_'+id,b=board([powerMove(group)]),fighter=active(b,subject==='self'?'player':'enemy');assert.equal(go.powerReferenceValue(group,active(b),active(b,'enemy')),0);attach(fighter,id);assert.equal(go.powerReferenceValue(group,active(b),active(b,'enemy')),1);fighter.statuses=[];assert.equal(go.powerReferenceValue(group,active(b),active(b,'enemy')),0);

@@ -55,8 +55,8 @@ function board(moves){return make({moves,player:[base({hp:2000,skillIds:moves.ma
 function ward(f,id,turn=1,patch={}){const d={...effects.get(id),...patch},p=go.previewProtectionEffect(f,d,turn);f.timedEffects=p.fighter.timedEffects;return p;}
 function ranked(id,stat,delta,target='self'){return move(id,target,{skill_id:'rank_'+stat+'_'+delta+'_'+target,effect1:delta>0?'bf_'+({phy_atk:'pa',phy_def:'pd',sp_atk:'sa',sp_def:'sd',speed:'sp'})[stat]+'_up1':'bf_'+({phy_atk:'pa',phy_def:'pd',sp_atk:'sa',sp_def:'sd',speed:'sp'})[stat]+'_down1'});}
 
-test('new protection definitions validate and preserve all first-A definitions with no formal skill assignments',()=>{
- for(const id of ['status_prevent_all',...cureIds.map(id=>'status_prevent_'+id),'stat_protect_down','stat_protect_up','stat_protect_all']){const d=effects.get(id);assert.ok(protections.spec(d));assert.equal(protections.issues(d,[...effects.values()]).length,0);assert.equal([...skills.values()].some(m=>go.moveEffects(m).some(slot=>slot.id===id)),false);}
+test('protection definitions and formal references validate and preserve all first-A definitions',()=>{
+ for(const id of ['status_prevent_all',...cureIds.map(id=>'status_prevent_'+id),'stat_protect_down','stat_protect_up','stat_protect_all']){const d=effects.get(id);assert.ok(protections.spec(d));assert.equal(protections.issues(d,[...effects.values()]).length,0);for(const m of skills.values())for(const slot of go.moveEffects(m).filter(slot=>slot.id===id)){assert.equal(slot.table,'effects');assert.ok(['self','enemy'].includes(slot.target),m.skill_id);assert.ok(Number.isFinite(slot.chance)&&slot.chance>=0&&slot.chance<=100,m.skill_id);assert.ok(protections.spec(effects.get(slot.id)),m.skill_id);}}
  for(const id of ['status_cure_all','clear_debuff','clear_stat_stages','en_set'])assert.ok(go.effectKind(effects.get(id)));
 });
 for(const guard of ['all',...cureIds])for(const status of cureIds)test('status prevention '+guard+' vs '+status,()=>{

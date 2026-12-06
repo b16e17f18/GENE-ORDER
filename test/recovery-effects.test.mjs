@@ -57,8 +57,10 @@ function mod(f,id,turn=1,patch={}){const p=go.previewRecoveryModifier(f,{...effe
 function trait(f,type,target,value,condition=''){const p=gp.normalize({passive_id:'fixture',name:'fixture',passive_type1:type,target_id1:target,value1:String(value),condition1:condition},elements,statusIds,types);assert.equal(p.status,'implemented',JSON.stringify(p.issues));f.passive=p;f.passiveEffects=p.effects;}
 const healMove=()=>move('bf_heal_half','self');
 
-test('new recovery definitions validate under the existing 17-column schema with no formal skill assignments',()=>{
- assert.equal(Object.keys(rows('effect')[0]).length,17);for(const id of ['hp_recovery_50','hp_recovery_0','hp_recovery_150','hp_recovery_200','status_transfer_all',...cureIds.map(id=>'status_transfer_'+id),'self_damage_25']){assert.ok(recovery.spec(effects.get(id)));assert.equal(recovery.issues(effects.get(id),[...effects.values()]).length,0);assert.equal([...skills.values()].some(m=>go.moveEffects(m).some(slot=>slot.id===id)),false);}
+test('recovery definitions and formal skill references validate under the existing 17-column schema',()=>{
+ assert.equal(Object.keys(rows('effect')[0]).length,17);const ids=['hp_recovery_50','hp_recovery_0','hp_recovery_150','hp_recovery_200','status_transfer_all',...cureIds.map(id=>'status_transfer_'+id),'self_damage_25'];
+ for(const id of ids){assert.ok(recovery.spec(effects.get(id)));assert.equal(recovery.issues(effects.get(id),[...effects.values()]).length,0);}
+ for(const m of skills.values())for(const slot of go.moveEffects(m).filter(slot=>ids.includes(slot.id))){const definition=effects.get(slot.id);assert.ok(definition,m.skill_id);assert.ok(recovery.spec(definition));assert.ok(['self','enemy'].includes(slot.target));assert.ok(Number.isFinite(slot.chance)&&slot.chance>=0&&slot.chance<=100);if(definition.effect_group==='status_transfer')assert.equal(slot.target,'enemy');if(definition.effect_group==='self_damage')assert.equal(slot.target,'self');}
 });
 for(const [id,factor]of [['hp_recovery_50',.5],['hp_recovery_0',0],['hp_recovery_150',1.5],['hp_recovery_200',2]])test('skill HP recovery '+id+' matches pure preview and actual delta',()=>{
  const m=healMove(),b=board([m]),f=active(b);f.hp=100;mod(f,id);const before=snap(b),p=go.previewDamage(b,'player',m);assert.equal(snap(b),before);const expected=Math.floor(Math.floor(f.maxHp*effects.get('bf_heal_half').damage_value/100)*factor);cast(b,m);assert.equal(f.hp,Math.min(f.maxHp,100+expected));assert.equal(f.hp,p.actorHp);assert.equal(f.energy,go.START_ENERGY);

@@ -184,6 +184,33 @@ const geneOrderRecoveryEffects = (() => {
   return { groups, spec, issues };
 })();
 
+// Optional skill columns share defaults and validation between combat, CSV and GOE.
+const geneOrderDamageReferences = (() => {
+  const stats = geneOrderInstantEffects.stats;
+  const labels = { phy_atk: "PA（物理攻撃）", phy_def: "PD（物理防御）", sp_atk: "SA（特殊攻撃）", sp_def: "SD（特殊防御）", speed: "SP（素早さ）" };
+  const columns = ["attack_stat", "attack_stat_source", "defense_stat"];
+  const defaults = { physical: ["phy_atk", "phy_def"], special: ["sp_atk", "sp_def"] };
+  const text = value => String(value ?? "").trim();
+  function issues(move) {
+    const errors = [];
+    for (const field of ["attack_stat", "defense_stat"]) {
+      const value = text(move[field]);
+      if (value && (move.category !== "attack" || !stats.includes(value))) errors.push({ field, value, message: "攻撃技のPA・PD・SA・SD・SPを指定してください。" });
+    }
+    const source = text(move.attack_stat_source);
+    if (source && (!["self", "enemy"].includes(source) || move.category !== "attack" && source !== "self")) errors.push({ field: "attack_stat_source", value: source, message: "攻撃参照元はselfまたはenemyを指定してください。" });
+    return errors;
+  }
+  function resolve(move) {
+    const errors = issues(move);
+    if (errors.length) throw new Error(errors.map(issue => issue.field + ": " + issue.value).join("、"));
+    const pair = Object.hasOwn(defaults, move.attack_type) && defaults[move.attack_type];
+    if (!pair) throw new Error("未対応の攻撃分類です。");
+    return { attackStat: text(move.attack_stat) || pair[0], attackStatSource: text(move.attack_stat_source) || "self", defenseStat: text(move.defense_stat) || pair[1] };
+  }
+  return { stats, labels, columns, defaults, issues, resolve };
+})();
+
 // Five-column power tables: a known reference ID, optionally followed by __custom_name.
 const geneOrderPowerRules = (() => {
   const references = new Map();
@@ -443,7 +470,7 @@ function validateGeneOrderData(tables, imageExists) {
     range("skills", id, row, ["power_cap"], 1, Infinity);
     range("skills", id, row, ["animation_duration_ms", "repeat_count"], 0, Infinity, true);
     if (ids.animations) reference("skills", id, row, "animation_id", "animations");
-    if (!geneOrderBattle.validAttackStat(row)) add("効果未対応", "skills", id, "attack_stat", row.attack_stat);
+    for (const issue of geneOrderDamageReferences.issues(row)) add("効果未対応", "skills", id, issue.field, issue.value);
     range("skills", id, row, ["effect_chance1", "effect_chance2", "effect_chance3",
       "battle_effect_chance1", "battle_effect_chance2"], 0, 100);
     masterReference("skills", id, row, "element", elementNames, true);

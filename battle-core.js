@@ -14,7 +14,7 @@ const geneOrderBattle = (() => {
   const MAX_STAGE = 6;
   const GUARD_BREAK_REMAINING_CUT = 0.5;
   const STATS = ["phy_atk", "phy_def", "sp_atk", "sp_def", "speed"];
-  const DAMAGE_STATS = { physical: ["phy_atk", "phy_def"], special: ["sp_atk", "sp_def"] };
+  const DAMAGE_STATS = geneOrderDamageReferences.defaults;
   const SIDES = ["player", "enemy"];
   const opposingSide = (side) => side === "player" ? "enemy" : "player";
 
@@ -418,6 +418,7 @@ const geneOrderBattle = (() => {
     modifiers = { ...modifiers, sourceFields: [...(modifiers.sourceFields ?? [])] };
     const stats = Object.hasOwn(DAMAGE_STATS, move.attack_type) && DAMAGE_STATS[move.attack_type];
     if (!stats) throw new Error("未対応の攻撃分類です。");
+    const references = geneOrderDamageReferences.resolve({ ...move, attack_stat: modifiers.attackStat ?? move.attack_stat });
     if (moveElements(move).some(element => !chart.has(element))) throw new Error("攻撃技の属性が未定義です。");
 
     const effects = moveEffects(move).filter(({ table, chance }) => table === "battleEffects" && chance > 0)
@@ -434,9 +435,10 @@ const geneOrderBattle = (() => {
     const absorb = activeDefense(defender, "absorb", modifiers.turn ?? 1);
     const reflection = activeDefense(defender, "reflection", modifiers.turn ?? 1);
     const revenge = activeDefense(defender, "revenge", modifiers.turn ?? 1);
-    const attackStat = modifiers.attackStat ?? (move.attack_stat || stats[0]);
-    const { value: attack, passives: attackPassives } = effectiveStat(attacker, attackStat, { opponent: defender });
-    const { value: defense, passives: defensePassives } = effectiveStat(defender, stats[1], { opponent: attacker });
+    const attackSource = references.attackStatSource === "enemy" ? defender : attacker;
+    const attackOpponent = references.attackStatSource === "enemy" ? attacker : defender;
+    const { value: attack, passives: attackPassives } = effectiveStat(attackSource, references.attackStat, { opponent: attackOpponent });
+    const { value: defense, passives: defensePassives } = effectiveStat(defender, references.defenseStat, { opponent: attacker });
     const guard = activeDefense(defender, "guard", modifiers.turn ?? 1);
     const cut = Math.max(guard?.definition.damage_cut ?? (defender.halfGuard ?? 0), absorb?.definition.damage_cut ?? 0);
     const damagePassives = geneOrderPassives.damageModifiers(defender, move, attacker);
@@ -467,7 +469,7 @@ const geneOrderBattle = (() => {
     const damage = survival ? defender.hp - 1 : incoming;
     // Only this incoming attack can trigger a response. Returned damage is applied directly to HP.
     const response = reflected ? reflection : damage > 0 && damage < defender.hp ? revenge : null;
-    return { damage, decoyDamage, power, attack, defense, baseDamage, stab, afterStab, effectiveness, afterEffectiveness,
+    return { damage, decoyDamage, power, attack, defense, ...references, baseDamage, stab, afterStab, effectiveness, afterEffectiveness,
       reason: decoy ? "decoy" : absorbed ? "absorbed" : reflected ? "reflected" : reason ?? "hit",
       response: response ? { id: response.id, damage: Math.max(1, Math.round(virtualDamage * response.definition.damage_value / 100)) } : null,
       powerPassives, attackPassives, defensePassives, damagePassives, survival, heal: absorbed ? hpRecoveryAmount(defender, Math.floor(defender.maxHp * absorb.definition.modifier / 100)) : 0 };
@@ -699,7 +701,7 @@ const geneOrderBattle = (() => {
     const validAttack = Object.hasOwn(DAMAGE_STATS, move.attack_type) && validElements && (!move.target || move.target === "enemy");
     let supportedParts = Number(attack && validAttack);
     if (attack && !validAttack) issues.push("攻撃分類・属性・対象");
-    if (!validAttackStat(move)) issues.push(`攻撃参照能力 ${move.attack_stat}`);
+    for (const issue of geneOrderDamageReferences.issues(move)) issues.push(`${issue.field === "attack_stat" ? "攻撃参照能力" : issue.field} ${issue.value}`);
     if (!attack && move.category !== "status") issues.push("技分類");
     if (!normalHit) issues.push(`命中種別 ${move.hit_type}`);
     const group = move.power_rule;
@@ -2038,10 +2040,13 @@ const geneOrderBattle = (() => {
       executionRecorded = true;
       actor.pending = null;
       if (["hit", "decoy", "absorbed", "reflected"].includes(result.reason)) {
+        const attackSource = result.attackStatSource === "enemy" ? defender : actor;
+        const attackSourceSide = result.attackStatSource === "enemy" ? other : side;
         for (const effect of result.attackPassives) {
-          geneOrderPassives.activate(actor, side, effect, events, { stat: effect.stat, multiplier: effect.value });
+          geneOrderPassives.activate(attackSource, attackSourceSide, effect, events, { stat: effect.stat, multiplier: effect.value });
         }
         for (const effect of result.defensePassives) {
+          if (attackSource === defender && result.attackPassives.includes(effect)) continue;
           geneOrderPassives.activate(defender, other, effect, events, { stat: effect.stat, multiplier: effect.value });
         }
         for (const effect of result.damagePassives) {

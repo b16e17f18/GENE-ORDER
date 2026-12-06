@@ -49,11 +49,13 @@ const makeMove=(m,options={})=>make({moves:[m,strike,skills.get('skill_000')],..
 const addEffect=(b,id,patch)=>{b.effects=new Map(b.effects);b.effects.set(id,{...effects.get(id),...patch});return b.effects.get(id)};
 const attachTrait=(f,type,target='all')=>{const p=gp.normalize({passive_id:'fixture',name:'fixture',passive_type1:type,target_id1:target,value1:'1'},elements,statusIds,types);assert.equal(p.status,'implemented');f.passive=p;f.passiveEffects=p.effects;};
 
-test('formal instant definitions retain their behavior and no skill assignments under current schema',()=>{
+test('formal instant definitions retain their behavior and valid skill references under current schema',()=>{
  assert.equal(rows('effect')[0]&&Object.keys(rows('effect')[0]).length,17);
  for(const id of ['status_cure_all',...cureIds.map(id=>'status_cure_'+id),'clear_debuff','clear_stat_stages','en_set']){
   const definition=effects.get(id);assert.ok(definition);assert.ok(go.effectKind(definition));assert.deepEqual([...contract.issues(definition,[...effects.values()])],[]);
-  assert.equal([...skills.values()].some(m=>go.moveEffects(m).some(slot=>slot.id===id)),false);
+  for(const m of skills.values())for(const slot of go.moveEffects(m).filter(slot=>slot.id===id)){
+    assert.equal(slot.table,'effects');assert.ok(['self','enemy'].includes(slot.target),m.skill_id);assert.ok(Number.isFinite(slot.chance)&&slot.chance>=0&&slot.chance<=100,m.skill_id);assert.ok(contract.spec(effects.get(slot.id)),m.skill_id);
+  }
  }
 });
 for(const id of cureIds)for(const target of ['self','enemy'])test('cures '+id+' only, restores modifiers, target='+target,()=>{
