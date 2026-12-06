@@ -77,8 +77,9 @@ const geneOrderBattle = (() => {
       ? geneOrderPassives.first(fighter, "before-stage-change") : null;
     const effectiveDelta = inversion ? -delta : delta;
     const blocked = geneOrderPassives.blocksStage(fighter, stat, effectiveDelta, source);
-    const stage = blocked ? before : Math.max(MIN_STAGE, Math.min(MAX_STAGE, before + effectiveDelta));
-    return { before, stage, requestedDelta: delta, effectiveDelta, applied: stage - before, inversion, blocked };
+    const protection = blocked ? null : stageProtection(fighter, stat, effectiveDelta, source);
+    const stage = blocked || protection ? before : Math.max(MIN_STAGE, Math.min(MAX_STAGE, before + effectiveDelta));
+    return { before, stage, requestedDelta: delta, effectiveDelta, applied: stage - before, inversion, blocked, protection };
   }
 
   function stageDelta(fighter, stat, delta, context) {
@@ -92,6 +93,8 @@ const geneOrderBattle = (() => {
       { stat, requestedDelta: delta, effectiveDelta: result.effectiveDelta, delta: result.applied, stage: result.stage });
     if (events && result.blocked) geneOrderPassives.activate(fighter, side, result.blocked, events,
       { stat, blockedDelta: result.effectiveDelta });
+    if (events && result.protection) events.push({ type: "stage-protected", side, actor: fighter.base.name,
+      name: result.protection.definition.name, effect: result.protection.id, stat, blockedDelta: result.effectiveDelta });
     return result.applied;
   }
 
@@ -444,7 +447,7 @@ const geneOrderBattle = (() => {
     return { damage, decoyDamage, power, attack, defense, baseDamage, stab, afterStab, effectiveness, afterEffectiveness,
       reason: decoy ? "decoy" : absorbed ? "absorbed" : reflected ? "reflected" : reason ?? "hit",
       response: response ? { id: response.id, damage: Math.max(1, Math.round(virtualDamage * response.definition.damage_value / 100)) } : null,
-      powerPassives, attackPassives, defensePassives, damagePassives, survival, heal: absorbed ? Math.floor(defender.maxHp * absorb.definition.modifier / 100) : 0 };
+      powerPassives, attackPassives, defensePassives, damagePassives, survival, heal: absorbed ? hpRecoveryAmount(defender, Math.floor(defender.maxHp * absorb.definition.modifier / 100)) : 0 };
   }
 
 
@@ -501,6 +504,8 @@ const geneOrderBattle = (() => {
     if (effect.effect_group === "transform" && effect.damage_type === "none" && Number(effect.turn) === 0) return "transform";
     if (effect.effect_group === "clear_field") return "clear-field";
     if (geneOrderInstantEffects.groups.has(effect.effect_group)) return geneOrderInstantEffects.spec(effect, MAX_ENERGY)?.kind ?? null;
+    if (geneOrderProtectionEffects.groups.has(effect.effect_group)) return geneOrderProtectionEffects.spec(effect)?.kind ?? null;
+    if (geneOrderRecoveryEffects.groups.has(effect.effect_group)) return geneOrderRecoveryEffects.spec(effect)?.kind ?? null;
     if (effect.effect_group === "recoil" && effect.damage_type === "actual_damage_percent" && value > 0) return "recoil";
     if (effect.effect_group === "en_drain" && effect.target_stat === "en" && effect.damage_type === "none" && Number.isSafeInteger(value) && value >= 0) return "en-drain";
     if (effect.effect_group === "en_charge_modifier" && effect.target_stat === "cost_charge" && lasting &&
@@ -561,50 +566,65 @@ const geneOrderBattle = (() => {
 
   const SPEED_ADVANTAGE_RULE = "speed_advantage";
 
-  function hasSpeedPowerRules(powerRules) {
-    const rules = [...(powerRules?.get(SPEED_ADVANTAGE_RULE) ?? [])].sort((a, b) => a.min_ratio - b.min_ratio);
-    let start = 0;
-    return rules.length > 0 && rules.every(({ min_ratio, max_ratio, power_multiplier }, index) => {
-      if (min_ratio !== start || !Number.isFinite(power_multiplier) || power_multiplier <= 0) return false;
-      if (index === rules.length - 1) return max_ratio === null;
-      if (!Number.isFinite(max_ratio) || max_ratio <= start) return false;
-      start = max_ratio;
-      return true;
-    });
-  }
-
   function powerRuleAt(group, powerRules, value) {
-    if (![HP_ONE_RULE, TARGET_STATUS_RULE, SPEED_ADVANTAGE_RULE, "en_value"].includes(group)) return null;
-    return powerRules?.get(group)?.find(({ min_ratio: min, max_ratio: max, power_multiplier: multiplier }) =>
-      Number.isFinite(multiplier) && multiplier > 0 && (min === max ? value === min :
-        value >= min && (max === null || value < max))) ?? null;
+    return geneOrderPowerRules.at(group, powerRules?.get(group) ?? [], value);
   }
 
-  function resolvePower(move, attacker, defender, { powerRules, speedFields = {}, sourceFields = [], turn = 1 }, effects, powerPassives) {
-    const group = move.power_rule;
-    let multiplier = 1;
-    if (group && group !== "none") {
-      let value;
-      if (group === SPEED_ADVANTAGE_RULE) {
-        const own = statValue(attacker, "speed", { opponent: defender, fieldMultiplier: speedFields.attacker });
-        const other = statValue(defender, "speed", { opponent: attacker, fieldMultiplier: speedFields.defender });
-        value = own / other * 100;
-      } else {
-        value = group === "en_value" ? attacker.energy : group === HP_ONE_RULE
-          ? Number(attacker.hp === 1) : Number(geneOrderPassives.hasStatus(defender));
+  function powerReferenceValue(group, attacker, defender, { speedFields = {} } = {}) {
+    const definition = geneOrderPowerRules.reference(group);
+    if (!definition) throw new Error('未対応の威力ルール ' + group);
+    const fighter = definition.subject === 'self' ? attacker : defender;
+    switch (definition.metric) {
+      case 'status': return Number(activeStatuses(fighter).some(status => !definition.status || status.definition.effect_id === definition.status));
+      case 'hp_one': return Number(fighter.hp === 1);
+      case 'hp_percent': return Math.max(0, Math.min(100, fighter.hp / fighter.maxHp * 100));
+      case 'energy': return fighter.energy;
+      case 'positive': return STATS.reduce((sum, stat) => sum + Math.max(0, fighter.stages[stat] ?? 0), 0);
+      case 'negative': return STATS.reduce((sum, stat) => sum + Math.max(0, -(fighter.stages[stat] ?? 0)), 0);
+      case 'speed': {
+        const own = statValue(attacker, 'speed', { opponent: defender, fieldMultiplier: speedFields.attacker });
+        const other = statValue(defender, 'speed', { opponent: attacker, fieldMultiplier: speedFields.defender });
+        return (definition.subject === 'self' ? own / other : other / own) * 100;
       }
-      const rule = powerRuleAt(group, powerRules, value);
-      if (!rule) throw new Error(`未対応の威力ルール ${group}`);
-      multiplier = rule.power_multiplier;
+    }
+    throw new Error('未対応の威力参照値 ' + group);
+  }
+
+  function powerReferenceValues(group, attacker, defender, context) {
+    const definition = geneOrderPowerRules.reference(group), fighter = definition?.subject === 'self' ? attacker : defender;
+    const knowledge = fighter.powerRuleKnowledge;
+    if (knowledge && definition?.metric === 'hp_one') return 100 / fighter.maxHp >= knowledge.hpPercent[0] && 100 / fighter.maxHp <= knowledge.hpPercent[1] ? [0,1] : [0];
+    if (knowledge && definition?.metric === 'energy') return Array.from({ length: knowledge.energy[1] - knowledge.energy[0] + 1 }, (_, i) => knowledge.energy[0] + i);
+    if (knowledge && definition?.metric === 'hp_percent') {
+      const [min, max] = knowledge.hpPercent;
+      const boundaries = [...new Set([min, max, ...(context.powerRules?.get(group) ?? []).flatMap(rule => [rule.min_ratio, rule.max_ratio]).filter(value => value !== null && value >= min && value <= max)])].sort((a,b)=>a-b);
+      return [...boundaries, ...boundaries.slice(1).map((value,index)=>boundaries[index]+(value-boundaries[index])/2)];
+    }
+    return [powerReferenceValue(group, attacker, defender, context)];
+  }
+
+  function resolvePower(move, attacker, defender, context, effects, powerPassives) {
+    const { powerRules, sourceFields = [], turn = 1 } = context, group = move.power_rule;
+    let multiplier = 1;
+    if (group && group !== 'none') {
+      const values = context.powerReferenceOverride != null ? [context.powerReferenceOverride] : powerReferenceValues(group, attacker, defender, context);
+      const multipliers = values.map(value => {
+        const rule = powerRuleAt(group, powerRules, value);
+        if (!rule) throw new Error('未対応の威力ルール ' + group);
+        return rule.power_multiplier;
+      });
+      // Public AI views use no secret EN/HP: outgoing estimates are lower bounds,
+      // incoming threat estimates are upper bounds. Exact server battles have one value.
+      multiplier = (attacker.powerRuleKnowledge ? Math.max : Math.min)(...multipliers);
     }
     if (attacker.tookDirectDamage) {
-      const boost = effects.find((effect) => battleEffectKind(effect) === "hit-power");
+      const boost = effects.find(effect => battleEffectKind(effect) === 'hit-power');
       if (boost) multiplier *= boost.damage_value;
     }
     multiplier *= fieldPowerMultiplier(move, sourceFields, turn);
     for (const effect of powerPassives) multiplier *= effect.value;
     for (const element of moveElements(move)) multiplier *= attacker.nextElementPower?.get(element)?.modifier ?? 1;
-    return Math.min(Math.round(move.power * multiplier), move.power_cap ?? Infinity);
+    return geneOrderPowerRules.adjustedPower(move.power, multiplier, move.power_cap ?? Infinity);
   }
 
   function chargeSlot(move, data) {
@@ -643,9 +663,7 @@ const geneOrderBattle = (() => {
     if (!normalHit) issues.push(`命中種別 ${move.hit_type}`);
     const group = move.power_rule;
     if (group && group !== "none") {
-      const supported = group === SPEED_ADVANTAGE_RULE ? hasSpeedPowerRules(data.powerRules)
-        : (group === "en_value" ? Array.from({ length: MAX_ENERGY + 1 }, (_, en) => en) : [0, 1])
-          .every((value) => powerRuleAt(group, data.powerRules, value));
+      const supported = geneOrderPowerRules.supported(group, data.powerRules?.get(group) ?? []);
       if (!supported) issues.push(`威力ルール ${group}`);
     }
     const slots = moveEffects(move);
@@ -659,6 +677,16 @@ const geneOrderBattle = (() => {
       if (table === "effects" && geneOrderInstantEffects.groups.has(definition?.effect_group)) {
         if (!["self", "enemy"].includes(target)) issues.push("即時個体効果の対象はselfまたはenemyです。");
         for (const issue of geneOrderInstantEffects.issues(definition, [...(data.effects?.values() ?? [])])) issues.push(issue.message);
+      }
+      if (table === "effects" && geneOrderProtectionEffects.groups.has(definition?.effect_group)) {
+        if (!["self", "enemy"].includes(target)) issues.push("予防・防止の対象はselfまたはenemyです。");
+        for (const issue of geneOrderProtectionEffects.issues(definition, [...(data.effects?.values() ?? [])])) issues.push(issue.message);
+      }
+      if (table === "effects" && geneOrderRecoveryEffects.groups.has(definition?.effect_group)) {
+        if (!["self", "enemy"].includes(target)) issues.push("回復補正・移し替え・自傷の対象はselfまたはenemyです。");
+        if (kind === "status-transfer" && target !== "enemy") issues.push("状態異常移し替えの対象はenemyです。");
+        if (kind === "self-damage" && target !== "self") issues.push("割合自傷の対象はselfです。");
+        for (const issue of geneOrderRecoveryEffects.issues(definition, [...(data.effects?.values() ?? [])])) issues.push(issue.message);
       }
       if (kind === "stat-exchange" && (move.category !== "status" || !["self", "enemy"].includes(target))) issues.push("能力交換はselfまたはenemy対象の変化技のみ");
       if (kind === "bind-damage" && target !== "enemy") issues.push("締め付けの対象は相手のみ");
@@ -683,6 +711,41 @@ const geneOrderBattle = (() => {
 
   function activeTimed(effect, turn) {
     return effect.starts <= turn && turn < effect.expires;
+  }
+
+  function protectionEffects(fighter, turn) {
+    // These immediate-start effects remain active until the common expiry pass removes them.
+    // An explicit turn also supports future-state queries without mutating the live map.
+    return [...(fighter.timedEffects?.values() ?? [])].filter(entry =>
+      geneOrderProtectionEffects.spec(entry.definition) && activeTimed(entry, turn ?? entry.createdTurn ?? entry.starts));
+  }
+
+  function statusApplicationBlock(fighter, statusId, turn) {
+    const passive = geneOrderPassives.statusBlock(fighter, statusId);
+    if (passive) return { passive };
+    const protection = protectionEffects(fighter, turn).find(entry => {
+      const spec = geneOrderProtectionEffects.spec(entry.definition);
+      return spec.kind === "status-prevention" && ["all", statusId].includes(spec.status);
+    });
+    return protection ? { protection } : null;
+  }
+
+  function stageProtection(fighter, stat, delta, source) {
+    if (delta === 0) return null;
+    const origin = !source || source === fighter ? "self" : "enemy";
+    return protectionEffects(fighter).find(entry => {
+      const spec = geneOrderProtectionEffects.spec(entry.definition);
+      return spec.kind === "stage-protection" && ["all", stat].includes(spec.stat) &&
+        (spec.direction === 0 || spec.direction === Math.sign(delta)) && ["both", origin].includes(spec.source);
+    }) ?? null;
+  }
+
+  function previewProtectionEffect(fighter, definition, turn) {
+    if (!geneOrderProtectionEffects.spec(definition)) return null;
+    const projected = { ...fighter, timedEffects: new Map(fighter.timedEffects) };
+    const replaced = projected.timedEffects.has(definition.effect_id);
+    const timed = setTimedEffect(projected.timedEffects, definition, turn);
+    return { fighter: projected, replaced, timed };
   }
 
   function fieldEffectsForSide(battle, side) {
@@ -802,9 +865,10 @@ const geneOrderBattle = (() => {
     if (target.fainted && move.category === "attack") return { damage: 0, reason: "no-target", hpCosts, priorityInfo, priority: priorityInfo.value };
     const result = calculateDamage(attacker, target, move, battle.effectiveness, {
       power: pending?.power, powerRules: battle.powerRules, battleEffects: battle.battleEffects,
+      powerReferenceOverride: battle.powerReferenceOverride,
       sourceFields: [...fieldEffectsForSide(battle, side).values()],
       targetFields: fieldEffectsForSide(battle, other).values(), turn: battle.turn,
-      speedFields: move.power_rule === SPEED_ADVANTAGE_RULE
+      speedFields: geneOrderPowerRules.reference(move.power_rule)?.metric === "speed"
         ? { attacker: fieldSpeedMultiplier(battle, side), defender: fieldSpeedMultiplier(battle, other) } : undefined,
     });
     const nextPowers = !pending && move.category === "attack"
@@ -817,8 +881,65 @@ const geneOrderBattle = (() => {
 
   function hpEffectAmount(kind, recipient, damage, value, damageType) {
     if (kind === "heal" && damageType === "fixed_hp") return Math.floor(value);
-    const base = kind === "heal" ? recipient.maxHp : damage;
+    const base = kind === "heal" || kind === "self-damage" ? recipient.maxHp : damage;
     return Math.floor(base * value / 100);
+  }
+
+  function hpRecoveryEffects(fighter, turn) {
+    return [...(fighter.timedEffects?.values() ?? [])].filter(entry => effectKind(entry.definition) === "hp-recovery-modifier" &&
+      activeTimed(entry, turn ?? entry.createdTurn ?? entry.starts));
+  }
+
+  function hpRecoveryAmount(fighter, amount, { hp = fighter.hp, turn, externalMultiplier = 1 } = {}) {
+    if (fighter.fainted || hp <= 0 || !(amount > 0)) return 0;
+    const individual = hpRecoveryEffects(fighter, turn).at(-1)?.definition.damage_value ?? 1;
+    const multiplier = individual * externalMultiplier;
+    if (!Number.isFinite(multiplier) || multiplier < 0) throw new Error("HP回復倍率が不正です。");
+    // Preserve existing source rounding first; round down only the new multiplier step.
+    const value = multiplier === 1 ? amount : Math.floor(amount * multiplier);
+    return Math.max(0, Math.min(fighter.maxHp - hp, value));
+  }
+
+  function recoverHP(fighter, amount, context) {
+    const recovered = hpRecoveryAmount(fighter, amount, context);
+    fighter.hp += recovered;
+    return recovered;
+  }
+
+  function previewRecoveryModifier(fighter, definition, turn) {
+    const projected = { ...fighter, timedEffects: new Map(fighter.timedEffects) }, removed = [];
+    for (const [id, entry] of projected.timedEffects) if (effectKind(entry.definition) === "hp-recovery-modifier") {
+      removed.push(id); projected.timedEffects.delete(id);
+    }
+    const timed = setTimedEffect(projected.timedEffects, definition, turn);
+    return { fighter: projected, timed, removed };
+  }
+
+  function transferStatuses(actor, defender, definition, { side, events = [] } = {}) {
+    const moved = [], outcomes = [];
+    for (const status of [...actor.statuses]) {
+      const id = status.definition.effect_id;
+      if (!(status.turns > 0) || !["status", "status-damage"].includes(effectKind(status.definition)) ||
+        (definition.target_stat !== "all" && definition.target_stat !== id)) continue;
+      if (defender.statuses.some(entry => entry.definition.effect_id === id)) {
+        outcomes.push({ id, success: false, reason: "existing" });
+        events.push({ type: "status-transfer-failed", side, actor: actor.base.name, name: status.definition.name, reason: "相手が既に同じ状態異常" });
+        continue;
+      }
+      const success = applyStatus(defender, status.definition, { side: opposingSide(side), actor: defender.base.name, effect: definition.effect_id }, events, status.turns);
+      outcomes.push({ id, success: Boolean(success), turns: status.turns });
+      if (!success) continue;
+      const cure = { effect_group: "status_cure", damage_type: "none", damage_value: 0, turn: 0, target_stat: id };
+      actor.statuses = previewInstantEffect(actor, cure).fighter.statuses;
+      moved.push(id);
+      events.push({ type: "status-transferred", side, actor: actor.base.name, target: defender.base.name, name: status.definition.name, turns: status.turns });
+    }
+    return { moved, outcomes };
+  }
+
+  function previewStatusTransfer(actor, defender, definition) {
+    const source = cloneFighter(actor), target = cloneFighter(defender);
+    return { actor: source, defender: target, ...transferStatuses(source, target, definition, { side: "player" }) };
   }
 
   // Forecast this move against the current field. Other actions and upkeep are separate.
@@ -828,13 +949,26 @@ const geneOrderBattle = (() => {
   function previewDamage(battle,side,move) {
     const result = [activeFighter(battle,side),activeFighter(battle,opposingSide(side))].some(canChangeForm)
       ? previewFormDamage(battle,side,move) : previewDamageBase(battle,side,move);
-    return previewInstantMoveEffects(battle, side, move, result);
+    const projected = previewInstantMoveEffects(battle, side, move, result);
+    if (!move.power_rule || move.power_rule === 'none' || battle.powerReferenceOverride != null || activeFighter(battle,side).pending) return projected;
+    const attacker = activeFighter(battle,side), defender = activeFighter(battle,opposingSide(side));
+    const values = powerReferenceValues(move.power_rule, attacker, defender, { powerRules: battle.powerRules });
+    if (values.length <= 1) return projected;
+    const ordered = values.map(value=>({value,multiplier:powerRuleAt(move.power_rule,battle.powerRules,value).power_multiplier})).sort((a,b)=>a.multiplier-b.multiplier);
+    const low=ordered[0],high=ordered.at(-1),opposite=attacker.powerRuleKnowledge?low:high;
+    const alternate=low.multiplier===high.multiplier?projected:previewDamage({...battle,powerReferenceOverride:opposite.value},side,move);
+    const hpLowerBound = defender.powerRuleKnowledge ? Math.floor(defender.maxHp * defender.powerRuleKnowledge.hpPercent[0] / 100) : Infinity;
+    return {...projected, powerRange:{min:Math.min(projected.power,alternate.power),max:Math.max(projected.power,alternate.power)},
+      damageRange:{min:Math.min(projected.actualDamage,alternate.actualDamage,hpLowerBound),max:Math.max(projected.actualDamage,alternate.actualDamage)},
+      referenceRange:{min:Math.min(...values),max:Math.max(...values)}, uncertain:true};
   }
 
   function previewInstantMoveEffects(battle, side, move, result) {
     const actor = activeFighter(battle, side), defender = activeFighter(battle, opposingSide(side));
     const slots = moveEffectsWithPassive(actor, move);
-    if (!slots.some(slot => slot.table === "effects" && geneOrderInstantEffects.groups.has(battle.effects.get(slot.id)?.effect_group))) return result;
+    if (!slots.some(slot => slot.table === "effects" && (geneOrderInstantEffects.groups.has(battle.effects.get(slot.id)?.effect_group) ||
+      geneOrderProtectionEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group))) &&
+      ![actor, defender].some(fighter => protectionEffects(fighter, battle.turn).length)) return result;
     const actorAfter = cloneFighter(result.actorAfter ?? actor), targetAfter = cloneFighter(result.targetAfter ?? defender);
     actorAfter.hp = result.actorHp; targetAfter.hp = result.targetHp;
     actorAfter.fainted = actorAfter.hp <= 0; targetAfter.fainted = targetAfter.hp <= 0;
@@ -844,13 +978,27 @@ const geneOrderBattle = (() => {
     if (["hp-cost-faint", "no-target"].includes(result.reason)) return result;
     const blocked = geneOrderPassives.statusMoveBlock(defender, actor, move);
     const hidden = defender.pending?.definition.battle_effect_group === "position" && move.hit_type !== defender.pending.definition.weak_hit_type;
-    for (const slot of slots) {
+    for (const [slotIndex, slot] of slots.entries()) {
+      const timing = result.effectHP?.[slotIndex];
+      if (timing) {
+        actorAfter.hp = timing.actorHp; targetAfter.hp = timing.targetHp;
+        actorAfter.fainted = timing.actorHp <= 0; targetAfter.fainted = timing.targetHp <= 0;
+        if (Object.hasOwn(timing, "actorForm")) {
+          actorAfter.form = timing.actorForm; targetAfter.form = timing.targetForm;
+          actorAfter.maxHp = timing.actorMaxHp; targetAfter.maxHp = timing.targetMaxHp;
+        }
+      }
       if (slot.table !== "effects" || !(slot.chance > 0) || actorAfter.fainted) continue;
       const self = slot.target === "self", recipient = self ? actorAfter : targetAfter;
       if (self && actor.pending?.moveId === move.skill_id) continue;
       if (!self && (targetAfter.fainted || result.reason === "charging" || (move.category === "attack" && result.reason !== "hit") ||
         (move.category === "status" && (hidden || blocked)))) continue;
       const definition = battle.effects.get(slot.id), kind = effectKind(definition);
+      if (slot.chance >= 100 && geneOrderProtectionEffects.spec(definition)) {
+        recipient.timedEffects = previewProtectionEffect(recipient, definition, battle.turn).fighter.timedEffects;
+      }
+      if (slot.chance >= 100 && kind === "hp-recovery-modifier") recipient.timedEffects = previewRecoveryModifier(recipient, definition, battle.turn).fighter.timedEffects;
+      if (slot.chance >= 100 && kind === "status-transfer") transferStatuses(actorAfter, targetAfter, definition, { side });
       // Preserve slot order when an old effect precedes/follows an immediate effect.
       if (slot.chance >= 100) {
         if (kind === "stage") changeStage(recipient, definition.target_stat, definition.damage_value, { source: actorAfter });
@@ -868,6 +1016,10 @@ const geneOrderBattle = (() => {
       projections.push({ id: slot.id, target: slot.target, chance: slot.chance, ...projection });
       if (slot.chance >= 100) Object.assign(recipient, { stages: projection.fighter.stages, statuses: projection.fighter.statuses, energy: projection.energy });
     }
+    actorAfter.hp = result.actorHp; targetAfter.hp = result.targetHp;
+    actorAfter.fainted = result.actorHp <= 0; targetAfter.fainted = result.targetHp <= 0;
+    if (result.actorAfter) {actorAfter.form = result.actorAfter.form; actorAfter.maxHp = result.actorAfter.maxHp;}
+    if (result.targetAfter) {targetAfter.form = result.targetAfter.form; targetAfter.maxHp = result.targetAfter.maxHp;}
     return { ...result, actorAfter, targetAfter, instantEffects: projections,
       targetActionFailureChanceAfterDamage: actionFailureChance(targetAfter) };
   }
@@ -889,12 +1041,15 @@ const geneOrderBattle = (() => {
     const responseDamage=contactResponseDamage+applyHPDamage(actorAfter,result.response?.damage??0,{side,events:formEvents});
     let actorHp=actorAfter.hp,targetHp=targetAfter.hp;
     const hpEffects = [];
+    const effectSlots = moveEffectsWithPassive(actor, move);
+    const effectHP = effectSlots.some(slot => geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
     if (!["hp-cost-faint", "no-target"].includes(result.reason)) {
       const statusBlock = geneOrderPassives.statusMoveBlock(defender, actor, move);
       const hidden = defender.pending?.definition.battle_effect_group === "position" &&
         move.hit_type !== defender.pending.definition.weak_hit_type;
       const releasing = actor.pending?.moveId === move.skill_id;
-      for (const { id, chance, target, table } of moveEffectsWithPassive(actor, move)) {
+      for (const [slotIndex, { id, chance, target, table }] of effectSlots.entries()) {
+        if (effectHP) effectHP[slotIndex] = { actorHp, targetHp, actorForm: actorAfter.form, targetForm: targetAfter.form, actorMaxHp: actorAfter.maxHp, targetMaxHp: targetAfter.maxHp };
         if (table !== "effects" || !(chance > 0) || !actorHp) continue;
         const self = target === "self";
         if (self && releasing) continue;
@@ -902,11 +1057,12 @@ const geneOrderBattle = (() => {
           (move.category === "attack" && result.reason !== "hit") || (move.category === "status" && (hidden || statusBlock)))) continue;
         const definition = battle.effects.get(id);
         const kind = effectKind(definition);
-        if (!["heal", "drain", "recoil"].includes(kind)) continue;
         const recipient = self ? actorAfter : targetAfter;
+        if (kind === "hp-recovery-modifier") {if(chance>=100)recipient.timedEffects=previewRecoveryModifier(recipient,definition,battle.turn).fighter.timedEffects;continue;}
+        if (!["heal", "drain", "recoil", "self-damage"].includes(kind)) continue;
         const hp = self ? actorHp : targetHp;
         const amount = hpEffectAmount(kind, recipient, actualDamage + (result.decoyDamage ?? 0), definition.damage_value, definition.damage_type);
-        const delta = kind === "recoil" ? -Math.min(hp, amount) : Math.min(recipient.maxHp - hp, amount);
+        const delta = ["recoil", "self-damage"].includes(kind) ? -Math.min(hp, amount) : hpRecoveryAmount(recipient, amount, { hp });
         if (!delta) continue;
         hpEffects.push({ id, kind, target: self ? "self" : "enemy", chance, delta });
         if (chance >= 100) {
@@ -925,7 +1081,7 @@ const geneOrderBattle = (() => {
     const transformation = !["charging", "hp-cost-faint", "no-target"].includes(result.reason) && actorHp > 0 && transformSlot(actor, move, battle)
       ? previewTransform(battle, side, move, { actualDamage, reason: result.reason, actorHp, actor:actorAfter, targetForm:targetAfter.form }) : null;
     if (transformation?.success) actorElementsAfter = currentElements(transformation.fighter);
-    return { ...result, actorAfter, targetAfter, formEvents:formEvents.filter(e=>e.type==="form-changed"), formHpGain:formEvents.filter(e=>e.type==="form-changed").reduce((n,e)=>n+Math.max(0,e.hpGain),0), transformation, elementChange, actorElementsAfter, lifestealHeal, contactResponseDamage, energyCost: effectiveMoveCost(actor, move, battle.turn), hpCost, actualDamage, actualHeal, responseDamage, hpEffects, actorHp, targetHp,
+    return { ...result, actorAfter, targetAfter, formEvents:formEvents.filter(e=>e.type==="form-changed"), formHpGain:formEvents.filter(e=>e.type==="form-changed").reduce((n,e)=>n+Math.max(0,e.hpGain),0), transformation, elementChange, actorElementsAfter, lifestealHeal, contactResponseDamage, energyCost: effectiveMoveCost(actor, move, battle.turn), hpCost, actualDamage, actualHeal, responseDamage, hpEffects, effectHP, actorHp, targetHp,
       wakesTarget, targetActionFailureChanceAfterDamage: actionFailureChance(targetAfterDamage),
       actionFailureChance: failureChance, executionChance, expectedDamage: actualDamage * executionChance,
       expectedDecoyDamage: (result.decoyDamage ?? 0) * executionChance, expectedHpCost: hpCost * executionChance };
@@ -947,12 +1103,16 @@ const geneOrderBattle = (() => {
     const responseDamage = contactResponseDamage + Math.min(actorHp, result.response?.damage ?? 0);
     actorHp -= responseDamage - contactResponseDamage;
     const hpEffects = [];
+    const effectSlots = moveEffectsWithPassive(actor, move);
+    const effectHP = effectSlots.some(slot => geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
+    let actorHPState = actor, targetHPState = defender;
     if (!["hp-cost-faint", "no-target"].includes(result.reason)) {
       const statusBlock = geneOrderPassives.statusMoveBlock(defender, actor, move);
       const hidden = defender.pending?.definition.battle_effect_group === "position" &&
         move.hit_type !== defender.pending.definition.weak_hit_type;
       const releasing = actor.pending?.moveId === move.skill_id;
-      for (const { id, chance, target, table } of moveEffectsWithPassive(actor, move)) {
+      for (const [slotIndex, { id, chance, target, table }] of effectSlots.entries()) {
+        if (effectHP) effectHP[slotIndex] = { actorHp, targetHp };
         if (table !== "effects" || !(chance > 0) || !actorHp) continue;
         const self = target === "self";
         if (self && releasing) continue;
@@ -960,11 +1120,14 @@ const geneOrderBattle = (() => {
           (move.category === "attack" && result.reason !== "hit") || (move.category === "status" && (hidden || statusBlock)))) continue;
         const definition = battle.effects.get(id);
         const kind = effectKind(definition);
-        if (!["heal", "drain", "recoil"].includes(kind)) continue;
-        const recipient = self ? actor : defender;
+        if (kind === "hp-recovery-modifier") {
+          if(chance>=100){const projected=previewRecoveryModifier(self?actorHPState:targetHPState,definition,battle.turn).fighter;if(self)actorHPState=projected;else targetHPState=projected;}continue;
+        }
+        if (!["heal", "drain", "recoil", "self-damage"].includes(kind)) continue;
+        const recipient = self ? actorHPState : targetHPState;
         const hp = self ? actorHp : targetHp;
         const amount = hpEffectAmount(kind, recipient, actualDamage + (result.decoyDamage ?? 0), definition.damage_value, definition.damage_type);
-        const delta = kind === "recoil" ? -Math.min(hp, amount) : Math.min(recipient.maxHp - hp, amount);
+        const delta = ["recoil", "self-damage"].includes(kind) ? -Math.min(hp, amount) : hpRecoveryAmount(recipient, amount, { hp });
         if (!delta) continue;
         hpEffects.push({ id, kind, target: self ? "self" : "enemy", chance, delta });
         if (chance >= 100) {
@@ -982,7 +1145,7 @@ const geneOrderBattle = (() => {
     const transformation = !["charging", "hp-cost-faint", "no-target"].includes(result.reason) && actorHp > 0 && transformSlot(actor, move, battle)
       ? previewTransform(battle, side, move, { actualDamage, reason: result.reason, actorHp }) : null;
     if (transformation?.success) actorElementsAfter = currentElements(transformation.fighter);
-    return { ...result, transformation, elementChange, actorElementsAfter, lifestealHeal, contactResponseDamage, energyCost: effectiveMoveCost(actor, move, battle.turn), hpCost, actualDamage, actualHeal, responseDamage, hpEffects, actorHp, targetHp,
+    return { ...result, transformation, elementChange, actorElementsAfter, lifestealHeal, contactResponseDamage, energyCost: effectiveMoveCost(actor, move, battle.turn), hpCost, actualDamage, actualHeal, responseDamage, hpEffects, effectHP, actorHp, targetHp,
       wakesTarget, targetActionFailureChanceAfterDamage: actionFailureChance(targetAfterDamage),
       actionFailureChance: failureChance, executionChance, expectedDamage: actualDamage * executionChance,
       expectedDecoyDamage: (result.decoyDamage ?? 0) * executionChance, expectedHpCost: hpCost * executionChance };
@@ -1022,22 +1185,24 @@ const geneOrderBattle = (() => {
     if (fighter.hp > 0) events.push({ type: "awakened", side, actor: fighter.base.name, effect: "sleep" });
   }
 
-  function applyStatus(recipient, definition, event, events) {
-    const immune = geneOrderPassives.statusBlock(recipient, definition.effect_id);
+  function applyStatus(recipient, definition, event, events, turns = definition.turn) {
+    const immune = statusApplicationBlock(recipient, definition.effect_id);
     if (immune) {
-      geneOrderPassives.activate(recipient, event.side, immune, events, { blockedStatus: definition.effect_id });
-      return;
+      if (immune.passive) geneOrderPassives.activate(recipient, event.side, immune.passive, events, { blockedStatus: definition.effect_id });
+      else events.push({ ...event, type: "status-prevented", name: immune.protection.definition.name, status: definition.name });
+      return false;
     }
     const existing = recipient.statuses.find((status) => status.definition.effect_id === definition.effect_id);
-    if (existing) existing.turns = Math.max(existing.turns, definition.turn);
-    else recipient.statuses.push({ definition, turns: definition.turn });
-    events.push({ ...event, type: "status-applied", name: definition.name, turns: existing?.turns ?? definition.turn });
+    if (existing) existing.turns = Math.max(existing.turns, turns);
+    else recipient.statuses.push({ definition, turns });
+    events.push({ ...event, type: "status-applied", name: definition.name, turns: existing?.turns ?? turns });
     // The approved trigger includes refresh/reapplication, not only a newly added status.
     for (const effect of geneOrderPassives.matching(recipient, "on-status-applied", effect =>
       effect.condition.statusId === "all" || effect.condition.statusId === definition.effect_id)) {
       const delta = changeStage(recipient, effect.stat, effect.value, { source: recipient, side: event.side, events });
       if (delta) geneOrderPassives.activate(recipient, event.side, effect, events, { stat: effect.stat, delta });
     }
+    return true;
   }
 
   function applyMoveEffects(battle, side, actor, defender, move, actualDamage, blocked, events, phase) {
@@ -1124,6 +1289,15 @@ const geneOrderBattle = (() => {
           actor.currentElements = projected.currentElements;
           events.push({ type: "transformed", side, actor: actor.base.name, target: defender.base.name });
         }
+      } else if (kind === "hp-recovery-modifier") {
+        const projection = previewRecoveryModifier(recipient, effect, battle.turn);
+        recipient.timedEffects = projection.fighter.timedEffects;
+        events.push({ ...event, type: "hp-recovery-modifier", name: effect.name, turns: effect.turn, multiplier: value, replaced: projection.removed.length > 0 });
+      } else if (kind === "status-transfer") {
+        transferStatuses(actor, defender, effect, { side, events });
+      } else if (kind === "self-damage") {
+        const damage = hpEffectAmount(kind, actor, 0, value);
+        if (damage > 0) damageEvent(actor, damage, side, events, { ...event, type: "self-damage" });
       } else if (kind === "recoil") {
         const damage = hpEffectAmount(kind, recipient, actualDamage, value);
         if (damage > 0) damageEvent(recipient,damage,event.side,events,{...event,type:"recoil"});
@@ -1147,6 +1321,11 @@ const geneOrderBattle = (() => {
         events.push({ ...event, type: "bind", turns: effect.turn });
       } else if (kind === "status-damage" || kind === "status") {
         applyStatus(recipient, effect, event, events);
+      } else if (kind === "status-prevention" || kind === "stage-protection") {
+        const projection = previewProtectionEffect(recipient, effect, battle.turn);
+        recipient.timedEffects = projection.fighter.timedEffects;
+        events.push({ ...event, type: "protection-applied", name: effect.name, kind, replaced: projection.replaced,
+          turns: effect.turn, starts: projection.timed.starts, expires: projection.timed.expires });
       } else if (kind === "evasion-boost") {
         const timed = setTimedEffect(recipient.timedEffects, effect, battle.turn, effect.start_delay ?? 1);
         events.push({ ...event, type: "evasion-boost", starts: timed.starts,
@@ -1183,9 +1362,8 @@ const geneOrderBattle = (() => {
         events.push({ ...event, type: "effect-energy", recovered: recipient.energy - before });
       } else {
         if (kind === "drain" && actualDamage === 0) continue;
-        const before = recipient.hp;
-        recipient.hp = Math.min(recipient.maxHp, before + hpEffectAmount(kind, recipient, actualDamage, value, effect.damage_type));
-        events.push({ ...event, type: "heal", recovered: recipient.hp - before });
+        const recovered = recoverHP(recipient, hpEffectAmount(kind, recipient, actualDamage, value, effect.damage_type));
+        events.push({ ...event, type: "heal", recovered });
       }
     }
   }
@@ -1241,7 +1419,7 @@ const geneOrderBattle = (() => {
     const result = [];
     if (hp <= 0 || damage <= 0) return result;
     for (const effect of geneOrderPassives.attackEffects(fighter, "after-damage", move)) {
-      const recovered = Math.max(0, Math.min(fighter.maxHp - hp, Math.floor(damage * effect.value)));
+      const recovered = hpRecoveryAmount(fighter, Math.floor(damage * effect.value), { hp });
       if (recovered) { result.push({ effect, recovered }); hp += recovered; }
     }
     return result;
@@ -1444,8 +1622,7 @@ const geneOrderBattle = (() => {
     if (reason === "normal" && !from.fainted && from.hp > 0) {
       for (const effect of geneOrderPassives.matching(from, "normal-switch-heal")) {
         // MHB switch_heal uses floor(max HP * percent / 100). GO stores a ratio.
-        const recovered = Math.max(0, Math.min(from.maxHp - from.hp,
-          hpEffectAmount("heal", from, 0, effect.value * 100, "percent_maxhp")));
+        const recovered = hpRecoveryAmount(from, hpEffectAmount("heal", from, 0, effect.value * 100, "percent_maxhp"));
         if (!recovered) continue;
         from.hp += recovered;
         geneOrderPassives.activate(from, side, effect, events, { recovered });
@@ -1589,7 +1766,7 @@ const geneOrderBattle = (() => {
   function naturalRecovery(fighter, hp = fighter.hp) {
     const value = battleBase(fighter).regen_value;
     if (fighter.fainted || hp <= 0 || !Number.isFinite(value) || value <= 0) return 0;
-    return Math.max(0, Math.min(fighter.maxHp - hp, value));
+    return hpRecoveryAmount(fighter, value, { hp });
   }
 
   // Current statuses only. Other actions, newly applied effects and switches are not assumed.
@@ -1649,7 +1826,7 @@ const geneOrderBattle = (() => {
       for (const fighter of battle.teams[side]) {
         tickTimedEffects(fighter.timedEffects, battle.turn, (effect) => {
           events.push({ type: "effect-expired", side, actor: fighter.base.name, name: effect.definition.name });
-        }, effect => !["en-charge-modifier", "en-cost-modifier"].includes(effectKind(effect.definition)));
+        }, effect => !["en-charge-modifier", "en-cost-modifier", "hp-recovery-modifier"].includes(effectKind(effect.definition)));
       }
     }
   }
@@ -1920,7 +2097,7 @@ const geneOrderBattle = (() => {
       for (const side of SIDES) for (const fighter of battle.teams[side]) {
         tickTimedEffects(fighter.timedEffects, battle.turn, effect => {
           events.push({ type: "effect-expired", side, actor: fighter.base.name, name: effect.definition.name });
-        }, effect => ["en-charge-modifier", "en-cost-modifier"].includes(effectKind(effect.definition)));
+        }, effect => ["en-charge-modifier", "en-cost-modifier", "hp-recovery-modifier"].includes(effectKind(effect.definition)));
       }
       const replacements = [];
       for (const side of SIDES) {
@@ -1934,7 +2111,7 @@ const geneOrderBattle = (() => {
     }
   }
 
-  return { previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
+  return { powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
     isFieldKind, fieldDestination, fieldClearable, fieldPowerMultiplier, elementResistanceMultiplier, effectivePriority, priorityDetails, currentElements, attackElementChange, moveElements, moveHasElement, moveWeaknessMultiplier, sameElementBonusForMove, calculateDamage, effectivenessFor, previewDamage, previewRelease, previewSwitch, moveEffects, moveEffectsWithPassive, decoyValues, residualDamage,
     naturalRecovery, previewTurnEndRecovery, statusStatMultiplier, actionFailureChance, effectiveEnergyCharge, effectiveMoveCost,
     guardApplies, activeTimed, effectiveSpeed, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };

@@ -116,6 +116,8 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
         evasionPercent:go.evasionRate(fighter,battle.turn),
         elements: [...go.currentElements(fighter)], hpPercent: Math.ceil(100 * fighter.hp / fighter.maxHp),
         energySegments: Array.from({length: go.MAX_ENERGY}, (_, i) => i < fighter.energy),
+        recoveryModifiers: go.hpRecoveryEffects(fighter,battle.turn).map(entry=>({id:entry.id,name:entry.definition.name,turns:Math.max(0,entry.expires-battle.turn)})),
+        protections: go.protectionEffects(fighter,battle.turn).map(entry=>({id:entry.id,name:entry.definition.name,turns:Math.max(0,entry.expires-battle.turn)})),
         statuses: fighter.statuses.map(s => ({ id:s.definition.effect_id,name: s.definition.name, turns: s.turns })),
         fainted:fighter.fainted, charging:!!fighter.pending, decoy:fighter.decoy?{hpPercent:Math.ceil(100*fighter.decoy.hp/fighter.decoy.maxHp)}:null,
         grades: Object.fromEntries(['phy_atk','phy_def','sp_atk','sp_def','speed'].map(stat => {

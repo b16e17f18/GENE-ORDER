@@ -1198,7 +1198,12 @@ const geneOrderAI = (() => {
       "evasion_percent", "regen_value", ...STATS].map((key) => [key, base[key]]));
     if (own) Object.assign(publicBase, { ai_type: base.ai_type, ai_setup_skill: base.ai_setup_skill, ai_main_skill: base.ai_main_skill });
     publicBase.skillIds = own ? [...base.skillIds] : [...skillIds];
-    const { hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage, pending, decoy } = fighter;
+    const { maxHp, fainted, dodgeActive, halfGuard, tookDirectDamage, pending, decoy } = fighter;
+    const visibleHpPercent = Math.ceil(100 * fighter.hp / fighter.maxHp);
+    const hp = own ? fighter.hp : Math.ceil(maxHp * visibleHpPercent / 100);
+    // Opponent EN is an unknown range; the numeric placeholder is an upper-bound threat budget.
+    const energy = own ? fighter.energy : geneOrderBattle.MAX_ENERGY;
+    const powerRuleKnowledge = own ? undefined : { energy:[0,geneOrderBattle.MAX_ENERGY], hpPercent:[Math.max(0,visibleHpPercent-1),visibleHpPercent] };
     const passiveEffects = fighter.passiveEffects.map((effect) => ({ ...effect, condition: effect.condition && { ...effect.condition } }));
     const profile = geneOrderBattle.battleBase(fighter);
     const transformation = fighter.transform && { ...fighter.transform,
@@ -1207,7 +1212,7 @@ const geneOrderAI = (() => {
       base: { ...publicBase, ...Object.fromEntries([...STATS, "regen_value"].map(k => [k, profile[k]])), skillIds: [...skillIds] },
       passiveEffects: [...fighter.transform.passiveEffects] };
     const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge"].map(k=>[k,fighter.form.base[k]]))}};
-    return { statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
+    return { powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
       stages: { ...fighter.stages }, pending: pending && { ...pending }, decoy: decoy && { ...decoy },
       statuses: fighter.statuses.map((status) => ({ ...status })), timedEffects: new Map(fighter.timedEffects),
       defenses: new Map(fighter.defenses), nextElementPower: new Map(fighter.nextElementPower), bind: null, passiveEffects,
@@ -1388,12 +1393,15 @@ const geneOrderAI = (() => {
       team[stageBoard.active[destination]] = fighter;
       return { ...stageBoard, teams: { ...stageBoard.teams, [destination]: team } };
     };
-    for (const { id, chance, target: destination, table } of go.moveEffectsWithPassive(actor, move)) {
+    for (const [slotIndex, { id, chance, target: destination, table }] of go.moveEffectsWithPassive(actor, move).entries()) {
+      const timing = (release ?? result).effectHP?.[slotIndex];
+      if (timing && timing.actorHp <= 0) continue;
       if (!(chance > 0)) continue;
       const effect = board[table].get(id);
       const kind = table === "effects" ? go.effectKind(effect) : go.battleEffectKind(effect);
       const shared = go.isFieldKind(kind) && go.fieldDestination(effect) === "both";
       const self = shared || (go.isFieldKind(kind) ? go.fieldDestination(effect) : destination) === "self";
+      if (!self && timing && timing.targetHp <= 0) continue;
       if (self && actor.pending) continue;
       if (!self && (target.fainted || (move.category === "attack" && (release ?? result).reason !== "hit"))) continue;
       const recipient = self ? actor : target;
@@ -1417,6 +1425,28 @@ const geneOrderAI = (() => {
           const projected = { ...board, teams: { ...board.teams, [side]: team } };
           value = matchup(projected, side, config).score - position.score;
         } else value = -config.FIELD_VALUE;
+      } else if (kind === "hp-recovery-modifier") {
+        const destinationSide = self ? side : other, current = go.activeFighter(stageBoard, destinationSide);
+        const projection = go.previewRecoveryModifier(current, effect, board.turn), projected = projectStages(destinationSide, projection.fighter);
+        const healingPotential = candidate => Math.max(0, ...availableMoves(candidate, destinationSide).map(skill =>
+          go.previewDamage(candidate, destinationSide, skill).hpEffects.reduce((sum, hp) => sum + (hp.target === "self" ? Math.max(0, hp.delta) * hp.chance / 100 : 0), 0)));
+        value = matchup(projected, side, config).score - matchup(stageBoard, side, config).score +
+          (healingPotential(projected) - healingPotential(stageBoard)) * config.HEAL_BASE_WEIGHT * (self ? 1 : -1);
+        stageBoard = projected;
+      } else if (kind === "status-transfer") {
+        const source = go.activeFighter(stageBoard, side), destination = go.activeFighter(stageBoard, other);
+        const projection = go.previewStatusTransfer(source, destination, effect), teams = { ...stageBoard.teams };
+        teams[side] = [...teams[side]]; teams[other] = [...teams[other]];
+        teams[side][stageBoard.active[side]] = projection.actor; teams[other][stageBoard.active[other]] = projection.defender;
+        const projected = { ...stageBoard, teams };
+        value = matchup(projected, side, config).score - matchup(stageBoard, side, config).score;
+        stageBoard = projected;
+      } else if (kind === "status-prevention" || kind === "stage-protection") {
+        const destinationSide = self ? side : other, current = go.activeFighter(stageBoard, destinationSide);
+        const projection = go.previewProtectionEffect(current, effect, board.turn);
+        const existing = current.timedEffects.get(id), remaining = existing ? Math.max(0, existing.expires - board.turn) : 0;
+        value = Math.max(0, Math.min(effect.turn, config.STATUS_HORIZON) - Math.min(remaining, config.STATUS_HORIZON)) * config.FIELD_VALUE / config.STATUS_HORIZON * (self ? 1 : -1);
+        stageBoard = projectStages(destinationSide, projection.fighter);
       } else if (kind === "stage") {
         const source = go.activeFighter(stageBoard, side), destinationSide = self ? side : other;
         const current = go.activeFighter(stageBoard, destinationSide);
@@ -1452,7 +1482,7 @@ const geneOrderAI = (() => {
           value = effect.damage_value * Math.max(0, horizon - Math.min(horizon, remaining)) * config.EN_WEIGHT * (self ? -1 : 1);
         }
       } else if (["status-damage", "status", "bind-damage"].includes(kind)) {
-        if (kind !== "bind-damage" && geneOrderPassives.statusBlock(recipient,id)) continue;
+        if (kind !== "bind-damage" && go.statusApplicationBlock(go.activeFighter(stageBoard, self ? side : other),id,board.turn)) continue;
         const current = kind === "bind-damage" ? recipient.bind :
           (!self && id === "sleep" && result.wakesTarget) ? null : recipient.statuses.find((status) => status.definition.effect_id === id);
         const turns = Math.max(0, Math.min(effect.turn - (current?.turns ?? 0), config.STATUS_HORIZON));
@@ -1588,7 +1618,7 @@ const geneOrderAI = (() => {
     const typeDefenseGain = typeDefense.length ? typeDefense.reduce((sum, entry) => sum + (entry.before - entry.after) * entry.weight, 0) / typeDefense.length : 0;
     const risk = moveRisk(context, move);
     const cost = go.effectiveMoveCost(actor, move, board.turn);
-    const damage = forecast.actualDamage * config.BODY_WEIGHT + (forecast.decoyDamage ?? 0) * config.DECOY_WEIGHT;
+    const damage = (forecast.damageRange?.min ?? forecast.actualDamage) * config.BODY_WEIGHT + (forecast.decoyDamage ?? 0) * config.DECOY_WEIGHT;
     const targetHp = forecast.targetHp;
     const endsKo = move.category === "attack" && !release && target.hp > 0 && targetHp === 0 && forecast.actorHp > 0;
     const koConfidence = endsKo ? (1 - risk) * (target.pending ? 1 : config.PUBLIC_ATTACK_WEIGHT) : 0;
@@ -1643,7 +1673,7 @@ const geneOrderAI = (() => {
     if (fatal) score -= config.SURVIVAL_LOSS;
     score = score * executionChance + recoveryValue * (1 - executionChance);
     return { action, move, score, fatal, koConfidence: koConfidence * executionChance,
-      damage: result.actualDamage, expectedDamage: result.actualDamage * executionChance, decoyDamage: result.decoyDamage ?? 0,
+      damage: result.damageRange?.min ?? result.actualDamage, damageRange: result.damageRange, expectedDamage: (result.damageRange?.min ?? result.actualDamage) * executionChance, decoyDamage: result.decoyDamage ?? 0,
       label: move.name, reason: release ? "予約威力・次の攻撃" : result.reason, forecast: {
         transformation: result.transformation && { success: result.transformation.success, reason: result.transformation.reason, chance: result.transformation.chance },
         formChanges:result.formEvents??[], priority: result.priority, elementChangeDefense: typeDefense, actorElementsAfter: forecast.actorElementsAfter, targetHp, actorHp: result.actorHp, hpCost: result.hpCost, energyCost: result.energyCost, response: result.responseDamage, power: result.power,

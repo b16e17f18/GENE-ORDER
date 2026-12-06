@@ -9,7 +9,7 @@ const ctx=vm.createContext({document:{getElementById(){return {}}}});vm.runInCon
 const run=s=>vm.runInContext(s,ctx);
 const csv=readFileSync(new URL('../data/effect.csv',import.meta.url),'utf8');ctx.csv=csv;
 run("db.effect=parse(csv);tab='effect'");
-test('GOE enables effect creation, edit, clone and export via common editable schema',()=>{assert.equal(run("editable.includes('effect')"),true);assert.equal(run("refs.includes('effect')"),false);assert.equal(run("db.effect.headers.length"),16);assert.equal(run("schemas.effect"),run("db.effect.headers.join(',')"));});
+test('GOE enables effect creation, edit, clone and export via common editable schema',()=>{assert.equal(run("editable.includes('effect')"),true);assert.equal(run("refs.includes('effect')"),false);assert.equal(run("db.effect.headers.length"),17);assert.equal(run("schemas.effect"),run("db.effect.headers.join(',')"));});
 test('GOE loads six EN rows and retains signed and zero values',()=>{for(const [id,value] of [['en_down1','-1'],['en_down2','-2'],['en_charge_zero','0'],['en_cost_up1','1']])assert.equal(run('db.effect.rows.find(r=>r.effect_id==='+JSON.stringify(id)+').damage_value'),value);assert.equal(run("validate(db.effect,'effect').length"),0);});
 test('GOE unedited CSV roundtrip is byte-exact',()=>{assert.equal(run('serialize(db.effect)'),csv);});
 test('GOE edited export roundtrip preserves every column including negative, zero, blanks and Unicode',()=>{run("testCopy=parse(csv);testCopy.dirty=true;testCopy.rows.find(r=>r.effect_id==='en_cost_up1').damage_value='2';roundtrip=parse(serialize(testCopy))");assert.equal(run("JSON.stringify(testCopy.rows)"),run("JSON.stringify(roundtrip.rows)"));assert.equal(run("roundtrip.rows.find(r=>r.effect_id==='en_charge_zero').damage_value"),'0');});
@@ -134,7 +134,7 @@ test('GOE form transform permission offers blank/TRUE/FALSE, roundtrips and vali
 });
 
 
-test('GOE stage1-A uses existing 16 columns and exposes each instant group with scoped targets/help',()=>{
+test('GOE stage1-A uses current columns and exposes each instant group with scoped targets/help',()=>{
  ctx.instantCsv=readFileSync(new URL('../data/effect.csv',import.meta.url),'utf8');run("db.effect=parse(instantCsv);tab='effect'");
  for(const group of ['status_cure','clear_buff','clear_debuff','clear_stat_stages','en_set']){
   ctx.group=group;assert.ok(run("choices('effect_group').has(group)"));assert.ok(run('instantEffectHelp(group).length')>0);
@@ -146,7 +146,7 @@ test('GOE stage1-A uses existing 16 columns and exposes each instant group with 
 });
 test('GOE stage1-A creates, clones, edits and roundtrips cure, rank-clear and EN-set values',()=>{
  run("instantData=parse(instantCsv);instantData.dirty=true;instantClone={...instantData.rows.find(r=>r.effect_id==='status_cure_sleep'),effect_id:'fixture_custom_cure',name:'個別治療'};instantData.rows.push(instantClone);instantData.rows.find(r=>r.effect_id==='clear_debuff').target_stat='sp_def';instantData.rows.find(r=>r.effect_id==='en_set').damage_value='7';instantBack=parse(serialize(instantData),'effect')");
- assert.equal(run("validate(instantBack,'effect').length"),0);assert.equal(run('JSON.stringify(instantData.rows)'),run('JSON.stringify(instantBack.rows)'));assert.equal(run('instantBack.headers.length'),16);
+ assert.equal(run("validate(instantBack,'effect').length"),0);assert.equal(run('JSON.stringify(instantData.rows)'),run('JSON.stringify(instantBack.rows)'));assert.equal(run('instantBack.headers.length'),17);
 });
 test('GOE stage1-A rejects unknown status, invalid rank targets, EN limits/fractions and lasting instant effects',()=>{
  for(const [id,patch]of [['status_cure_all',{target_stat:'missing_status'}],['clear_debuff',{target_stat:'hp'}],['clear_stat_stages',{turn:'2'}],['en_set',{damage_value:'-1'}],['en_set',{damage_value:'8'}],['en_set',{damage_value:'1.5'}],['en_set',{damage_value:''}]]){
@@ -172,4 +172,87 @@ test('GOE instant group selection refreshes target candidates and locks only fix
   run("draft.effect_group='en_set';selectInstantEffectGroup()");assert.equal(run('draft.target_stat'),'en');assert.equal(nodes.get('effect-field-damage_value').readOnly,false);assert.equal(nodes.get('effect-field-turn').readOnly,true);assert.deepEqual(nodes.get('opt_target_stat').children.map(option=>option.value),['en']);
   run("draft.effect_group='heal';refreshInstantEffectForm()");assert.equal(nodes.get('effect-field-turn').readOnly,false);assert.equal(nodes.get('effect-field-damage_value').readOnly,false);assert.equal(nodes.get('instant-effect-help').hidden,true);
  }finally{ctx.document.getElementById=previousGet;ctx.document.createElement=previousCreate;}
+});
+
+
+test('GOE protection effects load optional source column and migrate old 16-column CSV without losing values',()=>{
+ ctx.protectionCsv=readFileSync(new URL('../data/effect.csv',import.meta.url),'utf8');run("db.effect=parse(protectionCsv);oldEffect=parse(protectionCsv);oldEffect.headers=oldEffect.headers.slice(0,-1);oldEffect.dirty=true;legacyEffect=serialize(oldEffect);legacyParsed=parse(legacyEffect,'effect')");
+ assert.equal(run('legacyParsed.migrated'),true);assert.equal(run('legacyParsed.headers.at(-1)'),'change_source');assert.equal(run('legacyParsed.headers.length'),17);assert.equal(run("legacyParsed.rows.every(row=>row.change_source==='')"),true);
+ assert.equal(run("JSON.stringify(legacyParsed.rows.map(({change_source,...row})=>row))"),run("JSON.stringify(oldEffect.rows.map(({change_source,...row})=>row))"));assert.equal(run("validate(legacyParsed,'effect').length"),0);run("legacyBack=parse(serialize(legacyParsed),'effect')");assert.equal(run('JSON.stringify(legacyBack.rows)'),run('JSON.stringify(legacyParsed.rows)'));
+});
+test('GOE exposes status, direction and source candidates and contextual protection help',()=>{
+ run("db.effect=parse(protectionCsv);tab='effect';draft={effect_group:'status_prevention'}");for(const id of ['all','poison','burn','paralysis','frostbite','sleep'])assert.ok(run("choices('target_stat').has("+JSON.stringify(id)+")"));assert.equal(run("choices('target_stat').has('bind')"),false);assert.match(run("protectionEffectHelp('status_prevention')"),/既存状態は治療せず/);
+ run("draft={effect_group:'stat_stage_protection'}");for(const id of ['all','phy_atk','phy_def','sp_atk','sp_def','speed'])assert.ok(run("choices('target_stat').has("+JSON.stringify(id)+")"));for(const source of ['self','enemy','both'])assert.ok(run("choices('change_source').has("+JSON.stringify(source)+")"));for(const direction of ['-1','0','1'])assert.ok(run("choices('damage_value').has("+JSON.stringify(direction)+")"));assert.match(run("protectionEffectHelp('stat_stage_protection')"),/直接解除/);
+});
+test('GOE creates/clones/edits protections and roundtrips per-stat/source/duration/chance settings',()=>{
+ run("guardData=parse(protectionCsv);guardData.rows.push({...guardData.rows.find(row=>row.effect_id==='stat_protect_down'),effect_id:'fixture_guard',name:'自分PD低下防止',target_stat:'phy_def',change_source:'self',turn:'5'});guardData.rows.push({...guardData.rows.find(row=>row.effect_id==='status_prevent_all'),effect_id:'fixture_sleep_ward',target_stat:'sleep',turn:'2'});guardData.dirty=true;guardBack=parse(serialize(guardData),'effect')");assert.equal(run("validate(guardBack,'effect').length"),0);assert.equal(run('JSON.stringify(guardData.rows)'),run('JSON.stringify(guardBack.rows)'));
+ ctx.guardSkillCsv=readFileSync(new URL('../data/skill.csv',import.meta.url),'utf8');run("db.effect=guardBack;guardSkills=parse(guardSkillCsv);guardSkills.rows=[{...guardSkills.rows[0],skill_id:'fixture_guard_move',name:'防止検証',effect1:'fixture_guard',effect_target1:'self',effect_chance1:'100',effect2:'fixture_sleep_ward',effect_target2:'enemy',effect_chance2:'50',effect3:'none',battle_effect1:'none',battle_effect2:'none'}];guardSkills.dirty=true;guardSkillBack=parse(serialize(guardSkills),'skill')");assert.equal(run("validate(guardSkillBack,'skill').length"),0);assert.equal(run('JSON.stringify(guardSkills.rows)'),run('JSON.stringify(guardSkillBack.rows)'));
+});
+test('GOE rejects invalid protection source, direction, target, duration, delay and status IDs',()=>{
+ for(const [id,patch]of [['stat_protect_down',{change_source:'ally'}],['stat_protect_down',{damage_value:'2'}],['stat_protect_down',{target_stat:'hp'}],['stat_protect_down',{turn:'0'}],['stat_protect_down',{turn:'1.5'}],['stat_protect_down',{start_delay:'1'}],['status_prevent_all',{target_stat:'missing_status'}]]){ctx.id=id;ctx.patch=patch;run("badGuard=parse(protectionCsv);Object.assign(badGuard.rows.find(row=>row.effect_id===id),patch)");assert.ok(run("validate(badGuard,'effect').length")>0,JSON.stringify(patch));}
+});
+test('GOE updates prevention inputs and restores instant-effect and ordinary inputs when group changes',()=>{
+ const nodes=new Map(),node=()=>({children:[],append(child){this.children.push(child);if(child.id)nodes.set(child.id,child)},replaceChildren(){this.children=[]}}),oldGet=ctx.document.getElementById,oldCreate=ctx.document.createElement;
+ ctx.document.getElementById=id=>nodes.get(id)??null;ctx.document.createElement=()=>node();for(const id of ['form',...['target_stat','damage_value','change_source'].map(f=>'opt_'+f),...['damage_type','damage_value','turn','target_stat','start_delay','change_source'].map(f=>'effect-field-'+f)])nodes.set(id,node());
+ try{run("tab='effect';db.effect=parse(protectionCsv);draft={effect_group:'stat_stage_protection'};selectProtectionGroup();refreshInstantEffectForm();refreshProtectionForm()");assert.equal(run('draft.turn'),'3');assert.equal(nodes.get('effect-field-turn').readOnly,false);assert.equal(nodes.get('effect-field-change_source').disabled,false);assert.equal(nodes.get('effect-field-start_delay').readOnly,true);assert.deepEqual(nodes.get('opt_damage_value').children.map(o=>o.value),['-1','1','0']);
+  run("draft.effect_group='status_prevention';selectProtectionGroup();refreshInstantEffectForm();refreshProtectionForm()");assert.equal(nodes.get('effect-field-damage_value').readOnly,true);assert.equal(nodes.get('effect-field-change_source').disabled,true);assert.ok(nodes.get('opt_target_stat').children.some(o=>o.value==='sleep'));
+  run("draft.effect_group='heal';refreshInstantEffectForm();refreshProtectionForm()");assert.equal(nodes.get('effect-field-start_delay').readOnly,false);assert.equal(nodes.get('effect-field-turn').readOnly,false);assert.equal(nodes.get('protection-effect-help').hidden,true);
+ }finally{ctx.document.getElementById=oldGet;ctx.document.createElement=oldCreate;}
+});
+
+
+test('GOE recovery effects expose groups, scoped targets, multiplier choices and explanations',()=>{
+ ctx.recoveryCsv=readFileSync(new URL('../data/effect.csv',import.meta.url),'utf8');run("db.effect=parse(recoveryCsv);tab='effect'");for(const group of ['hp_recovery_modifier','status_transfer','self_damage']){ctx.group=group;run('draft={effect_group:group}');assert.ok(run("choices('effect_group').has(group)"));assert.ok(run('recoveryEffectHelp(group).length')>0);if(group==='status_transfer'){for(const id of ['all','poison','burn','paralysis','frostbite','sleep'])assert.ok(run("choices('target_stat').has("+JSON.stringify(id)+")"));}else assert.deepEqual(JSON.parse(run("JSON.stringify([...choices('target_stat').keys()])")),['hp']);}
+ run("draft={effect_group:'hp_recovery_modifier'}");for(const value of ['0','0.5','1.5','2'])assert.ok(run("choices('damage_value').has("+JSON.stringify(value)+")"));
+});
+test('GOE creates, clones and edits all recovery groups without changing CSV columns or data on reload',()=>{
+ run("recoveryData=parse(recoveryCsv);recoveryData.rows.push({...recoveryData.rows.find(r=>r.effect_id==='hp_recovery_50'),effect_id:'fixture_heal_amp',damage_value:'1.75',turn:'4'});recoveryData.rows.push({...recoveryData.rows.find(r=>r.effect_id==='status_transfer_all'),effect_id:'fixture_transfer',target_stat:'paralysis'});recoveryData.rows.push({...recoveryData.rows.find(r=>r.effect_id==='self_damage_25'),effect_id:'fixture_self_damage',damage_value:'33.5'});recoveryData.dirty=true;recoveryBack=parse(serialize(recoveryData),'effect')");assert.equal(run('recoveryBack.headers.length'),17);assert.equal(run("validate(recoveryBack,'effect').length"),0);assert.equal(run('JSON.stringify(recoveryData.rows)'),run('JSON.stringify(recoveryBack.rows)'));
+});
+test('GOE skill roundtrip permits modifier self/enemy but requires enemy transfer and self damage',()=>{
+ ctx.recoverySkillCsv=readFileSync(new URL('../data/skill.csv',import.meta.url),'utf8');run("db.effect=parse(recoveryCsv);recoverySkills=parse(recoverySkillCsv);recoverySkills.rows=[{...recoverySkills.rows[0],skill_id:'fixture_recovery',name:'回復補正と移し替えと自傷',effect1:'hp_recovery_200',effect_target1:'enemy',effect_chance1:'60',effect2:'status_transfer_all',effect_target2:'enemy',effect_chance2:'100',effect3:'self_damage_25',effect_target3:'self',effect_chance3:'100',battle_effect1:'none',battle_effect2:'none'}];recoverySkills.dirty=true;recoverySkillBack=parse(serialize(recoverySkills),'skill')");assert.equal(run("validate(recoverySkillBack,'skill').length"),0);assert.equal(run('JSON.stringify(recoverySkills.rows)'),run('JSON.stringify(recoverySkillBack.rows)'));run("recoverySkillBack.rows[0].effect_target2='self'");assert.ok(run("validate(recoverySkillBack,'skill').some(e=>e.includes('effect_target2'))"));run("recoverySkillBack.rows[0].effect_target2='enemy';recoverySkillBack.rows[0].effect_target3='enemy'");assert.ok(run("validate(recoverySkillBack,'skill').some(e=>e.includes('effect_target3'))"));
+});
+test('GOE rejects negative multipliers, invalid lifetimes, unknown transfer statuses and invalid self damage',()=>{
+ for(const [id,patch]of [['hp_recovery_50',{damage_value:'-1'}],['hp_recovery_50',{turn:'0'}],['hp_recovery_50',{turn:'1.5'}],['status_transfer_all',{target_stat:'missing_status'}],['status_transfer_all',{damage_value:'1'}],['status_transfer_all',{turn:'1'}],['self_damage_25',{damage_value:'-1'}],['self_damage_25',{target_stat:'en'}]]){ctx.id=id;ctx.patch=patch;run("badRecovery=parse(recoveryCsv);Object.assign(badRecovery.rows.find(row=>row.effect_id===id),patch)");assert.ok(run("validate(badRecovery,'effect').length")>0,id+JSON.stringify(patch));}
+});
+test('GOE recovery group selection controls fixed fields and preserves editable multiplier/duration',()=>{
+ const nodes=new Map(),node=()=>({children:[],append(child){this.children.push(child);if(child.id)nodes.set(child.id,child)},replaceChildren(){this.children=[]}}),oldGet=ctx.document.getElementById,oldCreate=ctx.document.createElement;
+ ctx.document.getElementById=id=>nodes.get(id)??null;ctx.document.createElement=()=>node();for(const id of ['form',...['target_stat','damage_value','change_source'].map(f=>'opt_'+f),...['damage_type','damage_value','turn','target_stat','start_delay','change_source'].map(f=>'effect-field-'+f)])nodes.set(id,node());
+ try{run("tab='effect';db.effect=parse(recoveryCsv);draft={effect_group:'hp_recovery_modifier'};selectRecoveryGroup();refreshInstantEffectForm();refreshProtectionForm();refreshRecoveryForm()");assert.equal(run('draft.damage_type'),'multiplier');assert.equal(nodes.get('effect-field-damage_type').readOnly,true);assert.equal(nodes.get('effect-field-damage_value').readOnly,false);assert.equal(nodes.get('effect-field-turn').readOnly,false);assert.equal(nodes.get('effect-field-start_delay').readOnly,true);
+ run("draft.effect_group='status_transfer';selectRecoveryGroup();refreshInstantEffectForm();refreshProtectionForm();refreshRecoveryForm()");assert.equal(run('draft.target_stat'),'all');assert.equal(nodes.get('effect-field-damage_value').readOnly,true);assert.equal(nodes.get('effect-field-turn').readOnly,true);assert.ok(nodes.get('opt_target_stat').children.some(o=>o.value==='sleep'));
+ run("draft.effect_group='self_damage';selectRecoveryGroup();refreshInstantEffectForm();refreshProtectionForm();refreshRecoveryForm()");assert.equal(run('draft.damage_type'),'percent_maxhp');assert.equal(nodes.get('effect-field-damage_value').readOnly,false);assert.equal(nodes.get('effect-field-turn').readOnly,true);
+ run("draft.effect_group='heal';refreshInstantEffectForm();refreshProtectionForm();refreshRecoveryForm()");assert.equal(nodes.get('effect-field-turn').readOnly,false);assert.equal(nodes.get('recovery-effect-help').hidden,true);
+ }finally{ctx.document.getElementById=oldGet;ctx.document.createElement=oldCreate;}
+});
+
+
+test('GOE power rules become editable and preserve the original five-column CSV format',()=>{
+ ctx.powerCsv=readFileSync(new URL('../data/power_rule.csv',import.meta.url),'utf8');ctx.powerSkillCsv=readFileSync(new URL('../data/skill.csv',import.meta.url),'utf8');run("db.power_rule=parse(powerCsv);db.skill=parse(powerSkillCsv);tab='power_rule';draft={...db.power_rule.rows[0]};selected=0");assert.equal(run("editable.includes('power_rule')"),true);assert.equal(run("refs.includes('power_rule')"),false);assert.equal(run('db.power_rule.headers.length'),5);assert.equal(run("validate(db.power_rule,'power_rule').length"),0);assert.equal(run('serialize(db.power_rule)'),ctx.powerCsv);for(const ref of ['self_status','target_status_poison','self_hp_percent','target_en_value','target_speed_advantage','self_positive_stages'])assert.ok(run("choices('power_rule_group').has("+JSON.stringify(ref)+")"));
+});
+test('GOE creates and edits a new named curve, then reloads exact ranges and multipliers',()=>{
+ run("db.power_rule=parse(powerCsv);tab='power_rule';selected=-1;draft={power_rule_id:'fixture_hp_low',power_rule_group:'self_hp_percent__fixture',min_ratio:'0',max_ratio:'50',power_multiplier:'2'};savePowerRuleDraft();selected=-1;draft={power_rule_id:'fixture_hp_high',power_rule_group:'self_hp_percent__fixture',min_ratio:'50',max_ratio:'',power_multiplier:'1'};savePowerRuleDraft();powerBack=parse(serialize(db.power_rule),'power_rule')");assert.equal(run("validate(powerBack,'power_rule').length"),0);assert.equal(run('JSON.stringify(db.power_rule.rows)'),run('JSON.stringify(powerBack.rows)'));assert.equal(run("powerBack.rows.find(r=>r.power_rule_id==='fixture_hp_high').max_ratio"),'');
+});
+test('GOE clones every interval to a separate group without changing skill references',()=>{
+ run("db.power_rule=parse(powerCsv);db.skill=parse(powerSkillCsv);skillBefore=JSON.stringify(db.skill.rows);clonedPower=clonePowerRuleGroup('speed_advantage')");assert.equal(run("db.power_rule.rows.filter(r=>r.power_rule_group===clonedPower).length"),5);assert.equal(run("validate(db.power_rule,'power_rule').length"),0);assert.equal(run('JSON.stringify(db.skill.rows)'),run('skillBefore'));assert.match(run('clonedPower'),/^speed_advantage__copy/);
+});
+test('GOE protects used groups and last ranges, and renames groups with all skill references',()=>{
+ run("db.power_rule=parse(powerCsv);db.skill=parse(powerSkillCsv);usedCount=powerRuleUsers('en_value').length");assert.ok(run('usedCount')>0);assert.throws(()=>run("removePowerRuleGroup('en_value')"),/参照保護/);run("renamePowerRuleGroup('en_value','en_value__renamed')");assert.equal(run("powerRuleUsers('en_value').length"),0);assert.equal(run("powerRuleUsers('en_value__renamed').length"),run('usedCount'));assert.equal(run('db.skill.dirty'),true);assert.equal(run("validate(db.power_rule,'power_rule').length"),0);
+ run("db.power_rule.rows.push({power_rule_id:'one',power_rule_group:'self_hp_percent__one',min_ratio:'0',max_ratio:'',power_multiplier:'1'});db.skill.rows.push({skill_id:'fixture',power_rule:'self_hp_percent__one'})");assert.throws(()=>run("removePowerRuleRange(db.power_rule.rows.length-1)"),/参照保護/);run("db.skill={headers:schemas.skill.split(','),rows:[],dirty:false}");assert.throws(()=>run("renamePowerRuleGroup('target_status','target_status__new')"),/読み込/);
+});
+test('GOE prevents unsafe row group-ID changes, allows unused range removal, and detects overlaps/gaps',()=>{
+ run("db.power_rule=parse(powerCsv);db.skill=parse(powerSkillCsv);selected=db.power_rule.rows.findIndex(r=>r.power_rule_group==='en_value');draft={...db.power_rule.rows[selected],power_rule_group:'en_value__unsafe'}");assert.throws(()=>run('savePowerRuleDraft()'),/参照保護/);
+ run("c=clonePowerRuleGroup('self_hp_percent');i=db.power_rule.rows.findIndex(r=>r.power_rule_group===c);removePowerRuleRange(i)");assert.ok(run("validate(db.power_rule,'power_rule').some(e=>e.includes('網羅'))"));
+ run("db.power_rule=parse(powerCsv);db.power_rule.rows.push({...db.power_rule.rows[0],power_rule_id:'overlap'})");assert.ok(run("validate(db.power_rule,'power_rule').some(e=>e.includes('重複'))"));
+});
+test('GOE previews with the shared battle power resolver including exact points, rounding and cap',()=>{
+ run("db.power_rule=parse(powerCsv);selected=-1;draft=null");assert.equal(run("previewPowerRule('en_value',81,7,'').power"),122);assert.equal(run("previewPowerRule('en_value',81,7,100).power"),100);assert.equal(run("previewPowerRule('target_status',70,1,'').power"),100);assert.throws(()=>run("previewPowerRule('en_value',80,8,'')"),/条件/);
+ run("db.skill=parse(powerSkillCsv);tab='skill'");assert.ok(run("choices('power_rule').has('self_hp_percent')"));
+});
+
+
+test('GOE power editor renders reference choice, group actions and interactive shared-calculation preview',()=>{
+ const nodes=new Map(),node=tag=>({tag,children:[],append(child){this.children.push(child);if(child.id)nodes.set(child.id,child)},remove(){nodes.delete(this.id)}}),oldGet=ctx.document.getElementById,oldCreate=ctx.document.createElement;
+ ctx.document.getElementById=id=>nodes.get(id)??null;ctx.document.createElement=tag=>node(tag);nodes.set('form',node('div'));
+ try{run("db.power_rule=parse(powerCsv);db.skill=parse(powerSkillCsv);tab='power_rule';selected=0;draft={...db.power_rule.rows[0]};powerRulePreviewState={base:'80',value:'0',cap:''};renderPowerRuleExtras()");const box=nodes.get('power-rule-tools');assert.ok(box);const selector=box.children.find(n=>n.tag==='label').children[0];assert.equal(selector.children.length,23);assert.ok(box.children.filter(n=>n.tag==='button').some(n=>n.textContent==='グループ全体を複製'));
+ const labels=box.children.filter(n=>n.tag==='label');const input=title=>labels.find(n=>n.textContent.startsWith(title)).children[0];input('基本威力').value='100';input('基本威力').oninput();input('参照値').value='1';input('参照値').oninput();input('威力上限').value='110';input('威力上限').oninput();assert.match(box.children.filter(n=>n.tag==='p').at(-1).textContent,/威力 110/);assert.equal(run('powerRulePreviewState.base'),'100');
+ }finally{ctx.document.getElementById=oldGet;ctx.document.createElement=oldCreate;}
 });

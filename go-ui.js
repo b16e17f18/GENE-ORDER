@@ -32,7 +32,7 @@ const geneOrderUI = (() => {
     if (["faint", "win", "draw"].includes(event.type)) return PLAYBACK_TIMING.faint;
     if (["switch", "replacement"].includes(event.type)) return PLAYBACK_TIMING.switch;
     if (["residual", "heal", "absorbed"].includes(event.type)) return PLAYBACK_TIMING.residual;
-    if (["reflected", "revenge", "recoil", "decoy-hit"].includes(event.type)) return PLAYBACK_TIMING.damage;
+    if (["reflected", "revenge", "recoil", "self-damage", "decoy-hit"].includes(event.type)) return PLAYBACK_TIMING.damage;
     if (["stage", "stage-inverted"].includes(event.type)) return PLAYBACK_TIMING.stage;
     if (["passive","form-changed","form-ended"].includes(event.type)) return PLAYBACK_TIMING.passive;
     if (["energy", "energy-set", "effect-energy", "en-drain", "en-modifier", "insufficient-energy"].includes(event.type)) return PLAYBACK_TIMING.energy;
