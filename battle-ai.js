@@ -1212,7 +1212,7 @@ const geneOrderAI = (() => {
       base: { ...publicBase, ...Object.fromEntries([...STATS, "regen_value"].map(k => [k, profile[k]])), skillIds: [...skillIds] },
       passiveEffects: [...fighter.transform.passiveEffects] };
     const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge"].map(k=>[k,fighter.form.base[k]]))}};
-    return { powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
+    return { moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
       stages: { ...fighter.stages }, pending: pending && { ...pending }, decoy: decoy && { ...decoy },
       statuses: fighter.statuses.map((status) => ({ ...status })), timedEffects: new Map(fighter.timedEffects),
       defenses: new Map(fighter.defenses), nextElementPower: new Map(fighter.nextElementPower), bind: null, passiveEffects,
@@ -1241,7 +1241,10 @@ const geneOrderAI = (() => {
     const skills = new Map();
     for (const id of moveIds) if (battle.skills.has(id)) skills.set(id, battle.skills.get(id));
     const ownSelection = battle.pendingSwitch?.side === side;
-    return { side, opponentMovesComplete: revealFixedMoves, previousSwitch, turn: battle.turn, winner: battle.winner,
+    const ownFainted = own.filter(fighter=>fighter.fainted).length;
+    const knownEnemyFaints = battle.revealedFaints?.[other]?.size ?? 0;
+    const enemyUpper = Math.max(knownEnemyFaints,battle.teams[other].length-(target.fainted?0:1));
+    return { switchedThisTurn:{...battle.switchedThisTurn}, faintCountKnowledge:{[side]:[ownFainted,ownFainted],[other]:[knownEnemyFaints,enemyUpper]}, side, opponentMovesComplete: revealFixedMoves, previousSwitch, turn: battle.turn, winner: battle.winner,
       active: { [side]: battle.active[side], [other]: 0 }, teams: { [side]: team, [other]: [opponent] },
       fields: { [side]: new Map(battle.fields[side]), [other]: new Map(battle.fields[other]), shared: new Map(battle.fields.shared ?? []) }, skills,
       effects: battle.effects, battleEffects: battle.battleEffects, powerRules: battle.powerRules, effectiveness: battle.effectiveness,

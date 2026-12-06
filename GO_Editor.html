@@ -183,7 +183,7 @@ function renderPowerRuleExtras(){
   if(tab!=='power_rule'||!draft)return;$('power-rule-tools')?.remove();const box=el('section');box.id='power-rule-tools';$('form').append(box);box.append(el('h3','参照条件・グループ操作'));
   const label=el('label','参照条件'),select=el('select');for(const [id,ref]of geneOrderPowerRules.references){const option=el('option',ref.label+' — '+id);option.value=id;select.append(option)}select.value=geneOrderPowerRules.reference(draft.power_rule_group)?.id??'self_status';
   select.onchange=()=>{draft.power_rule_group=select.value;renderForm()};label.append(select);box.append(label);
-  box.append(el('p','下限を含み、上限を含まない。上下限が同じなら完全一致。上限空欄は無限大。状態異常は0/1、HP・SP比率は%、ENは現在値、能力ランク合計は0〜30。同じ参照条件の別表には「条件ID__任意名」を使えます。'));
+  box.append(el('p','下限を含み、上限を含まない。上下限が同じなら完全一致。上限空欄は無限大。状態異常は0/1、HP・SP比率は%、ENは現在値、能力ランク合計は0〜30。連続実行・戦闘ターン・登場後ターンは1以上の整数、戦闘不能数は0以上の整数、当該ターン交代は0/1。同じ参照条件の別表には「条件ID__任意名」を使えます。'));
   const run=fn=>{try{fn();list();renderForm()}catch(error){msg(error.message)}};
   const clone=el('button','グループ全体を複製');clone.type='button';clone.onclick=()=>run(()=>{const group=clonePowerRuleGroup(draft.power_rule_group);openRow(db.power_rule.rows.findIndex(row=>row.power_rule_group===group));msg('複製しました。技への割り当ては変更していません。')});box.append(clone);
   const renameInput=el('input');renameInput.placeholder='変更後のグループID';renameInput.value=draft.power_rule_group??'';box.append(renameInput);

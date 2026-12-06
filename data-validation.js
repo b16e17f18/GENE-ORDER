@@ -203,6 +203,13 @@ const geneOrderPowerRules = (() => {
   }
   add("target_en_value", "相手の現在EN", "energy", "target", energy);
   add("target_speed_advantage", "相手の実効SP÷自分の実効SP（%）", "speed", "target", { max: Infinity });
+  const positiveCount = { min: 1, integer: true, max: Infinity }, count = { min: 0, integer: true, max: Infinity };
+  add("consecutive_uses", "同じ技の連続実行回数（初回1）", "consecutive", "self", positiveCount);
+  add("battle_turn", "戦闘ターン番号（初回1）", "battle_turn", "self", positiveCount);
+  add("turns_since_entry", "登場後の経過ターン（登場ターン1）", "entry_turn", "self", positiveCount);
+  add("self_fainted_count", "自分チームの現在の戦闘不能数", "fainted_count", "self", count);
+  add("target_fainted_count", "相手チームの現在の戦闘不能数", "fainted_count", "target", count);
+  add("target_switched_this_turn", "相手が当該ターンに交代済み", "switched", "target", binary);
   function reference(group) {
     if (typeof group !== "string") return null;
     const [id, suffix, ...extra] = group.split("__");
@@ -213,7 +220,10 @@ const geneOrderPowerRules = (() => {
   }
   const contains = (row, value) => row.min_ratio === row.max_ratio ? value === row.min_ratio : value >= row.min_ratio && (row.max_ratio === null || value < row.max_ratio);
   function at(group, rows, value) {
-    return reference(group) && Number.isFinite(value) ? rows.map(normalize).find(row => Number.isFinite(row.power_multiplier) && row.power_multiplier > 0 && contains(row, value)) ?? null : null;
+    const definition = reference(group);
+    if (!definition || !Number.isFinite(value) || value < (definition.domain.min ?? 0) || value > definition.domain.max ||
+      definition.domain.integer && !Number.isSafeInteger(value)) return null;
+    return rows.map(normalize).find(row => Number.isFinite(row.power_multiplier) && row.power_multiplier > 0 && contains(row, value)) ?? null;
   }
   function issues(rows, { complete = false } = {}) {
     const errors = [], groups = new Map(), ids = new Set();
@@ -223,7 +233,9 @@ const geneOrderPowerRules = (() => {
       if (!row.power_rule_id || ids.has(row.power_rule_id)) error(row, "power_rule_id", "IDなし、または重複ID");
       ids.add(row.power_rule_id);
       if (!reference(row.power_rule_group)) error(row, "power_rule_group", "未対応の参照条件／グループID");
+      const minimum = reference(row.power_rule_group)?.domain.min ?? 0;
       if (String(raw.min_ratio ?? "").trim() === "" || !Number.isFinite(row.min_ratio) || row.min_ratio < 0) error(row, "min_ratio", "下限は0以上の有限数");
+      else if (row.min_ratio < minimum) error(row, "min_ratio", "この参照値の最小値は" + minimum);
       if (row.max_ratio !== null && (!Number.isFinite(row.max_ratio) || row.max_ratio < row.min_ratio)) error(row, "max_ratio", "上限は下限以上の有限数または空欄");
       if (!Number.isFinite(row.power_multiplier) || row.power_multiplier <= 0) error(row, "power_multiplier", "威力倍率は0より大きい有限数");
       if (!groups.has(row.power_rule_group)) groups.set(row.power_rule_group, []);
@@ -237,9 +249,11 @@ const geneOrderPowerRules = (() => {
       }
       const definition = reference(group);
       if (!complete || !definition || errors.some(issue => issue.group === group)) continue;
-      const max = definition.domain.max;
-      const values = definition.domain.integer ? Array.from({ length: max + 1 }, (_, i) => i) :
-        [...new Set([0, ...(Number.isFinite(max) ? [max] : []), ...list.flatMap(row => [row.min_ratio, row.max_ratio]).filter(value => value !== null && value >= 0 && value <= max)])].sort((a, b) => a - b);
+      const max = definition.domain.max, min = definition.domain.min ?? 0;
+      const boundaries = list.flatMap(row => [row.min_ratio, row.max_ratio]).filter(value => value !== null && value >= min && value <= max);
+      const values = definition.domain.integer ? Number.isFinite(max) ? Array.from({ length: max - min + 1 }, (_, i) => i + min) :
+        [...new Set([min, ...boundaries.flatMap(value => [Math.floor(value), Math.ceil(value), Math.ceil(value) + 1])])].filter(value => value >= min && Number.isSafeInteger(value)) :
+        [...new Set([min, ...(Number.isFinite(max) ? [max] : []), ...boundaries])].sort((a, b) => a - b);
       const checks = definition.domain.integer ? values : [...values, ...values.slice(1).map((value, index) => values[index] + (value - values[index]) / 2)];
       if (checks.some(value => !at(group, list, value)) || max === Infinity && !list.some(row => row.max_ratio === null)) error(list[0], "power_rule_group", "参照値の範囲を網羅していません");
     }

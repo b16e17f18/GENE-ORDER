@@ -123,9 +123,32 @@ const geneOrderBattle = (() => {
     const base=formProfile(fighter), visual=appearanceForm(fighter);
     return visual ? {...base, imageSrc:visual.imageSrc, battleImageSrc:visual.battleImageSrc, image:visual.image_id} : base;
   }
+  function resetMoveExecutionHistory(fighter) {
+    fighter.moveExecutionHistory = { lastSkillId: null, consecutive: 0 };
+  }
+
+  function prospectiveMoveUses(fighter, move, { continuation = false } = {}) {
+    if (!move?.skill_id) throw new Error("連続使用回数の参照には技が必要です。");
+    const history = fighter.moveExecutionHistory;
+    if (history?.lastSkillId !== move.skill_id || !(history.consecutive > 0)) return 1;
+    return continuation ? history.consecutive : Math.min(Number.MAX_SAFE_INTEGER, history.consecutive + 1);
+  }
+
+  function recordMoveExecution(fighter, move, options) {
+    if (move.skill_id === COMMON_MOVE_ID) { resetMoveExecutionHistory(fighter); return 0; }
+    const consecutive = prospectiveMoveUses(fighter, move, options);
+    fighter.moveExecutionHistory = { lastSkillId: move.skill_id, consecutive };
+    return consecutive;
+  }
+
+  function cloneBattleHistory(battle) {
+    return { switchedThisTurn: { ...battle.switchedThisTurn },
+      revealedFaints: Object.fromEntries(SIDES.map(side => [side, new Set(battle.revealedFaints?.[side] ?? [])])) };
+  }
+
   function cloneFighter(fighter) {
     return {...fighter, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat,entry])=>[stat,{...entry}])), stages:{...fighter.stages}, statuses:fighter.statuses.map(entry=>({...entry})),
-      passiveState:geneOrderPassives.copyState(fighter), formUses:new Map(fighter.formUses??[]),
+      passiveState:geneOrderPassives.copyState(fighter), moveExecutionHistory:{...fighter.moveExecutionHistory}, formUses:new Map(fighter.formUses??[]),
       timedEffects:new Map(fighter.timedEffects), defenses:new Map(fighter.defenses), nextElementPower:new Map(fighter.nextElementPower), moveUses:new Map(fighter.moveUses)};
   }
   function checkFormChange(fighter, side, events=[]) {
@@ -570,7 +593,7 @@ const geneOrderBattle = (() => {
     return geneOrderPowerRules.at(group, powerRules?.get(group) ?? [], value);
   }
 
-  function powerReferenceValue(group, attacker, defender, { speedFields = {} } = {}) {
+  function powerReferenceValue(group, attacker, defender, { speedFields = {}, battle, side, move, turn = battle?.turn ?? 1 } = {}) {
     const definition = geneOrderPowerRules.reference(group);
     if (!definition) throw new Error('未対応の威力ルール ' + group);
     const fighter = definition.subject === 'self' ? attacker : defender;
@@ -581,6 +604,19 @@ const geneOrderBattle = (() => {
       case 'energy': return fighter.energy;
       case 'positive': return STATS.reduce((sum, stat) => sum + Math.max(0, fighter.stages[stat] ?? 0), 0);
       case 'negative': return STATS.reduce((sum, stat) => sum + Math.max(0, -(fighter.stages[stat] ?? 0)), 0);
+      case 'consecutive': return prospectiveMoveUses(attacker, move, { continuation: attacker.pending?.moveId === move?.skill_id });
+      case 'battle_turn': return turn;
+      case 'entry_turn': return Math.max(1, turn - (fighter.enteredTurn ?? turn) + 1);
+      case 'fainted_count': {
+        if (!battle || !SIDES.includes(side)) throw new Error('戦闘不能数の参照には戦闘状態と陣営が必要です。');
+        const destination = definition.subject === 'self' ? side : opposingSide(side);
+        if (!battle?.teams?.[destination]) throw new Error('戦闘不能数の参照には戦闘状態が必要です。');
+        return battle.teams[destination].filter(member => member.fainted).length;
+      }
+      case 'switched': {
+        if (!battle || !SIDES.includes(side)) throw new Error('交代履歴の参照には戦闘状態と陣営が必要です。');
+        return Number(Boolean(battle.switchedThisTurn?.[opposingSide(side)]));
+      }
       case 'speed': {
         const own = statValue(attacker, 'speed', { opponent: defender, fieldMultiplier: speedFields.attacker });
         const other = statValue(defender, 'speed', { opponent: attacker, fieldMultiplier: speedFields.defender });
@@ -593,6 +629,11 @@ const geneOrderBattle = (() => {
   function powerReferenceValues(group, attacker, defender, context) {
     const definition = geneOrderPowerRules.reference(group), fighter = definition?.subject === 'self' ? attacker : defender;
     const knowledge = fighter.powerRuleKnowledge;
+    if (definition?.metric === 'fainted_count' && context.battle?.faintCountKnowledge) {
+      const destination = definition.subject === 'self' ? context.side : opposingSide(context.side);
+      const [min, max] = context.battle.faintCountKnowledge[destination];
+      return Array.from({ length: max - min + 1 }, (_, index) => min + index);
+    }
     if (knowledge && definition?.metric === 'hp_one') return 100 / fighter.maxHp >= knowledge.hpPercent[0] && 100 / fighter.maxHp <= knowledge.hpPercent[1] ? [0,1] : [0];
     if (knowledge && definition?.metric === 'energy') return Array.from({ length: knowledge.energy[1] - knowledge.energy[0] + 1 }, (_, i) => knowledge.energy[0] + i);
     if (knowledge && definition?.metric === 'hp_percent') {
@@ -865,6 +906,7 @@ const geneOrderBattle = (() => {
     if (target.fainted && move.category === "attack") return { damage: 0, reason: "no-target", hpCosts, priorityInfo, priority: priorityInfo.value };
     const result = calculateDamage(attacker, target, move, battle.effectiveness, {
       power: pending?.power, powerRules: battle.powerRules, battleEffects: battle.battleEffects,
+      battle, side, move,
       powerReferenceOverride: battle.powerReferenceOverride,
       sourceFields: [...fieldEffectsForSide(battle, side).values()],
       targetFields: fieldEffectsForSide(battle, other).values(), turn: battle.turn,
@@ -952,7 +994,7 @@ const geneOrderBattle = (() => {
     const projected = previewInstantMoveEffects(battle, side, move, result);
     if (!move.power_rule || move.power_rule === 'none' || battle.powerReferenceOverride != null || activeFighter(battle,side).pending) return projected;
     const attacker = activeFighter(battle,side), defender = activeFighter(battle,opposingSide(side));
-    const values = powerReferenceValues(move.power_rule, attacker, defender, { powerRules: battle.powerRules });
+    const values = powerReferenceValues(move.power_rule, attacker, defender, { powerRules: battle.powerRules, battle, side, move });
     if (values.length <= 1) return projected;
     const ordered = values.map(value=>({value,multiplier:powerRuleAt(move.power_rule,battle.powerRules,value).power_multiplier})).sort((a,b)=>a.multiplier-b.multiplier);
     const low=ordered[0],high=ordered.at(-1),opposite=attacker.powerRuleKnowledge?low:high;
@@ -1170,6 +1212,7 @@ const geneOrderBattle = (() => {
       changeStage(charging, effect.stat, effect.value, { source: charging });
     }
     geneOrderPassives.recordMoveUse(charging, start.priorityInfo, side, []);
+    recordMoveExecution(charging, move);
     team[index] = charging;
     return previewDamage({ ...battle, teams: { ...battle.teams, [side]: team } }, side, move);
   }
@@ -1473,6 +1516,8 @@ const geneOrderBattle = (() => {
     fighter.passive = passives.get(character.passive_id) ?? null;
     fighter.passiveEffects = fighter.passive?.effects ?? [];
     fighter.passiveState = { uses: new Map(), entryMoves: 0 };
+    resetMoveExecutionHistory(fighter);
+    fighter.enteredTurn = null;
     geneOrderPassives.recordLowestHp(fighter);
     resetStages(fighter);
     return fighter;
@@ -1500,9 +1545,10 @@ const geneOrderBattle = (() => {
     }
     const battle = {
       teams, startEvents,
+      switchedThisTurn: { player: false, enemy: false }, revealedFaints: { player: new Set(), enemy: new Set() },
       active: { player: 0, enemy: 0 }, fields: { player: new Map(), enemy: new Map(), shared: new Map() }, skills, effectiveness, effects, battleEffects, powerRules, random, turn: 1, winner: null, manualSwitches, onSwitch, captureFrame, pendingSwitch: null,
     };
-    for (const side of SIDES) applyEntryPassive(battle, side, startEvents);
+    for (const side of SIDES) { activeFighter(battle, side).enteredTurn = 1; applyEntryPassive(battle, side, startEvents); }
     return battle;
   }
 
@@ -1651,6 +1697,11 @@ const geneOrderBattle = (() => {
     if (stages) to.stages = stages;
     to.decoy = decoy;
     battle.active[side] = index;
+    resetMoveExecutionHistory(from);
+    resetMoveExecutionHistory(to);
+    to.enteredTurn = battle.turn + (replacement ? 1 : 0);
+    if (reason !== "replacement") (battle.switchedThisTurn ??= { player: false, enemy: false })[side] = true;
+    battle.revealedFaints?.[side]?.delete(index);
     to.passiveState.entryMoves = 0;
     geneOrderPassives.recordLowestHp(to);
     if (!from.fainted) for (const effect of geneOrderPassives.matching(from, "switch-out")) {
@@ -1675,7 +1726,7 @@ const geneOrderBattle = (() => {
     team[index] = clone(team[index]);
     const opponents = battle.teams[other].slice();
     opponents[battle.active[other]] = clone(activeFighter(battle, other));
-    const projected = { ...battle, onSwitch: null, pendingSwitch: null, active: { ...battle.active },
+    const projected = { ...battle, ...cloneBattleHistory(battle), onSwitch: null, pendingSwitch: null, active: { ...battle.active },
       teams: { [side]: team, [other]: opponents },
       fields: Object.fromEntries(Object.entries(battle.fields).map(([key, fields]) => [key, new Map(fields)])) };
     if (decoy) activeFighter(projected, side).decoy = decoy;
@@ -1721,6 +1772,7 @@ const geneOrderBattle = (() => {
     fighter.hp -= actualDamage;
     geneOrderPassives.recordLowestHp(fighter);
     fighter.fainted = fighter.hp === 0;
+    if (fighter.fainted) resetMoveExecutionHistory(fighter);
     if(actualDamage>0) checkFormChange(fighter,side,events);
     return actualDamage;
   }
@@ -1735,6 +1787,8 @@ const geneOrderBattle = (() => {
   }
 
   function recordFaint(battle, side, fighter, events) {
+    resetMoveExecutionHistory(fighter);
+    battle.revealedFaints?.[side]?.add(battle.teams[side].indexOf(fighter));
     clearTransform(fighter, events, side);
     fighter.dodgeUses = 0;
     fighter.statExchange = null;
@@ -1876,6 +1930,8 @@ const geneOrderBattle = (() => {
   function* runTurn(battle, actions, events) {
     for (const { side, action, actor, move, priority, priorityInfo } of actions) {
       if (battle.winner) break;
+      let executionRecorded = false;
+      try {
       if (actor.fainted) {
         events.push({ type: "skipped", side, actor: actor.base.name });
         continue;
@@ -1970,12 +2026,16 @@ const geneOrderBattle = (() => {
           events.push({ type: "move-failed", side, actor: actor.base.name, move: move.name });
           continue;
         }
+        recordMoveExecution(actor, move);
+        executionRecorded = true;
         actor.pending = { moveId: move.skill_id, power: result.power, definition: battle.battleEffects.get(chargeSlot(move, battle).id) };
         events.push({ type: "charge", side, actor: actor.base.name, characterId: actor.base.character_id, formId: actor.transform?.targetId, move: move.name, moveId: move.skill_id, priority, cost, power: result.power });
         applyMoveEffects(battle, side, actor, defender, move, 0, false, events, "charge");
         if (!actor.fainted) applyPassiveStages(actor, side, "after-use", events, { move });
         continue;
       }
+      recordMoveExecution(actor, move, { continuation: Boolean(pending) });
+      executionRecorded = true;
       actor.pending = null;
       if (["hit", "decoy", "absorbed", "reflected"].includes(result.reason)) {
         for (const effect of result.attackPassives) {
@@ -2059,6 +2119,11 @@ const geneOrderBattle = (() => {
         const index = yield* selectSwitch(battle, side, kind, action.switchIndex);
         switchFighter(battle, side, index, kind, events);
       }
+      } finally {
+        // Only accepted actions reach this iterator. Failed execution breaks the chain;
+        // rejected inputs and prediction calls must never consume execution history.
+        if (!executionRecorded) resetMoveExecutionHistory(actor);
+      }
     }
 
     if (!battle.winner) finishResiduals(battle, events);
@@ -2109,9 +2174,10 @@ const geneOrderBattle = (() => {
       for (const { side, replacement } of entries) applyEntryPassive(battle, side, events, replacement);
       battle.turn += 1;
     }
+    battle.switchedThisTurn = { player: false, enemy: false };
   }
 
-  return { powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
+  return { resetMoveExecutionHistory, prospectiveMoveUses, recordMoveExecution, powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
     isFieldKind, fieldDestination, fieldClearable, fieldPowerMultiplier, elementResistanceMultiplier, effectivePriority, priorityDetails, currentElements, attackElementChange, moveElements, moveHasElement, moveWeaknessMultiplier, sameElementBonusForMove, calculateDamage, effectivenessFor, previewDamage, previewRelease, previewSwitch, moveEffects, moveEffectsWithPassive, decoyValues, residualDamage,
     naturalRecovery, previewTurnEndRecovery, statusStatMultiplier, actionFailureChance, effectiveEnergyCharge, effectiveMoveCost,
     guardApplies, activeTimed, effectiveSpeed, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };

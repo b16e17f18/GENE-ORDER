@@ -58,8 +58,8 @@ const powerMove=(group,patch={})=>({...strike,cost:0,power_rule:group,...patch})
 function table(b,group,entries){b.powerRules=new Map(b.powerRules);b.powerRules.set(group,entries.map(([min,max,mult],i)=>({power_rule_id:group+'_'+i,power_rule_group:group,min_ratio:min,max_ratio:max,power_multiplier:mult})));}
 function trait(f,type,target,value,condition=''){const p=gp.normalize({passive_id:'fixture',name:'fixture',passive_type1:type,target_id1:target,value1:String(value),condition1:condition},elements,statusIds,types);assert.equal(p.status,'implemented');f.passive=p;f.passiveEffects=p.effects;}
 
-test('23 references and five-column sample rules validate with every old rule intact and no new skill assignments',()=>{
- assert.equal(rules.references.size,23);assert.equal(Object.keys(rows('power_rule')[0]).length,5);assert.equal(rules.issues(rows('power_rule'),{complete:true}).length,0);
+test('29 references and five-column sample rules validate with every old rule intact and no new skill assignments',()=>{
+ assert.equal(rules.references.size,29);assert.equal(Object.keys(rows('power_rule')[0]).length,5);assert.equal(rules.issues(rows('power_rule'),{complete:true}).length,0);
  for(const group of rules.references.keys()){assert.ok(rules.supported(group,powerRules.get(group)));if(!['bf_hp_exact_1','target_status','en_value','speed_advantage'].includes(group))assert.equal([...skills.values()].some(move=>move.power_rule===group),false);}
  assert.equal(powerRules.get('en_value').find(row=>row.min_ratio===7).power_multiplier,1.5);assert.equal(powerRules.get('bf_hp_exact_1').find(row=>row.min_ratio===1).power_multiplier,2.2857142857142856);
 });

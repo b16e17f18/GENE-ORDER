@@ -54,3 +54,15 @@ example_target_en_value_0,target_en_value,0,4,1
 example_target_en_value_1,target_en_value,4,,1.5
 example_target_speed_advantage_0,target_speed_advantage,0,100,1
 example_target_speed_advantage_1,target_speed_advantage,100,,1.5
+example_consecutive_uses_0,consecutive_uses,1,2,1
+example_consecutive_uses_1,consecutive_uses,2,,1.5
+example_battle_turn_0,battle_turn,1,2,1
+example_battle_turn_1,battle_turn,2,,1.5
+example_turns_since_entry_0,turns_since_entry,1,2,1
+example_turns_since_entry_1,turns_since_entry,2,,1.5
+example_self_fainted_count_0,self_fainted_count,0,1,1
+example_self_fainted_count_1,self_fainted_count,1,,1.5
+example_target_fainted_count_0,target_fainted_count,0,1,1
+example_target_fainted_count_1,target_fainted_count,1,,1.5
+example_target_switched_this_turn_0,target_switched_this_turn,0,0,1
+example_target_switched_this_turn_1,target_switched_this_turn,1,1,1.5
