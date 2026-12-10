@@ -275,13 +275,13 @@ const geneOrderBattle = (() => {
     return { actor: projected[0], defender: projected[1], stats, before: snapshot, after };
   }
 
-  function effectiveStat(fighter, stat, { opponent, fieldMultiplier = 1, ignoreExchange = false } = {}) {
+  function effectiveStat(fighter, stat, { opponent, fieldMultiplier = 1, ignoreExchange = false, ignoreStage = false, ignoreStatus = false } = {}) {
     if (!STATS.includes(stat)) throw new Error("無効な能力です。");
-    const stage = fighter.stages[stat];
+    const stage = ignoreStage ? 0 : fighter.stages[stat];
     const base = battleBase(fighter)[stat];
     const ranked = stage >= 0 ? base * (2 + stage) / 2 : base * 2 / (2 - stage);
     const passives = geneOrderPassives.statModifiers(fighter, stat, opponent);
-    const statusMultiplier = statusStatMultiplier(fighter, stat);
+    const statusMultiplier = ignoreStatus ? 1 : statusStatMultiplier(fighter, stat);
     const multiplier = passives.reduce((product, effect) => product * effect.value, 1) * statusMultiplier;
     // Keep existing rounding when no status or passive modifier is active.
     const adjusted = passives.length || statusMultiplier !== 1 ? ranked * multiplier : Math.max(1, Math.floor(ranked));
@@ -437,8 +437,10 @@ const geneOrderBattle = (() => {
     const revenge = activeDefense(defender, "revenge", modifiers.turn ?? 1);
     const attackSource = references.attackStatSource === "enemy" ? defender : attacker;
     const attackOpponent = references.attackStatSource === "enemy" ? attacker : defender;
-    const { value: attack, passives: attackPassives } = effectiveStat(attackSource, references.attackStat, { opponent: attackOpponent });
-    const { value: defense, passives: defensePassives } = effectiveStat(defender, references.defenseStat, { opponent: attacker });
+    const { value: attack, passives: attackPassives } = effectiveStat(attackSource, references.attackStat, {
+      opponent: attackOpponent, ignoreStage: references.ignore_attack_stage, ignoreStatus: references.ignore_attack_status });
+    const { value: defense, passives: defensePassives } = effectiveStat(defender, references.defenseStat, {
+      opponent: attacker, ignoreStage: references.ignore_defense_stage, ignoreStatus: references.ignore_defense_status });
     const guard = activeDefense(defender, "guard", modifiers.turn ?? 1);
     const cut = Math.max(guard?.definition.damage_cut ?? (defender.halfGuard ?? 0), absorb?.definition.damage_cut ?? 0);
     const damagePassives = geneOrderPassives.damageModifiers(defender, move, attacker);

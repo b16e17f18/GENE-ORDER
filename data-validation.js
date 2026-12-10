@@ -188,9 +188,17 @@ const geneOrderRecoveryEffects = (() => {
 const geneOrderDamageReferences = (() => {
   const stats = geneOrderInstantEffects.stats;
   const labels = { phy_atk: "PA（物理攻撃）", phy_def: "PD（物理防御）", sp_atk: "SA（特殊攻撃）", sp_def: "SD（特殊防御）", speed: "SP（素早さ）" };
-  const columns = ["attack_stat", "attack_stat_source", "defense_stat"];
+  const ignoreColumns = ["ignore_attack_stage", "ignore_defense_stage", "ignore_attack_status", "ignore_defense_status"];
+  const columns = ["attack_stat", "attack_stat_source", "defense_stat", ...ignoreColumns];
   const defaults = { physical: ["phy_atk", "phy_def"], special: ["sp_atk", "sp_def"] };
   const text = value => String(value ?? "").trim();
+  function flagValue(value) {
+    const raw = text(value);
+    if (!raw || /^false$/i.test(raw)) return false;
+    if (/^true$/i.test(raw)) return true;
+    return value; // Keep invalid input visible to the shared validator.
+  }
+  const normalizeFlags = move => Object.fromEntries(ignoreColumns.map(field => [field, flagValue(move[field])]));
   function issues(move) {
     const errors = [];
     for (const field of ["attack_stat", "defense_stat"]) {
@@ -199,6 +207,11 @@ const geneOrderDamageReferences = (() => {
     }
     const source = text(move.attack_stat_source);
     if (source && (!["self", "enemy"].includes(source) || move.category !== "attack" && source !== "self")) errors.push({ field: "attack_stat_source", value: source, message: "攻撃参照元はselfまたはenemyを指定してください。" });
+    for (const field of ignoreColumns) {
+      const value = flagValue(move[field]);
+      if (typeof value !== "boolean") errors.push({ field, value: move[field], message: "TRUE／FALSEまたは空欄を指定してください。" });
+      else if (value && move.category !== "attack") errors.push({ field, value: move[field], message: "補正無視は攻撃技に設定してください。" });
+    }
     return errors;
   }
   function resolve(move) {
@@ -206,9 +219,9 @@ const geneOrderDamageReferences = (() => {
     if (errors.length) throw new Error(errors.map(issue => issue.field + ": " + issue.value).join("、"));
     const pair = Object.hasOwn(defaults, move.attack_type) && defaults[move.attack_type];
     if (!pair) throw new Error("未対応の攻撃分類です。");
-    return { attackStat: text(move.attack_stat) || pair[0], attackStatSource: text(move.attack_stat_source) || "self", defenseStat: text(move.defense_stat) || pair[1] };
+    return { attackStat: text(move.attack_stat) || pair[0], attackStatSource: text(move.attack_stat_source) || "self", defenseStat: text(move.defense_stat) || pair[1], ...normalizeFlags(move) };
   }
-  return { stats, labels, columns, defaults, issues, resolve };
+  return { stats, labels, columns, ignoreColumns, normalizeFlags, defaults, issues, resolve };
 })();
 
 // Five-column power tables: a known reference ID, optionally followed by __custom_name.

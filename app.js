@@ -4459,6 +4459,7 @@ function normalizeSkill(raw, elementNames) {
     attack_stat: safeText(row.attack_stat),
     attack_stat_source: safeText(row.attack_stat_source, "self"),
     defense_stat: safeText(row.defense_stat),
+    ...geneOrderDamageReferences.normalizeFlags(row),
     hit_type: safeText(row.hit_type, "normal"),
     effect1: safeText(row.effect1, "none"),
     effect_target1: normalizeEffectTarget(row.effect_target1),

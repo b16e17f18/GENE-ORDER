@@ -1319,3 +1319,13 @@ for(const [field,value]of [['attack_stat_source','other'],['defense_stat','hp']]
 test('legacy skill CSV without optional reference columns loads with identical normalized skills',async()=>{
  const legacy=runtime({transforms:{'./data/skill.csv':text=>{const matrix=go.run('parseCsv')(text),keep=matrix[0].map((field,index)=>['attack_stat_source','defense_stat'].includes(field)?-1:index).filter(i=>i>=0),quote=value=>{value=String(value??'');return /[",\r\n]/.test(value)?'"'+value.replaceAll('"','""')+'"':value};return matrix.filter(row=>row.some(v=>v!=='')).map(row=>keep.map(i=>quote(row[i])).join(',')).join('\n')+'\n';}}});await legacy.boot();assert.equal(legacy.run('JSON.stringify([...state.skills])'),go.run('JSON.stringify([...state.skills])'));
 });
+
+function modifierTestCsv(text,patch){
+ const matrix=go.run('parseCsv')(text.replace(/^\uFEFF/,'')),headers=matrix[0];for(const field of Object.keys(patch))if(!headers.includes(field)){headers.push(field);for(const row of matrix.slice(1))row.push('');}const row=matrix.slice(1).find(row=>row[headers.indexOf('skill_id')]==='skill_033');assert.ok(row);for(const [field,value]of Object.entries(patch))row[headers.indexOf(field)]=value;const cell=value=>'"'+String(value??'').replaceAll('"','""')+'"';return headers.join(',')+'\n'+matrix.slice(1).filter(row=>row.some(v=>v!=='')).map(row=>row.map(cell).join(',')).join('\n');
+}
+for(const field of ['ignore_attack_stage','ignore_defense_stage','ignore_attack_status','ignore_defense_status'])test('invalid modifier flag '+field+' is diagnosed at CSV load and blocks execution',async()=>{
+ const invalid=runtime({transforms:{'./data/skill.csv':text=>modifierTestCsv(text,{[field]:'sometimes'})}});await invalid.boot();assert.ok(invalid.run('state.dataDiagnostics.some(d=>d.id==="skill_033"&&d.field==='+JSON.stringify(field)+')'));assert.match(invalid.run('geneOrderBattle.unsupportedMoveReason(state.skills.get("skill_033"),state)'),new RegExp(field));
+});
+test('legacy CSV without four ignore columns loads with the same normalized skills and FALSE defaults',async()=>{
+ const legacy=runtime({transforms:{'./data/skill.csv':text=>{const matrix=go.run('parseCsv')(text.replace(/^\uFEFF/,'')),headers=matrix[0],keep=headers.map((field,index)=>/^ignore_(attack|defense)_(stage|status)$/.test(field)?-1:index).filter(i=>i>=0),cell=value=>'"'+String(value??'').replaceAll('"','""')+'"';return keep.map(i=>headers[i]).join(',')+'\n'+matrix.slice(1).filter(row=>row.some(v=>v!=='')).map(row=>keep.map(i=>cell(row[i])).join(',')).join('\n');}}});await legacy.boot();assert.ok(legacy.run('state.skills.size')>0);assert.equal(legacy.run('JSON.stringify([...state.skills])'),go.run('JSON.stringify([...state.skills])'));
+});
