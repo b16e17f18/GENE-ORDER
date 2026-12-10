@@ -39,3 +39,4 @@ none_protect,無軽減,guard,none,50,4,TRUE,none_damage,guard_break,50,{turn}タ
 field_sanctuary,聖域,field_element_power,none,0,3,TRUE,none,none,0,,,light,1.3,,,,both,earth,1,TRUE
 field_abyss,深淵,field_element_power,none,0,3,TRUE,none,none,0,,,dark,1.3,,,,both,earth,1,TRUE
 field_spreading_fire,延焼,field_periodic_damage,percent_maxhp,10,3,TRUE,none,none,0,,,,,,,,enemy,,,TRUE
+field_reverse_speed,SP行動順序反転,field_reverse_speed,none,0,3,TRUE,none,none,0,{turn}ターンの間、同じ優先度ではSPが低い順に行動する！,,,,,,,both,,,TRUE

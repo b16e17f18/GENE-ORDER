@@ -1212,7 +1212,7 @@ const geneOrderAI = (() => {
       base: { ...publicBase, ...Object.fromEntries([...STATS, "regen_value"].map(k => [k, profile[k]])), skillIds: [...skillIds] },
       passiveEffects: [...fighter.transform.passiveEffects] };
     const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge"].map(k=>[k,fighter.form.base[k]]))}};
-    return { moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
+    return { lastExecutedSkillId:fighter.lastExecutedSkillId, moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
       stages: { ...fighter.stages }, pending: pending && { ...pending }, decoy: decoy && { ...decoy },
       statuses: fighter.statuses.map((status) => ({ ...status })), timedEffects: new Map(fighter.timedEffects),
       defenses: new Map(fighter.defenses), nextElementPower: new Map(fighter.nextElementPower), bind: null, passiveEffects,
@@ -1300,7 +1300,7 @@ const geneOrderAI = (() => {
       + fighter.hp / fighter.maxHp * config.SWITCH_HP_RATIO_WEIGHT + fighter.energy * config.EN_WEIGHT / 4
       + go.evasionRate(fighter, board.turn) / 100 * config.FIELD_VALUE + rankValue + revive
       - residual * config.SWITCH_THREAT_WEIGHT + recovery * config.HEAL_BASE_WEIGHT + (fighter.decoy?.hp ?? 0) * config.DECOY_WEIGHT
-      + (speed > otherSpeed ? config.FIELD_VALUE : 0);
+      + (go.compareActionOrder(board,{priority:0,speed},{priority:0,speed:otherSpeed}) > 0 ? config.FIELD_VALUE : 0);
     return { best, incoming, danger, score, speed, otherSpeed,
       attacks: new Map(outgoing.map(({ move, preview }) => [move.skill_id, preview])) };
   }
@@ -1308,8 +1308,10 @@ const geneOrderAI = (() => {
   function moveRisk(context, move) {
     const { actor, target, position, config, board } = context;
     const ownPriority = geneOrderBattle.effectivePriority(board, context.side, move);
-    const sooner = (priority) => ownPriority > priority ? 0 : ownPriority < priority ? 1 :
-      position.speed > position.otherSpeed ? 0 : position.speed < position.otherSpeed ? 1 : 0.5;
+    const sooner = (priority) => {
+      const difference = geneOrderBattle.compareActionOrder(board,{priority:ownPriority,speed:position.speed},{priority,speed:position.otherSpeed});
+      return difference > 0 ? 0 : difference < 0 ? 1 : 0.5;
+    };
     const known = position.incoming.map(({ move: incoming, preview }) =>
       sooner(geneOrderBattle.effectivePriority(board, otherSide(context.side), incoming)) * preview.executionChance * (preview.targetHp === 0 ? 1 : fraction(preview.actualDamage / actor.hp) * config.SUPPORT_RISK));
     const unknown = board.opponentMovesComplete || target.pending ? 0 : sooner(0) * fraction(position.danger / actor.hp);
@@ -1444,6 +1446,15 @@ const geneOrderAI = (() => {
         const projected = { ...stageBoard, teams };
         value = matchup(projected, side, config).score - matchup(stageBoard, side, config).score;
         stageBoard = projected;
+      } else if (geneOrderSkillSeals.spec(effect)) {
+        const destinationSide = self ? side : other, current = go.cloneFighter(go.activeFighter(stageBoard, destinationSide));
+        if (self && move.skill_id !== COMMON_DODGE) go.recordMoveExecution(current, move);
+        const projection = go.previewSkillSeal(current, effect, board.turn);
+        if (projection) {
+          const next = projectStages(destinationSide, projection.fighter);
+          value = matchup(next, side, config).score - matchup(stageBoard, side, config).score;
+          stageBoard = next;
+        }
       } else if (kind === "status-prevention" || kind === "stage-protection") {
         const destinationSide = self ? side : other, current = go.activeFighter(stageBoard, destinationSide);
         const projection = go.previewProtectionEffect(current, effect, board.turn);
@@ -1541,9 +1552,18 @@ const geneOrderAI = (() => {
           const shared = new Map([...board.fields.shared].filter(([, entry]) => !go.fieldClearable(entry.definition)));
           const projected = { ...board, fields: { ...board.fields, shared } };
           value += fieldAttackGain(board, side, projected, true) - fieldAttackGain(board, other, projected, true);
+          value += speedOrderValue(projected, side, config) - speedOrderValue(board, side, config);
         }
+      } else if (kind === 'field-reverse-speed') {
+        const projected = {...board,fields:{...board.fields,shared:new Map(board.fields.shared)}};
+        go.installField(projected,side,effect,[]);
+        value = speedOrderValue(projected,side,config) - speedOrderValue(board,side,config);
       } else if (kind === "field-speed" && !already(board.fields[side], id)) {
-        value = (position.speed <= position.otherSpeed ? config.FIELD_VALUE : config.FIELD_VALUE / 3) * effect.damage_value * (self ? 1 : -1);
+        if (go.reverseSpeedActive(board)) {
+          const projected={...board,fields:{...board.fields,[self?side:other]:new Map(board.fields[self?side:other])}};
+          go.installField(projected,side,effect,[]);
+          value = speedOrderValue(projected,side,config) - speedOrderValue(board,side,config);
+        } else value = (position.speed <= position.otherSpeed ? config.FIELD_VALUE : config.FIELD_VALUE / 3) * effect.damage_value * (self ? 1 : -1);
       } else if (["clear-buff", "stage-clear", "status-cure", "set-en"].includes(kind)) {
         const destinationSide = self ? side : other;
         let current = go.activeFighter(stageBoard, destinationSide);
@@ -1595,6 +1615,12 @@ const geneOrderAI = (() => {
     }).sort((a, b) => b.score - a.score);
   }
 
+  function speedOrderValue(board, side, config) {
+    const go=geneOrderBattle,other=otherSide(side),difference=go.compareActionOrder(board,
+      {priority:0,speed:go.effectiveSpeed(board,side)},{priority:0,speed:go.effectiveSpeed(board,other)});
+    return Math.sign(difference)*config.FIELD_VALUE;
+  }
+
   function elementChangeDefense(context, move, result) {
     if (result.transformation?.success || !result.elementChange || result.executionChance === 0 || result.reason === "charging") return [];
     const { board, side, actor, position } = context, go = geneOrderBattle;
@@ -1604,7 +1630,8 @@ const geneOrderAI = (() => {
     const own = go.effectivePriority(board, side, move);
     return position.incoming.map(({ move: incoming, preview }) => {
       const enemy = go.effectivePriority(board, otherSide(side), incoming);
-      const before = own > enemy ? 1 : own < enemy ? 0 : position.speed > position.otherSpeed ? 1 : position.speed < position.otherSpeed ? 0 : 0.5;
+      const difference = go.compareActionOrder(board,{priority:own,speed:position.speed},{priority:enemy,speed:position.otherSpeed});
+      const before = difference > 0 ? 1 : difference < 0 ? 0 : 0.5;
       return { moveId: incoming.skill_id, before: preview.actualDamage,
         after: go.previewDamage(projected, otherSide(side), incoming).actualDamage, weight: before * result.executionChance };
     });

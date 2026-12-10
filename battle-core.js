@@ -138,6 +138,8 @@ const geneOrderBattle = (() => {
     if (move.skill_id === COMMON_MOVE_ID) { resetMoveExecutionHistory(fighter); return 0; }
     const consecutive = prospectiveMoveUses(fighter, move, options);
     fighter.moveExecutionHistory = { lastSkillId: move.skill_id, consecutive };
+    // Unlike the consecutive chain, a fixed-seal target survives failed actions and dodge.
+    fighter.lastExecutedSkillId = move.skill_id;
     return consecutive;
   }
 
@@ -385,7 +387,7 @@ const geneOrderBattle = (() => {
     return applyResistance(effectivenessFor(element, fighter, chart), resistanceEffect(element, fighter.timedEffects?.values(), turn));
   }
 
-  const isFieldKind = kind => ["field-speed", "field-guard", "field-element-power", "field-periodic-damage"].includes(kind);
+  const isFieldKind = kind => ["field-speed", "field-guard", "field-element-power", "field-periodic-damage", "field-reverse-speed"].includes(kind);
   const fieldDestination = definition => definition.field_target || "self";
   const fieldClearable = definition => ![false, "FALSE", "false"].includes(definition.field_clearable);
 
@@ -538,6 +540,7 @@ const geneOrderBattle = (() => {
     if (geneOrderInstantEffects.groups.has(effect.effect_group)) return geneOrderInstantEffects.spec(effect, MAX_ENERGY)?.kind ?? null;
     if (geneOrderProtectionEffects.groups.has(effect.effect_group)) return geneOrderProtectionEffects.spec(effect)?.kind ?? null;
     if (geneOrderRecoveryEffects.groups.has(effect.effect_group)) return geneOrderRecoveryEffects.spec(effect)?.kind ?? null;
+    if (geneOrderSkillSeals.groups.has(effect.effect_group)) return geneOrderSkillSeals.spec(effect)?.kind ?? null;
     if (effect.effect_group === "recoil" && effect.damage_type === "actual_damage_percent" && value > 0) return "recoil";
     if (effect.effect_group === "en_drain" && effect.target_stat === "en" && effect.damage_type === "none" && Number.isSafeInteger(value) && value >= 0) return "en-drain";
     if (effect.effect_group === "en_charge_modifier" && effect.target_stat === "cost_charge" && lasting &&
@@ -564,6 +567,7 @@ const geneOrderBattle = (() => {
   function battleEffectKind(effect) {
     if (!effect || Number(effect.turn) < 1) return null;
     if (effect.field_target && !["self", "enemy", "both"].includes(effect.field_target)) return null;
+    if (effect.battle_effect_group === geneOrderReverseSpeedField.group) return geneOrderReverseSpeedField.valid(effect) ? 'field-reverse-speed' : null;
     if (effect.battle_effect_group === "field_element_power" && effect.element && Number(effect.modifier) > 0 &&
       Number.isFinite(Number(effect.modifier)) && effect.breakthrough_element && Number.isFinite(Number(effect.breakthrough_multiplier)) &&
       Number(effect.breakthrough_multiplier) >= 0) return "field-element-power";
@@ -738,6 +742,10 @@ const geneOrderBattle = (() => {
         if (kind === "self-damage" && target !== "self") issues.push("割合自傷の対象はselfです。");
         for (const issue of geneOrderRecoveryEffects.issues(definition, [...(data.effects?.values() ?? [])])) issues.push(issue.message);
       }
+      if (table === 'effects' && geneOrderSkillSeals.groups.has(definition?.effect_group)) {
+        if (!['self','enemy'].includes(target)) issues.push('技封印の対象はselfまたはenemyです。');
+        for (const issue of geneOrderSkillSeals.issues(definition)) issues.push(issue.message);
+      }
       if (kind === "stat-exchange" && (move.category !== "status" || !["self", "enemy"].includes(target))) issues.push("能力交換はselfまたはenemy対象の変化技のみ");
       if (kind === "bind-damage" && target !== "enemy") issues.push("締め付けの対象は相手のみ");
     }
@@ -796,6 +804,37 @@ const geneOrderBattle = (() => {
     const replaced = projected.timedEffects.has(definition.effect_id);
     const timed = setTimedEffect(projected.timedEffects, definition, turn);
     return { fighter: projected, replaced, timed };
+  }
+
+  function skillSeals(fighter, turn) {
+    return [...(fighter.timedEffects?.values() ?? [])].filter(entry =>
+      geneOrderSkillSeals.spec(entry.definition) && activeTimed(entry, turn));
+  }
+
+  function previewSkillSeal(fighter, definition, turn) {
+    const spec = geneOrderSkillSeals.spec(definition);
+    if (!spec || (spec.kind === 'skill-seal' && (!fighter.lastExecutedSkillId || fighter.lastExecutedSkillId === COMMON_MOVE_ID))) return null;
+    const projected = {...fighter, timedEffects:new Map(fighter.timedEffects)};
+    const replaced = projected.timedEffects.has(definition.effect_id), timed = setTimedEffect(projected.timedEffects, definition, turn);
+    if (spec.kind === 'skill-seal') timed.sealedSkillId = fighter.lastExecutedSkillId;
+    return {fighter:projected,replaced,timed};
+  }
+
+  function moveRestriction(battle, side, move) {
+    const fighter = activeFighter(battle, side);
+    if (move.skill_id !== COMMON_MOVE_ID) for (const entry of skillSeals(fighter, battle.turn)) {
+      const spec = geneOrderSkillSeals.spec(entry.definition);
+      let blocked;
+      if (spec.kind === 'skill-category-seal') blocked = spec.category === 'status' ? move.category === 'status'
+        : move.category === 'attack' && (spec.category === 'attack' || spec.category === move.attack_type);
+      // A charged release continues the same execution, rather than repeating a move.
+      else if (spec.kind === 'skill-repeat-seal') blocked = fighter.pending?.moveId !== move.skill_id &&
+        fighter.moveExecutionHistory?.lastSkillId === move.skill_id && fighter.moveExecutionHistory.consecutive > 0;
+      else blocked = entry.sealedSkillId === move.skill_id;
+      if (blocked) return {effect:entry,reason:entry.definition.name+'により「'+move.name+'」は使えません。'};
+    }
+    const passive = geneOrderPassives.healBlock(fighter, activeFighter(battle, opposingSide(side)), move, battle.effects);
+    return passive ? {passive,reason:passive.passive_name+'により回復技は使えません。'} : null;
   }
 
   function fieldEffectsForSide(battle, side) {
@@ -880,6 +919,17 @@ const geneOrderBattle = (() => {
 
   function effectiveSpeed(battle, side) {
     return speedDetails(battle, side).value;
+  }
+
+  function reverseSpeedActive(battle) {
+    return [...(battle.fields.shared?.values() ?? [])].some(entry =>
+      activeTimed(entry,battle.turn) && battleEffectKind(entry.definition) === 'field-reverse-speed');
+  }
+
+  // Positive means the first action comes first. Preserve priorities and the existing tie draw.
+  function compareActionOrder(battle, first, second) {
+    if (first.priority !== second.priority) return first.priority - second.priority;
+    return (first.speed - second.speed) * (reverseSpeedActive(battle) ? -1 : 1);
   }
 
   function evasionRate(fighter, turn) {
@@ -1018,7 +1068,7 @@ const geneOrderBattle = (() => {
     const actor = activeFighter(battle, side), defender = activeFighter(battle, opposingSide(side));
     const slots = moveEffectsWithPassive(actor, move);
     if (!slots.some(slot => slot.table === "effects" && (geneOrderInstantEffects.groups.has(battle.effects.get(slot.id)?.effect_group) ||
-      geneOrderProtectionEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group))) &&
+      geneOrderProtectionEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderSkillSeals.groups.has(battle.effects.get(slot.id)?.effect_group))) &&
       ![actor, defender].some(fighter => protectionEffects(fighter, battle.turn).length)) return result;
     const actorAfter = cloneFighter(result.actorAfter ?? actor), targetAfter = cloneFighter(result.targetAfter ?? defender);
     actorAfter.hp = result.actorHp; targetAfter.hp = result.targetHp;
@@ -1049,6 +1099,11 @@ const geneOrderBattle = (() => {
         recipient.timedEffects = previewProtectionEffect(recipient, definition, battle.turn).fighter.timedEffects;
       }
       if (slot.chance >= 100 && kind === "hp-recovery-modifier") recipient.timedEffects = previewRecoveryModifier(recipient, definition, battle.turn).fighter.timedEffects;
+      if (slot.chance >= 100 && geneOrderSkillSeals.spec(definition)) {
+        if (self) { recipient.lastExecutedSkillId = move.skill_id; recipient.moveExecutionHistory = {lastSkillId:move.skill_id,consecutive:prospectiveMoveUses(actor,move,{continuation:!!actor.pending})}; }
+        const projection = previewSkillSeal(recipient, definition, battle.turn);
+        if (projection) recipient.timedEffects = projection.fighter.timedEffects;
+      }
       if (slot.chance >= 100 && kind === "status-transfer") transferStatuses(actorAfter, targetAfter, definition, { side });
       // Preserve slot order when an old effect precedes/follows an immediate effect.
       if (slot.chance >= 100) {
@@ -1373,6 +1428,12 @@ const geneOrderBattle = (() => {
         events.push({ ...event, type: "bind", turns: effect.turn });
       } else if (kind === "status-damage" || kind === "status") {
         applyStatus(recipient, effect, event, events);
+      } else if (geneOrderSkillSeals.spec(effect)) {
+        const projection = previewSkillSeal(recipient, effect, battle.turn);
+        if (projection) {
+          recipient.timedEffects = projection.fighter.timedEffects;
+          events.push({...event,type:'skill-seal-applied',name:effect.name,turns:effect.turn,replaced:projection.replaced});
+        } else events.push({...event,type:'skill-seal-failed',name:effect.name});
       } else if (kind === "status-prevention" || kind === "stage-protection") {
         const projection = previewProtectionEffect(recipient, effect, battle.turn);
         recipient.timedEffects = projection.fighter.timedEffects;
@@ -1519,7 +1580,7 @@ const geneOrderBattle = (() => {
       throw new Error("戦闘個体のEN回復量が無効です。");
     }
     const fighter = { base: { ...character, skillIds: [...(character.skillIds ?? [])] }, hp: character.hp, maxHp: character.hp, energy: START_ENERGY, fainted: false, dodgeActive: false, halfGuard: 0,
-      statuses: [], timedEffects: new Map(), defenses: new Map(), nextElementPower: new Map(), bind: null, pending: null, tookDirectDamage: false, decoy: null, moveUses: new Map() };
+      statuses: [], timedEffects: new Map(), defenses: new Map(), nextElementPower: new Map(), bind: null, pending: null, lastExecutedSkillId:null, tookDirectDamage: false, decoy: null, moveUses: new Map() };
     fighter.formDefs = [...(forms?.values() ?? character.forms ?? [])].filter(row=>row.character_id===character.character_id).map(row=>row.overrides?row:geneOrderFormData.normalize(row));
     fighter.formUses = new Map();
     fighter.passive = passives.get(character.passive_id) ?? null;
@@ -1584,8 +1645,8 @@ const geneOrderBattle = (() => {
     if ((move.category === "attack" && (!Number.isFinite(move.power) || move.power <= 0)) || !Number.isInteger(move.priority)) {
       return "技の威力または優先度が無効です。";
     }
-    const healBlock = geneOrderPassives.healBlock(fighter, activeFighter(battle, opposingSide(side)), move, battle.effects);
-    if (healBlock) return healBlock.passive_name + "により回復技は使えません。";
+    const restriction = moveRestriction(battle, side, move);
+    if (restriction) return restriction.reason;
     if (fighter.energy < effectiveMoveCost(fighter, move, battle.turn)) return "ENが不足しています。";
     const effect = specialSwitchEffect(move, battle);
     if (!effect) return "";
@@ -1693,6 +1754,7 @@ const geneOrderBattle = (() => {
     from.currentElements = null;
     to.currentElements = null;
     from.timedEffects.clear();
+    from.lastExecutedSkillId = null;
     from.defenses.clear();
     from.nextElementPower.clear();
     from.dodgeUses = 0;
@@ -1771,7 +1833,7 @@ const geneOrderBattle = (() => {
       return { side, action, actor, move, priority, priorityInfo, speed: speed.value, speedPassives: speed.passives };
     });
     const [first, second] = actions;
-    const difference = first.priority === second.priority ? first.speed - second.speed : first.priority - second.priority;
+    const difference = compareActionOrder(battle, first, second);
     if (difference < 0 || (difference === 0 && battle.random() >= 0.5)) actions.reverse();
     return actions;
   }
@@ -1797,6 +1859,8 @@ const geneOrderBattle = (() => {
 
   function recordFaint(battle, side, fighter, events) {
     resetMoveExecutionHistory(fighter);
+    fighter.lastExecutedSkillId = null;
+    for (const [id,entry] of fighter.timedEffects) if (geneOrderSkillSeals.spec(entry.definition)) fighter.timedEffects.delete(id);
     battle.revealedFaints?.[side]?.add(battle.teams[side].indexOf(fighter));
     clearTransform(fighter, events, side);
     fighter.dodgeUses = 0;
@@ -1963,10 +2027,11 @@ const geneOrderBattle = (() => {
         continue;
       }
       const blocker = activeFighter(battle, other);
-      const healingBlock = geneOrderPassives.healBlock(actor, blocker, move, battle.effects);
-      if (healingBlock) {
-        geneOrderPassives.activate(blocker, other, healingBlock, events);
-        events.push({ type: "heal-blocked", side, actor: actor.base.name, move: move.name });
+      const restriction = moveRestriction(battle, side, move);
+      if (restriction) {
+        if (restriction.passive) geneOrderPassives.activate(blocker, other, restriction.passive, events);
+        events.push({ type: restriction.passive ? 'heal-blocked' : 'skill-sealed', side, actor: actor.base.name, move: move.name,
+          name:restriction.effect?.definition.name });
         continue;
       }
       const cost = effectiveMoveCost(actor, move, battle.turn);
@@ -2190,10 +2255,10 @@ const geneOrderBattle = (() => {
     battle.switchedThisTurn = { player: false, enemy: false };
   }
 
-  return { resetMoveExecutionHistory, prospectiveMoveUses, recordMoveExecution, powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
+  return { skillSeals, previewSkillSeal, moveRestriction, resetMoveExecutionHistory, prospectiveMoveUses, recordMoveExecution, powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
     isFieldKind, fieldDestination, fieldClearable, fieldPowerMultiplier, elementResistanceMultiplier, effectivePriority, priorityDetails, currentElements, attackElementChange, moveElements, moveHasElement, moveWeaknessMultiplier, sameElementBonusForMove, calculateDamage, effectivenessFor, previewDamage, previewRelease, previewSwitch, moveEffects, moveEffectsWithPassive, decoyValues, residualDamage,
     naturalRecovery, previewTurnEndRecovery, statusStatMultiplier, actionFailureChance, effectiveEnergyCharge, effectiveMoveCost,
-    guardApplies, activeTimed, effectiveSpeed, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };
+    guardApplies, activeTimed, effectiveSpeed, reverseSpeedActive, compareActionOrder, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };
 })();
 
 // Pure battle calculation and battle-state helpers shared by app.js.

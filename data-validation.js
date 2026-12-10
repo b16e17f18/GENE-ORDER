@@ -184,6 +184,37 @@ const geneOrderRecoveryEffects = (() => {
   return { groups, spec, issues };
 })();
 
+// Shared-field contract; speed values and damage calculations never change.
+const geneOrderReverseSpeedField = {
+  group:'field_reverse_speed',
+  valid(row) {
+    return row?.battle_effect_group === this.group && row.field_target === 'both' &&
+      row.damage_type === 'none' && String(row.damage_value ?? '').trim() !== '' && Number(row.damage_value) === 0 &&
+      Number.isSafeInteger(Number(row.turn)) && Number(row.turn) > 0 &&
+      Number.isSafeInteger(Number(row.start_delay ?? 0)) && Number(row.start_delay ?? 0) >= 0;
+  },
+  issues(row) {
+    return row.battle_effect_group === this.group && !this.valid(row)
+      ? [{field:'battle_effect_group',message:'SP順序反転はfield_target=both、damage_type=none、damage_value=0、turnに1以上、start_delayに0以上の整数を指定してください。'}] : [];
+  },
+};
+
+// Individual move restrictions reuse the existing effect columns and timed-effect lifecycle.
+const geneOrderSkillSeals = (() => {
+  const groups = new Set(['skill_category_seal', 'skill_repeat_seal', 'skill_seal']);
+  const categories = new Map([['physical','物理攻撃技'],['special','特殊攻撃技'],['status','変化技'],['attack','攻撃技全般']]);
+  function spec(row) {
+    if (!row || !groups.has(row.effect_group) || row.damage_type !== 'none' ||
+      String(row.damage_value ?? '').trim() === '' || Number(row.damage_value) !== 0 ||
+      !Number.isSafeInteger(Number(row.turn)) || Number(row.turn) <= 0 || Number(row.start_delay ?? 0) !== 0) return null;
+    if (row.effect_group === 'skill_category_seal') return categories.has(row.target_stat) ? {kind:'skill-category-seal', category:row.target_stat}:null;
+    return row.target_stat === 'last_used' ? {kind:row.effect_group === 'skill_repeat_seal'?'skill-repeat-seal':'skill-seal'}:null;
+  }
+  const issues = row => groups.has(row.effect_group) && !spec(row)
+    ? [{field:'effect_group',message:'技封印はdamage_type=none、damage_value=0、turnは1以上、start_delay=0。対象は分類IDまたはlast_usedを指定してください。'}] : [];
+  return {groups,categories,spec,issues};
+})();
+
 // Optional skill columns share defaults and validation between combat, CSV and GOE.
 const geneOrderDamageReferences = (() => {
   const stats = geneOrderInstantEffects.stats;
@@ -565,6 +596,9 @@ function validateGeneOrderData(tables, imageExists) {
       if (table === "effects") for (const issue of geneOrderRecoveryEffects.issues(row, tables.effects)) {
         add("効果未対応", table, id, issue.field, issue.message);
       }
+      if (table === "effects") for (const issue of geneOrderSkillSeals.issues(row)) {
+        add("効果未対応", table, id, issue.field, issue.message);
+      }
       if (table === "effects" && !geneOrderBattle.effectKind(row)) {
         add("効果未対応", table, id, "damage_type", row.damage_type);
       }
@@ -575,6 +609,9 @@ function validateGeneOrderData(tables, imageExists) {
       if (table === "battleEffects" && geneOrderBattle.isFieldKind(geneOrderBattle.battleEffectKind(row))) {
         if (row.field_target && !["self", "enemy", "both"].includes(row.field_target)) add("参照不一致", table, id, "field_target", row.field_target);
         if (String(row.field_clearable ?? "").trim() && !/^(true|false)$/i.test(row.field_clearable)) add("参照不一致", table, id, "field_clearable", row.field_clearable);
+      }
+      if (table === 'battleEffects') for (const issue of geneOrderReverseSpeedField.issues(row)) {
+        add('効果未対応',table,id,issue.field,issue.message);
       }
       if (table === "battleEffects" && row.battle_effect_group === "field_element_power") masterReference(table, id, row, "breakthrough_element", elements, true);
       if (table === "battleEffects" && ["next_element_power", "field_element_power"].includes(row.battle_effect_group)) {

@@ -439,6 +439,7 @@ const geneOrderPassives = (() => {
   ]);
   function isFieldDefinition(d) {
     if (!d || !(Number(d.turn) > 0) || (d.field_target && !["self", "enemy", "both"].includes(d.field_target))) return false;
+    if (d.battle_effect_group === geneOrderReverseSpeedField.group) return geneOrderReverseSpeedField.valid(d);
     return ["field_speed", "field_element_power", "field_periodic_damage"].includes(d.battle_effect_group) ||
       (d.battle_effect_group === "guard" && d.battle_effect_id !== "bf_half_guard" &&
         d.guard_type?.endsWith("_damage") && Number(d.damage_cut) > 0 && Number(d.damage_cut) <= 100);
