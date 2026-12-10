@@ -53,7 +53,7 @@ test('new definitions and formal assignments load without mutating individual pa
  const loadedTypes=gp.readTypes(rows('passive_type'));
  const loadedPassives=passiveRows.filter(r=>r.name).map(r=>gp.normalize(r,elements,statusIds,loadedTypes));
  const loadedSkills=skillRows.filter(r=>r.name).map(r=>get('normalizeSkill')(r,elements));
- assert.equal(types.types.size,40);assert.deepEqual([...loadedTypes.issues],[]);assert.equal(go.effectKind(invertEffect),'stage-invert');assert.equal(loadedTypes.types.get('stat_stage_change_invert').handler,'stat_stage_change_invert');
+ assert.equal(types.types.size,41);assert.deepEqual([...loadedTypes.issues],[]);assert.equal(go.effectKind(invertEffect),'stage-invert');assert.equal(loadedTypes.types.get('stat_stage_change_invert').handler,'stat_stage_change_invert');
  assert.equal(snap([passiveRows,skillRows]),before);
  for(const row of passiveRows.filter(r=>[1,2,3].some(n=>r['passive_type'+n]==='stat_stage_change_invert'))){assert.equal(loadedPassives.find(p=>p.passive_id===row.passive_id).status,'implemented');}
  const assigned=loadedSkills.filter(m=>go.moveEffects(m).some(e=>e.id==='stat_stage_invert'));assert.ok(assigned.length>0);

@@ -427,8 +427,13 @@ const geneOrderBattle = (() => {
     const powerPassives = modifiers.power == null
       ? geneOrderPassives.matching(attacker, "power", (effect) => moveHasElement(move, effect.element)) : [];
     const power = modifiers.power ?? resolvePower(move, attacker, defender, modifiers, effects, powerPassives);
+    const absorption = !defender.fainted && geneOrderPassives.first(defender, "element-absorb",
+      effect => geneOrderPassives.attackElementMatches(effect, move));
+    if (absorption) return { damage: 0, decoyDamage: 0, power, reason: "absorbed", absorption, powerPassives,
+      attackPassives: [], defensePassives: [], damagePassives: [],
+      heal: hpRecoveryAmount(defender, Math.floor(defender.maxHp * absorption.value), { turn: modifiers.turn ?? 1 }) };
     const immunity = geneOrderPassives.first(defender, "element-immunity",
-      (effect) => moveHasElement(move, effect.element) && effect.value > 0);
+      effect => geneOrderPassives.attackElementMatches(effect, move) && effect.value > 0);
     if (immunity) return { damage: 0, decoyDamage: 0, power, reason: "passive-immune", powerPassives, immunity };
     const pierce = move.hit_type === "guard_break"
       ? effects.find((effect) => battleEffectKind(effect) === "position")?.modifier ?? GUARD_BREAK_REMAINING_CUT : 1;
@@ -2056,6 +2061,7 @@ const geneOrderBattle = (() => {
         }
       }
       if (result.immunity) geneOrderPassives.activate(defender, other, result.immunity, events);
+      if (result.absorption) geneOrderPassives.activate(defender, other, result.absorption, events);
       if (result.survival) geneOrderPassives.activate(defender, other, result.survival, events);
       const attackTransformSlot = move.category === "attack" ? transformSlot(actor, move, battle) : null;
       const transformTarget = attackTransformSlot ? { ...defender, stages: { ...defender.stages }, currentElements: currentElements(defender) } : null;

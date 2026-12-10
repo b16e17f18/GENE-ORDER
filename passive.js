@@ -454,7 +454,9 @@ const geneOrderPassives = (() => {
       isFieldDefinition(fields?.get(id)) ? { fieldId: id } : null, targetKind: "field", conditionKind: "empty",
       condition: raw => raw === "" ? {} : null }],
     ["starting_en", { phase: "battle-start", target: (id) => ["en", "none"].includes(id) ? {} : null, targetKind: "energy" }],
-    ["element_immunity", { phase: "element-immunity", target: elementalTarget, targetKind: "element" }],
+    ["element_immunity", { phase: "element-immunity", target: immunityTarget, targetKind: "element" }],
+    ["element_absorb", { phase: "element-absorb", target: strictElementalTarget, targetKind: "element",
+      conditionKind: "empty", condition: raw => raw === "" ? {} : null }],
     ["element_damage_multiplier", { phase: "incoming-damage", target: elementalTarget, targetKind: "element" }],
     ["element_power_multiplier", { phase: "power", target: elementalTarget, targetKind: "element" }],
     ["on_attack_element_change", { phase: "after-attack", target: literalTarget("used_element"), targetKind: "used_element" }],
@@ -556,6 +558,25 @@ const geneOrderPassives = (() => {
   function elementalTarget(id, elements) {
     const canonical = element(id, elements);
     return canonical ? { element: canonical } : null;
+  }
+
+  function strictElementalTarget(id, elements) {
+    const target = elementalTarget(id, elements);
+    return target && /^[a-z][a-z0-9_]*$/.test(target.element) ? target : null;
+  }
+
+  function immunityTarget(id, elements) {
+    if (!id.startsWith("except:")) return elementalTarget(id, elements);
+    const parts = id.slice("except:".length).split("|").map(part => part.trim());
+    const targets = parts.map(part => strictElementalTarget(part, elements)?.element);
+    return targets.every(Boolean) && new Set(targets).size === targets.length ? { exceptElements: targets } : null;
+  }
+
+  // A matching component blocks the whole move, as with the original immunity.
+  function attackElementMatches(effect, move) {
+    if (move?.category !== "attack") return false;
+    const elements = geneOrderBattle.moveElements(move);
+    return effect.exceptElements ? elements.some(element => !effect.exceptElements.includes(element)) : elements.includes(effect.element);
   }
 
   function statCondition(raw) {
@@ -776,5 +797,5 @@ const geneOrderPassives = (() => {
       slot: effect.slot, text: title + (message ? "：" + message : "が発動"), ...details });
   }
 
-  return { isFieldDefinition, readTypes, normalize, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, statCondition, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
+  return { isFieldDefinition, attackElementMatches, readTypes, normalize, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, statCondition, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
 })();

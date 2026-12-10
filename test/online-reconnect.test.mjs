@@ -31,6 +31,19 @@ const submit=(c,x,revision,action=dodge)=>c.send('action',{...x.meta(),revision,
 const receive=(c,type)=>c.next(p=>p.type===type);
 function privateSafe(packet){const text=JSON.stringify(packet);for(const key of ['seed','history','randomState','token'])assert.equal(text.includes('"'+key+'"'),false,key);for(const key of ['hp','maxHp','energy','maxEnergy','stats','skills','base','passive'])assert.equal(Object.hasOwn(packet.state.opponent,key),false,key);}
 
+for(const handler of ['element_absorb','element_immunity'])test(handler+' survives locked-action reconnect and playback without double healing or private-data disclosure',async t=>{
+ const id='fixture_reaction_attack',idle='fixture_reaction_idle',x=await fixture(t,{patch:b=>{
+  for(const side of ['player','enemy']){const f=b.teams[side][0];f.base={...f.base,element_1:'none',element_2:null,skillIds:[id,idle],regen_value:0,energy_charge:0,evasion_percent:0};f.form=null;f.passive=null;f.passiveEffects=[];f.statuses=[];f.hp=100;f.maxHp=400;}
+  b.teams.enemy[0].base.skillIds=[idle];const effect={type:handler,phase:handler==='element_absorb'?'element-absorb':'element-immunity',slot:1,passive_id:'fixture_reaction',passive_name:'反応検証',value:handler==='element_absorb'?.25:1,...(handler==='element_absorb'?{element:'water'}:{exceptElements:['fire','wind']})};b.teams.enemy[0].passiveEffects=[effect];
+  b.skills.set(id,{skill_id:id,name:'吸収検証攻撃',category:'attack',attack_type:'physical',element:'water',power:20,cost:0,priority:9,hit_type:'sure_hit'});b.skills.set(idle,{skill_id:idle,name:'待受検証',category:'attack',attack_type:'physical',element:'none',power:1,cost:0,priority:-9});
+ }});
+ let accepted;const resolve=x.session.resolveTurn;x.session.resolveTurn=actions=>(accepted=resolve(actions));const p=await x.choices();submit(x.a,x,p.revision,{type:'move',moveId:id});await x.a.next(p=>p.type==='battle_prompt'&&p.selected.self);const rng=x.session.randomState();await x.disconnect(x.a,x.b);const back=await x.resume(x.a);assert.deepEqual(x.session.randomState(),rng);assert.equal(back.restored.prompt.selected.self,true);privateSafe(back.restored);const other=await receive(x.b,'battle_restored');assert.equal(JSON.stringify(other.prompt).includes(id),false);
+ submit(x.b,x,back.restored.revision,{type:'move',moveId:idle});const update=await receive(back.c,'battle_update');await receive(x.b,'battle_update');const event=accepted.events.find(e=>e.type==='move'&&e.moveId===id);assert.equal(event.damage,0);const f=x.session.battle.teams.enemy[0],hp=f.hp;assert.equal(hp,handler==='element_absorb'?200:100);assert.equal(accepted.events.filter(e=>e.type==='absorbed').length,handler==='element_absorb'?1:0);assert.equal(x.session.history.length,1);
+ // Restore during playback: only the latest public frame is sent, never another turn/heal.
+ await x.disconnect(back.c,x.b);const restored=await x.resume(back.c);assert.equal(f.hp,hp);assert.equal(x.session.history.length,1);assert.deepEqual(restored.restored.state,adapter.initialView(x.session,'player'));privateSafe(restored.restored);assert.ok(update.events.some(e=>e.type===(handler==='element_absorb'?'absorbed':'passive')));
+ for(const key of ['absorption','exceptElements','passiveEffects','damagePassives','attackPassives','defensePassives'])assert.equal(JSON.stringify(restored.restored).includes('"'+key+'":'),false,key);
+});
+
 test('default reconnect grace is 60 seconds and token is only delivered to its owner',async t=>{
  assert.equal(DEFAULT_RECONNECT_GRACE_MS,60000);const x=await fixture(t);assert.equal(x.a.credential.reconnectGraceMs,60000);assert.match(x.a.credential.token,/^[\w-]{43}$/);assert.notEqual(x.a.credential.token,x.b.credential.token);assert.equal(JSON.stringify(x.b.messages).includes(x.a.credential.token),false);
 });
