@@ -182,10 +182,10 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     return clone({actions,moves:ids.filter(id=>battle.skills.has(id)).map(id=>{const move=battle.skills.get(id),reason=go.checkAction(battle,side,{type:'move',moveId:id});return {id,name:move.name,cost:go.effectiveMoveCost(f,move,battle.turn),power:f.pending?.moveId===id?f.pending.power:move.power,text:move.text,category:move.category,attack_type:move.attack_type,elements:go.moveElements(move),available:!reason,reason,affinity:move.category==='attack'?go.moveWeaknessMultiplier(go.activeFighter(battle,side==='player'?'enemy':'player'),move,battle.effectiveness,null,{sourceFields:[...go.fieldEffectsForSide(battle,side).values()],turn:battle.turn,resistances:go.activeFighter(battle,side==='player'?'enemy':'player').timedEffects.values()}):null};})});
   }
   function projectResult(session,result,side) {
-    return {turn:result.turn,state:initialView(session,side),events:result.events.map((e,index)=>({
-      ...publicEvent(e,side,{passiveName:passives.get(e.passive)?.name,animation:animations.get(session.battle.skills.get(e.moveId)?.animation_id)}),
-      state:result.frames?.[index]?.[side]??initialView(session,side),
-    }))};
+    return {turn:result.turn,state:initialView(session,side),events:result.events.flatMap((e,index)=>{
+      const event=publicEvent(e,side,{passiveName:passives.get(e.passive)?.name,animation:animations.get(session.battle.skills.get(e.moveId)?.animation_id)});
+      return event?[{...event,state:result.frames?.[index]?.[side]??initialView(session,side)}]:[];
+    })};
   }
 
   return {

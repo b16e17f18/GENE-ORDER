@@ -41,8 +41,8 @@ const cast=(b,p=use('attack'),e=use('attack'))=>go.resolveTurn(b,{player:p,enemy
 const order=out=>Array.from(out.events.filter(e=>['move','charge'].includes(e.type)),e=>e.side);
 const snap=b=>JSON.stringify(b,(_,v)=>Object.prototype.toString.call(v)==='[object Map]'?[...v]:Object.prototype.toString.call(v)==='[object Set]'?[...v]:v);
 
-test('generic reversal definition uses the existing 21-column battle effect CSV and remains unassigned',()=>{
- assert.equal(read('data/battle_effect.csv').split(/\r?\n/)[0].split(',').length,21);assert.equal(definition.turn,3);assert.equal(definition.field_target,'both');assert.equal(definition.field_clearable,true);assert.equal(go.battleEffectKind(definition),'field-reverse-speed');assert.equal(go.isFieldKind('field-reverse-speed'),true);for(const m of skills.values())assert.ok(!go.moveEffects(m).some(s=>s.table==='battleEffects'&&s.id===id));
+test('generic reversal definition uses the existing battle effect columns plus optional entry target and remains unassigned',()=>{
+ assert.equal(read('data/battle_effect.csv').split(/\r?\n/)[0].split(',').length,22);assert.equal(definition.turn,3);assert.equal(definition.field_target,'both');assert.equal(definition.field_clearable,true);assert.equal(go.battleEffectKind(definition),'field-reverse-speed');assert.equal(go.isFieldKind('field-reverse-speed'),true);for(const m of skills.values())assert.ok(!go.moveEffects(m).some(s=>s.table==='battleEffects'&&s.id===id));
 });
 for(const side of ['player','enemy'])test('normal and reversed equal-priority actions use the same real SP, installed by '+side,()=>{
  const b=board();assert.deepEqual(order(cast(b)),['player','enemy']);const speeds=['player','enemy'].map(s=>go.effectiveSpeed(b,s));install(b,side);assert.equal(b.fields.shared.size,1);assert.equal(b.fields.player.size+b.fields.enemy.size,0);assert.deepEqual(order(cast(b)),['enemy','player']);assert.deepEqual(['player','enemy'].map(s=>go.effectiveSpeed(b,s)),speeds);

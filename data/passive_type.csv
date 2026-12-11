@@ -40,3 +40,4 @@ on_entry_field_effect,登場時フィールド発生,on_entry_field_effect,entry
 form_change,条件付きフォルム変化,form_change,hp-change,form,integer,1,1,TRUE,TRUE,stat_condition,,HP減少直後に条件を満たすとtarget_idのフォルムへ変化する。条件はpassive.csvのみで管理する。
 stat_stage_change_invert,能力ランク変動反転,stat_stage_change_invert,before-stage-change,all,integer,1,1,TRUE,TRUE,empty,,自身に発生する能力ランク変動の符号を反転する。反転は1回のみ。リセット・直接設定・現在ランクの反転は対象外。
 element_absorb,属性攻撃吸収,element_absorb,element-absorb,element,number,0,1,TRUE,TRUE,empty,,指定属性の攻撃技を無効にして最大HPに対する割合を回復する（0.25で25%）。
+ignore_opponent_stat_stage,相手能力ランク無視,ignore_opponent_stat_stage,damage-stage-ignore,damage_role,integer,1,1,TRUE,TRUE,empty,,ダメージ計算時に相手が所有する参照能力の正負の能力ランクを無視する。allは攻撃時と被弾時、offenseは自分の攻撃時、defenseは被弾時。自分のランク・行動順・状態異常・威力条件は変更しない。

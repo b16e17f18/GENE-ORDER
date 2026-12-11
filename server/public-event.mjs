@@ -2,6 +2,12 @@
 const STATS={phy_atk:'物理攻撃',phy_def:'物理防御',sp_atk:'特殊攻撃',sp_def:'特殊防御',speed:'敏捷'};
 export function publicEvent(event, side, {passiveName,animation}={}) {
   const e=event,a=e.actor||'',name=e.name||'',who=e.side==='shared'?'共通フィールド':e.side===side?'自分側':'相手側';
+  if(e.type==='team-support'){
+    if(e.reserve&&e.side!==side)return null;
+    const own=e.side===side;
+    const detail=e.kind==='heal'?'HPが'+(own?e.recovered:'')+'回復した。':e.kind==='status-cure'?(own?(e.removed.length?e.removed.map(s=>s.name).join('・')+'が解除された。':'解除対象の状態異常はなかった。'):'状態異常が解除された。'):'ENが'+(own?((e.delta>0?'+':'')+e.delta):'')+'変化した。';
+    return {type:e.type,side:own?'self':'opponent',text:a+'の'+detail};
+  }
   const descriptions={
     move:()=>a+'の「'+e.move+'」！'+({'passive-immune':'パッシブにより無効。',blocked:'攻撃は無効。','position-miss':'攻撃は届かなかった。'}[e.reason]||''),
     charge:()=>a+'は「'+e.move+'」を溜め始めた。',
@@ -13,6 +19,11 @@ export function publicEvent(event, side, {passiveName,animation}={}) {
     'status-transferred':()=>a+'は'+name+'を'+e.target+'へ移した！',
     'status-transfer-failed':()=>a+'の'+name+'移し替えは失敗した。',
     'self-damage':()=>a+'は自傷ダメージを受けた。',
+    'entry-damage':()=>a+'は'+name+'でダメージを受けた。',
+    'entry-heal':()=>a+'は'+name+'でHPが回復した。',
+    'entry-energy':()=>a+'は'+name+'でENが変化した。',
+    'entry-stage':()=>a+'は'+name+'で'+STATS[e.stat]+(e.delta===0?'が変化しなかった。':e.delta>0?'が上がった。':'が下がった。'),
+    'entry-status':()=>a+'に'+name+'が発動した（'+e.status+(e.success?'付与':'無効')+'）。',
     'protection-applied':()=>a+'に'+name+'（'+e.turns+'ターン'+(e.replaced?'・更新':'')+'）',
     'skill-seal-applied':()=>a+'に'+name+'（'+e.turns+'ターン'+(e.replaced?'・更新':'')+'）',
     'skill-seal-failed':()=>a+'への'+name+'は対象の技がなく不成立。',
@@ -29,7 +40,7 @@ export function publicEvent(event, side, {passiveName,animation}={}) {
     'insufficient-energy':()=>a+'はEN不足で技を使えなかった。','heal-blocked':()=>a+'の回復技は封印されている。',
     'action-failed':()=>a+'は状態異常により技を使えなかった。','move-failed':()=>a+'の技は成立しなかった。',
     evaded:()=>a+'は攻撃を回避した！',
-    switch:()=>a+'から'+e.target+'に交代した。',replacement:()=>who+'に'+e.target+'が登場した。',
+    switch:()=>e.reason==='forced'?a+'は強制的に退場し、'+e.target+'が登場した！':a+'から'+e.target+'に交代した。',replacement:()=>who+'に'+e.target+'が登場した。',
     faint:()=>a+'は戦闘不能になった。',skipped:()=>a+'は行動できなかった。','forced-skip':()=>a+'は選択可能な行動がないため行動できない。',
     'form-changed':()=>a+'は'+name+'になった！','form-ended':()=>a+'は通常フォルムに戻った。',
     transformed:()=>a+'は'+e.target+'にへんしんした！','transform-failed':()=>a+'のへんしんは失敗した。','transform-ended':()=>a+'のへんしんが解除された。',

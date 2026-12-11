@@ -4531,6 +4531,7 @@ function normalizeBattleEffect(row, elementNames) {
     battle_effect_id: safeText(row.battle_effect_id),
     name: safeText(row.name),
     battle_effect_group: safeText(row.battle_effect_group),
+    target_stat: safeText(row.target_stat),
     damage_type: safeText(row.damage_type, "none"),
     damage_value: number(row.damage_value),
     turn: Math.max(1, number(row.turn, 1)),
@@ -9453,7 +9454,13 @@ function escapeHtml(value) {
     .replace(/'/g, "&#039;");
 }
 
-function describeGeneOrderEvent(event) {
+function describeGeneOrderEvent(event, viewer = 'player') {
+  if(event.type==='team-support'){
+    if(event.reserve&&event.side!==viewer)return '';
+    if(event.kind==='heal')return event.actor+'のHPが'+(event.side===viewer?event.recovered:'')+'回復した！';
+    if(event.kind==='status-cure')return event.actor+'の'+(event.side===viewer?(event.removed.length?event.removed.map(s=>s.name).join('・')+'が解除された！':'解除対象の状態異常はなかった。'):'状態異常が解除された！');
+    return event.actor+'のENが'+(event.side===viewer?(event.delta>0?'+':'')+event.delta:'')+'変化した！';
+  }
   // These events still update battle state; only their notifications are omitted.
   if (["dodge-attempt", "defense-expired"].includes(event.type)) return "";
   if (["effect-expired", "field-expired"].includes(event.type)) {
@@ -9523,6 +9530,11 @@ function describeGeneOrderEvent(event) {
     "status-transferred": e => e.actor + "は" + e.name + "を" + e.target + "へ移した！（残り" + e.turns + "ターン）",
     "status-transfer-failed": e => e.actor + "の" + e.name + "移し替えは失敗した（" + e.reason + "）",
     "self-damage": e => e.actor + "は自傷ダメージを" + e.damage + "受けた！",
+    "entry-damage": e => e.actor + "は" + e.name + "で" + e.damage + "ダメージを受けた！",
+    "entry-heal": e => e.actor + "は" + e.name + "でHPが" + e.recovered + "回復した！",
+    "entry-energy": e => e.actor + "は" + e.name + "でENが" + (e.delta>0?'+':'') + e.delta + "変化した！",
+    "entry-stage": e => e.actor + "は" + e.name + "で" + statLabels[e.stat] + (e.delta===0?'が変化しなかった。':e.delta>0?'が上がった！':'が下がった！'),
+    "entry-status": e => e.actor + "に" + e.name + "が発動した（" + e.status + (e.success?'付与':'無効') + "）。",
     "protection-applied": e => e.actor + "に" + e.name + "（" + e.turns + "ターン" + (e.replaced ? "・更新" : "") + "）",
     "skill-seal-applied": e => e.actor + "に" + e.name + "（" + e.turns + "ターン" + (e.replaced ? "・更新" : "") + "）",
     "skill-seal-failed": e => e.actor + "への" + e.name + "は対象の技がなく不成立。",
@@ -9532,7 +9544,7 @@ function describeGeneOrderEvent(event) {
     "en-modifier": (e) => e.actor + "に" + e.name + "（" + e.turns + "ターン" + (e.replaced ? "・更新" : "") + "）",
     "move-unavailable": (e) => `${e.actor}は技構成が変わったため${e.move}を使えなかった（EN消費なし）`,
     "insufficient-energy": (e) => e.actor + "の" + e.move + "はEN不足で発動しなかった（必要" + e.cost + "／現在" + e.energy + "、EN消費なし）",
-    switch: (e) => `${e.actor}から${e.target}に交代` +
+    switch: (e) => e.reason === "forced" ? `${e.actor}は強制的に退場し、${e.target}が登場した！` : `${e.actor}から${e.target}に交代` +
       (e.inheritedStages ? "（能力ランクを引き継いだ）" : "") + (e.decoyHp ? `（デコイHP ${e.decoyHp}を引き継いだ）` : ""),
     "decoy-created": (e) => `${e.actor}はHPを${e.cost}消費し、HP ${e.maxHp}のデコイを出した`,
     "decoy-hit": (e) => `${e.actor}のデコイに${e.damage}ダメージ（残りHP ${e.hp}）`,

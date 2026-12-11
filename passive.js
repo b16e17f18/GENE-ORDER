@@ -440,6 +440,7 @@ const geneOrderPassives = (() => {
   function isFieldDefinition(d) {
     if (!d || !(Number(d.turn) > 0) || (d.field_target && !["self", "enemy", "both"].includes(d.field_target))) return false;
     if (d.battle_effect_group === geneOrderReverseSpeedField.group) return geneOrderReverseSpeedField.valid(d);
+    if (geneOrderEntryFields.groups.has(d.battle_effect_group)) return !!geneOrderEntryFields.spec(d);
     return ["field_speed", "field_element_power", "field_periodic_damage"].includes(d.battle_effect_group) ||
       (d.battle_effect_group === "guard" && d.battle_effect_id !== "bf_half_guard" &&
         d.guard_type?.endsWith("_damage") && Number(d.damage_cut) > 0 && Number(d.damage_cut) <= 100);
@@ -483,6 +484,8 @@ const geneOrderPassives = (() => {
     ["on_hit_inflict_status", { phase: "body-hit-status", target: (id, elements, statuses) =>
       statuses.has(id) ? { statusId: id } : null, targetKind: "status", conditionKind: "attack_type",
       condition: (raw) => ["physical", "special"].includes(raw) ? { attackType: raw } : null }],
+    ["ignore_opponent_stat_stage", { phase: "damage-stage-ignore", target: id => ["all","offense","defense"].includes(id) ? { damageRole:id } : null,
+      targetKind: "damage_role", conditionKind: "empty", condition: raw => raw === "" ? {} : null }],
     ["stat_stage_change_invert", { phase: "before-stage-change", target: literalTarget("all"), targetKind: "all",
       conditionKind: "empty", condition: raw => raw === "" ? {} : null }],
     ["debuff_immunity", { phase: "before-stage", target: (id) => {

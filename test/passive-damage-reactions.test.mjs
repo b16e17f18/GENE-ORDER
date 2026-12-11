@@ -68,7 +68,7 @@ const absorbedEvents=out=>out.events.filter(e=>e.type==='absorbed');
 function recoveryMod(b,id){const target=active(b,'enemy');target.timedEffects=go.previewRecoveryModifier(target,effects.get(id),b.turn).fighter.timedEffects;}
 
 test('new catalog adds only one generic absorption type and preserves the existing catalog definitions',()=>{
- assert.equal(types.types.size,41);assert.equal(types.issues.length,0);assert.ok(types.types.has('element_absorb'));assert.equal(types.types.get('element_immunity').target_kind,'element');assert.equal(rows('passive').some(row=>[1,2,3].some(n=>row['passive_type'+n]==='element_absorb')),false);
+ assert.equal(types.types.size,42);assert.equal(types.issues.length,0);assert.ok(types.types.has('element_absorb'));assert.equal(types.types.get('element_immunity').target_kind,'element');assert.equal(rows('passive').some(row=>[1,2,3].some(n=>row['passive_type'+n]==='element_absorb')),false);
 });
 for(const element of elementIds)for(const attack_type of ['physical','special'])test(element+' '+attack_type+' is absorbed once with max-HP recovery and exact live-preview agreement',()=>{
  const b=absorbMatch(element,.25,{attack_type}),target=active(b,'enemy'),before=cleanSnapshot(b),p=go.previewDamage(b,'player',b.skills.get('attack'));assert.equal(p.actualDamage,0);assert.equal(p.actualHeal,100);assert.equal(p.reason,'absorbed');assert.equal(p.targetHp,150);assert.equal(cleanSnapshot(b),before);const out=action(b);assert.equal(target.hp,150);assert.equal(absorbedEvents(out).length,1);assert.equal(absorbedEvents(out)[0].recovered,100);assert.equal(out.events.filter(e=>e.phase==='element-absorb').length,1);assert.equal(reflectedEvents(out).length,0);

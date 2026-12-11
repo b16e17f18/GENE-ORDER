@@ -82,6 +82,25 @@ const geneOrderBattle = (() => {
     return { before, stage, requestedDelta: delta, effectiveDelta, applied: stage - before, inversion, blocked, protection };
   }
 
+  function supportRecipients(battle, side, target) {
+    if(!geneOrderTeamSupport.targets.has(target))return [];
+    const first=battle.active[side],indices=target==='self_team'?[first,...battle.teams[side].map((_,i)=>i).filter(i=>i!==first)]:battle.teams[side].map((_,i)=>i).filter(i=>i!==first);
+    return indices.filter(index=>!battle.teams[side][index].fainted&&battle.teams[side][index].hp>0)
+      .map(index=>({index,active:index===first,fighter:battle.teams[side][index]}));
+  }
+
+  function applySupportEffect(fighter, definition, turn) {
+    if(!geneOrderTeamSupport.supports(definition))throw new Error('控え支援に未対応の効果です。');
+    const kind=effectKind(definition);
+    if(kind==='heal')return {kind,recovered:recoverHP(fighter,hpEffectAmount('heal',fighter,0,definition.damage_value,definition.damage_type),{turn})};
+    if(kind==='recover-en'){
+      const before=fighter.energy;changeEnergy(fighter,definition.damage_value);return {kind,delta:fighter.energy-before};
+    }
+    const projection=previewInstantEffect(fighter,definition);
+    if(kind==='set-en'){fighter.energy=projection.energy;return {kind,delta:projection.energy-projection.before};}
+    fighter.statuses=projection.fighter.statuses;return {kind,removed:projection.removed};
+  }
+
   function stageDelta(fighter, stat, delta, context) {
     return previewStageChange(fighter, stat, delta, context).applied;
   }
@@ -387,7 +406,7 @@ const geneOrderBattle = (() => {
     return applyResistance(effectivenessFor(element, fighter, chart), resistanceEffect(element, fighter.timedEffects?.values(), turn));
   }
 
-  const isFieldKind = kind => ["field-speed", "field-guard", "field-element-power", "field-periodic-damage", "field-reverse-speed"].includes(kind);
+  const isFieldKind = kind => ["field-speed", "field-guard", "field-element-power", "field-periodic-damage", "field-reverse-speed"].includes(kind) || geneOrderEntryFields.groups.has(kind?.replaceAll('-','_'));
   const fieldDestination = definition => definition.field_target || "self";
   const fieldClearable = definition => ![false, "FALSE", "false"].includes(definition.field_clearable);
 
@@ -444,10 +463,20 @@ const geneOrderBattle = (() => {
     const revenge = activeDefense(defender, "revenge", modifiers.turn ?? 1);
     const attackSource = references.attackStatSource === "enemy" ? defender : attacker;
     const attackOpponent = references.attackStatSource === "enemy" ? attacker : defender;
+    const offenseIgnore = geneOrderPassives.first(attacker,"damage-stage-ignore",effect=>["all","offense"].includes(effect.damageRole));
+    const defenseIgnore = geneOrderPassives.first(defender,"damage-stage-ignore",effect=>["all","defense"].includes(effect.damageRole));
+    const stageIgnorePassives = [];
+    const ignoreOpponentStage = (owner, stat) => {
+      const effect = owner === defender ? offenseIgnore : defenseIgnore;
+      if (effect && owner.stages[stat] !== 0 && !stageIgnorePassives.some(entry=>entry.effect===effect)) {
+        stageIgnorePassives.push({source:owner===defender?"self":"enemy",effect});
+      }
+      return Boolean(effect);
+    };
     const { value: attack, passives: attackPassives } = effectiveStat(attackSource, references.attackStat, {
-      opponent: attackOpponent, ignoreStage: references.ignore_attack_stage, ignoreStatus: references.ignore_attack_status });
+      opponent: attackOpponent, ignoreStage: references.ignore_attack_stage || ignoreOpponentStage(attackSource,references.attackStat), ignoreStatus: references.ignore_attack_status });
     const { value: defense, passives: defensePassives } = effectiveStat(defender, references.defenseStat, {
-      opponent: attacker, ignoreStage: references.ignore_defense_stage, ignoreStatus: references.ignore_defense_status });
+      opponent: attacker, ignoreStage: references.ignore_defense_stage || ignoreOpponentStage(defender,references.defenseStat), ignoreStatus: references.ignore_defense_status });
     const guard = activeDefense(defender, "guard", modifiers.turn ?? 1);
     const cut = Math.max(guard?.definition.damage_cut ?? (defender.halfGuard ?? 0), absorb?.definition.damage_cut ?? 0);
     const damagePassives = geneOrderPassives.damageModifiers(defender, move, attacker);
@@ -478,7 +507,7 @@ const geneOrderBattle = (() => {
     const damage = survival ? defender.hp - 1 : incoming;
     // Only this incoming attack can trigger a response. Returned damage is applied directly to HP.
     const response = reflected ? reflection : damage > 0 && damage < defender.hp ? revenge : null;
-    return { damage, decoyDamage, power, attack, defense, ...references, baseDamage, stab, afterStab, effectiveness, afterEffectiveness,
+    return { damage, decoyDamage, power, attack, defense, ...references, ...(stageIgnorePassives.length?{stageIgnorePassives}:{}), baseDamage, stab, afterStab, effectiveness, afterEffectiveness,
       reason: decoy ? "decoy" : absorbed ? "absorbed" : reflected ? "reflected" : reason ?? "hit",
       response: response ? { id: response.id, damage: Math.max(1, Math.round(virtualDamage * response.definition.damage_value / 100)) } : null,
       powerPassives, attackPassives, defensePassives, damagePassives, survival, heal: absorbed ? hpRecoveryAmount(defender, Math.floor(defender.maxHp * absorb.definition.modifier / 100)) : 0 };
@@ -536,6 +565,7 @@ const geneOrderBattle = (() => {
     if (effect.effect_group === "stat_exchange" && effect.damage_type === "none" && value === 0 &&
       Number(effect.turn) === 0 && exchangeStatTargets(effect).length) return "stat-exchange";
     if (effect.effect_group === "transform" && effect.damage_type === "none" && Number(effect.turn) === 0) return "transform";
+    if (effect.effect_group === "force_switch") return geneOrderForceSwitch.supports(effect) ? "force-switch" : null;
     if (effect.effect_group === "clear_field") return "clear-field";
     if (geneOrderInstantEffects.groups.has(effect.effect_group)) return geneOrderInstantEffects.spec(effect, MAX_ENERGY)?.kind ?? null;
     if (geneOrderProtectionEffects.groups.has(effect.effect_group)) return geneOrderProtectionEffects.spec(effect)?.kind ?? null;
@@ -567,6 +597,7 @@ const geneOrderBattle = (() => {
   function battleEffectKind(effect) {
     if (!effect || Number(effect.turn) < 1) return null;
     if (effect.field_target && !["self", "enemy", "both"].includes(effect.field_target)) return null;
+    if (geneOrderEntryFields.groups.has(effect.battle_effect_group)) return geneOrderEntryFields.spec(effect)?.kind ?? null;
     if (effect.battle_effect_group === geneOrderReverseSpeedField.group) return geneOrderReverseSpeedField.valid(effect) ? 'field-reverse-speed' : null;
     if (effect.battle_effect_group === "field_element_power" && effect.element && Number(effect.modifier) > 0 &&
       Number.isFinite(Number(effect.modifier)) && effect.breakthrough_element && Number.isFinite(Number(effect.breakthrough_multiplier)) &&
@@ -726,10 +757,14 @@ const geneOrderBattle = (() => {
       const kind = table === "effects" ? effectKind(definition) : battleEffectKind(definition);
       if (kind) supportedParts++;
       else issues.push(id);
+      if(table==='effects')for(const issue of [...geneOrderTeamSupport.issues(definition,target),...geneOrderForceSwitch.issues(definition,target)])issues.push(issue.message);
+      if (table==='battleEffects' && geneOrderEntryFields.groups.has(definition?.battle_effect_group)) {
+        for(const issue of geneOrderEntryFields.issues(definition,[...(data.effects?.values()??[])]))issues.push(issue.message);
+      }
       if (kind === "transform" && (!["status", "attack"].includes(move.category) || target !== "enemy")) issues.push("変身効果の対象は相手のみ");
       if (kind === "stage-invert" && !["self", "enemy"].includes(target)) issues.push("能力ランク反転の対象はselfまたはenemyです。");
       if (table === "effects" && geneOrderInstantEffects.groups.has(definition?.effect_group)) {
-        if (!["self", "enemy"].includes(target)) issues.push("即時個体効果の対象はselfまたはenemyです。");
+        if (!["self", "enemy"].includes(target)&&!geneOrderTeamSupport.targets.has(target)) issues.push("即時個体効果の対象はselfまたはenemyです。");
         for (const issue of geneOrderInstantEffects.issues(definition, [...(data.effects?.values() ?? [])])) issues.push(issue.message);
       }
       if (table === "effects" && geneOrderProtectionEffects.groups.has(definition?.effect_group)) {
@@ -848,7 +883,12 @@ const geneOrderBattle = (() => {
     const destination = fieldDestination(definition);
     const fieldSide = destination === "both" ? "shared" : destination === "self" ? side : opposingSide(side);
     const fields = battle.fields[fieldSide] ??= new Map();
+    const previous = fields.get(definition.battle_effect_id);
     const timed = setTimedEffect(fields, definition, turn, Number(definition.start_delay ?? 0));
+    if (geneOrderEntryFields.spec(definition)) {
+      timed.sourceSide = side;
+      timed.placementOrder = previous?.placementOrder ?? (battle.entryFieldSequence = (battle.entryFieldSequence ?? 0) + 1);
+    }
     events.push({ type: "field-applied", side: fieldSide, actor: activeFighter(battle, side).base.name,
       effect: timed.id, name: definition.name, starts: timed.starts, expires: timed.expires });
     return timed;
@@ -1050,7 +1090,9 @@ const geneOrderBattle = (() => {
   function previewDamage(battle,side,move) {
     const result = [activeFighter(battle,side),activeFighter(battle,opposingSide(side))].some(canChangeForm)
       ? previewFormDamage(battle,side,move) : previewDamageBase(battle,side,move);
-    const projected = previewInstantMoveEffects(battle, side, move, result);
+    const instant = previewInstantMoveEffects(battle, side, move, result);
+    const forceSwitch = forceSwitchPreview(battle,side,move,instant);
+    const projected = forceSwitch ? {...instant,forceSwitch} : instant;
     if (!move.power_rule || move.power_rule === 'none' || battle.powerReferenceOverride != null || activeFighter(battle,side).pending) return projected;
     const attacker = activeFighter(battle,side), defender = activeFighter(battle,opposingSide(side));
     const values = powerReferenceValues(move.power_rule, attacker, defender, { powerRules: battle.powerRules, battle, side, move });
@@ -1068,14 +1110,16 @@ const geneOrderBattle = (() => {
     const actor = activeFighter(battle, side), defender = activeFighter(battle, opposingSide(side));
     const slots = moveEffectsWithPassive(actor, move);
     if (!slots.some(slot => slot.table === "effects" && (geneOrderInstantEffects.groups.has(battle.effects.get(slot.id)?.effect_group) ||
-      geneOrderProtectionEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderSkillSeals.groups.has(battle.effects.get(slot.id)?.effect_group))) &&
+      geneOrderProtectionEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderSkillSeals.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderTeamSupport.targets.has(slot.target))) &&
       ![actor, defender].some(fighter => protectionEffects(fighter, battle.turn).length)) return result;
     const actorAfter = cloneFighter(result.actorAfter ?? actor), targetAfter = cloneFighter(result.targetAfter ?? defender);
     actorAfter.hp = result.actorHp; targetAfter.hp = result.targetHp;
     actorAfter.fainted = actorAfter.hp <= 0; targetAfter.fainted = targetAfter.hp <= 0;
     if (result.wakesTarget) targetAfter.statuses = targetAfter.statuses.filter(status => status.definition.effect_id !== "sleep");
     changeEnergy(actorAfter, -result.energyCost);
-    const projections = [];
+    const projections = [], supportEffects = [];
+    const supportTeam = slots.some(slot=>geneOrderTeamSupport.targets.has(slot.target)) ? battle.teams[side].map(cloneFighter) : null;
+    if(supportTeam)supportTeam[battle.active[side]]=actorAfter;
     if (["hp-cost-faint", "no-target"].includes(result.reason)) return result;
     const blocked = geneOrderPassives.statusMoveBlock(defender, actor, move);
     const hidden = defender.pending?.definition.battle_effect_group === "position" && move.hit_type !== defender.pending.definition.weak_hit_type;
@@ -1090,6 +1134,16 @@ const geneOrderBattle = (() => {
         }
       }
       if (slot.table !== "effects" || !(slot.chance > 0) || actorAfter.fainted) continue;
+      if(geneOrderTeamSupport.targets.has(slot.target)){
+        if(actor.pending?.moveId===move.skill_id)continue;
+        const projected={...battle,teams:{...battle.teams,[side]:supportTeam}};
+        for(const {fighter,index,active}of supportRecipients(projected,side,slot.target)){
+          const recipient=slot.chance>=100?fighter:cloneFighter(fighter);
+          const outcome=applySupportEffect(recipient,battle.effects.get(slot.id),battle.turn);
+          supportEffects.push({id:slot.id,slotIndex,index,active,chance:slot.chance,...outcome});
+        }
+        continue;
+      }
       const self = slot.target === "self", recipient = self ? actorAfter : targetAfter;
       if (self && actor.pending?.moveId === move.skill_id) continue;
       if (!self && (targetAfter.fainted || result.reason === "charging" || (move.category === "attack" && result.reason !== "hit") ||
@@ -1126,7 +1180,7 @@ const geneOrderBattle = (() => {
     actorAfter.fainted = result.actorHp <= 0; targetAfter.fainted = result.targetHp <= 0;
     if (result.actorAfter) {actorAfter.form = result.actorAfter.form; actorAfter.maxHp = result.actorAfter.maxHp;}
     if (result.targetAfter) {targetAfter.form = result.targetAfter.form; targetAfter.maxHp = result.targetAfter.maxHp;}
-    return { ...result, actorAfter, targetAfter, instantEffects: projections,
+    return { ...result, actorAfter, targetAfter, instantEffects: projections, ...(supportTeam?{supportEffects,supportTeamAfter:supportTeam}:{}),
       targetActionFailureChanceAfterDamage: actionFailureChance(targetAfter) };
   }
   function previewFormDamage(battle, side, move) {
@@ -1148,7 +1202,7 @@ const geneOrderBattle = (() => {
     let actorHp=actorAfter.hp,targetHp=targetAfter.hp;
     const hpEffects = [];
     const effectSlots = moveEffectsWithPassive(actor, move);
-    const effectHP = effectSlots.some(slot => geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
+    const effectHP = effectSlots.some(slot => geneOrderTeamSupport.targets.has(slot.target) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
     if (!["hp-cost-faint", "no-target"].includes(result.reason)) {
       const statusBlock = geneOrderPassives.statusMoveBlock(defender, actor, move);
       const hidden = defender.pending?.definition.battle_effect_group === "position" &&
@@ -1157,7 +1211,8 @@ const geneOrderBattle = (() => {
       for (const [slotIndex, { id, chance, target, table }] of effectSlots.entries()) {
         if (effectHP) effectHP[slotIndex] = { actorHp, targetHp, actorForm: actorAfter.form, targetForm: targetAfter.form, actorMaxHp: actorAfter.maxHp, targetMaxHp: targetAfter.maxHp };
         if (table !== "effects" || !(chance > 0) || !actorHp) continue;
-        const self = target === "self";
+        if (geneOrderTeamSupport.targets.has(target) && target === "self_reserves") continue;
+        const self = target === "self" || target === "self_team";
         if (self && releasing) continue;
         if (!self && (!targetHp || result.reason === "charging" ||
           (move.category === "attack" && result.reason !== "hit") || (move.category === "status" && (hidden || statusBlock)))) continue;
@@ -1210,7 +1265,7 @@ const geneOrderBattle = (() => {
     actorHp -= responseDamage - contactResponseDamage;
     const hpEffects = [];
     const effectSlots = moveEffectsWithPassive(actor, move);
-    const effectHP = effectSlots.some(slot => geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
+    const effectHP = effectSlots.some(slot => geneOrderTeamSupport.targets.has(slot.target) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
     let actorHPState = actor, targetHPState = defender;
     if (!["hp-cost-faint", "no-target"].includes(result.reason)) {
       const statusBlock = geneOrderPassives.statusMoveBlock(defender, actor, move);
@@ -1220,7 +1275,8 @@ const geneOrderBattle = (() => {
       for (const [slotIndex, { id, chance, target, table }] of effectSlots.entries()) {
         if (effectHP) effectHP[slotIndex] = { actorHp, targetHp };
         if (table !== "effects" || !(chance > 0) || !actorHp) continue;
-        const self = target === "self";
+        if (geneOrderTeamSupport.targets.has(target) && target === "self_reserves") continue;
+        const self = target === "self" || target === "self_team";
         if (self && releasing) continue;
         if (!self && (!targetHp || result.reason === "charging" ||
           (move.category === "attack" && result.reason !== "hit") || (move.category === "status" && (hidden || statusBlock)))) continue;
@@ -1322,7 +1378,19 @@ const geneOrderBattle = (() => {
     for (const { id, chance, target: slotTarget, table } of slots) {
       const effect = battle[table].get(id);
       const kind = table === "battleEffects" ? battleEffectKind(effect) : effectKind(effect);
+      if(table==='effects'&&geneOrderTeamSupport.targets.has(slotTarget)){
+        if(actor.fainted||phase==='release')continue;
+        const recipients=supportRecipients(battle,side,slotTarget);
+        if(!recipients.length||!rollChance(chance,battle.random))continue;
+        for(const {fighter,index,active}of recipients){
+          const outcome=applySupportEffect(fighter,effect,battle.turn);
+          events.push({type:'team-support',side,actor:fighter.base.name,effect:id,name:effect.name,index,reserve:!active,...outcome});
+        }
+        continue;
+      }
       if (kind === "stat-exchange" && (defender.fainted || defender.hp <= 0)) continue;
+      // Forced withdrawal resolves once, after this move and its damage responses.
+      if (kind === "force-switch") continue;
       // Attack transforms resolve after all damage responses/recoil and original KO passives.
       if (kind === "transform" && move.category === "attack") continue;
       const target = isFieldKind(kind) ? fieldDestination(effect) : slotTarget;
@@ -1492,7 +1560,7 @@ const geneOrderBattle = (() => {
     }
   }
 
-  function applyEntryPassive(battle, side, events, replacement = false) {
+  function applyEntryPassive(battle, side, events, replacement = false, turn = battle.turn + (replacement ? 1 : 0)) {
     const fighter = activeFighter(battle, side), opponent = activeFighter(battle, opposingSide(side));
     if (fighter.fainted) return;
     checkFormChange(fighter,side,events);
@@ -1502,7 +1570,7 @@ const geneOrderBattle = (() => {
         if (!definition) throw new Error("登場時フィールドが未定義です: " + effect.fieldId);
         geneOrderPassives.activate(fighter, side, effect, events);
         // Replacements enter after this round's effects have already ticked.
-        installField(battle, side, definition, events, battle.turn + (replacement ? 1 : 0));
+        installField(battle, side, definition, events, turn);
       } else if (effect.handler === "on_entry_enemy_en_drain") {
         if (opponent.fainted) continue;
         const before = opponent.energy;
@@ -1519,6 +1587,53 @@ const geneOrderBattle = (() => {
     if (replacement) for (const effect of geneOrderPassives.matching(fighter, "replacement-entry")) {
       restorePassiveEnergy(fighter, side, effect, events);
     }
+  }
+
+  function entryFields(battle, side, turn = battle.turn) {
+    return [...fieldEffectsForSide(battle,side).values()].filter(entry =>
+      geneOrderEntryFields.spec(entry.definition) && activeTimed(entry,turn))
+      .sort((a,b)=>(a.placementOrder ?? 0)-(b.placementOrder ?? 0));
+  }
+
+  function applyEntryFields(battle, side, entries, events, turn = battle.turn) {
+    const fighter=activeFighter(battle,side);
+    for (const entry of entries) {
+      if (fighter.fainted) break;
+      const spec=geneOrderEntryFields.spec(entry.definition),event={side,actor:fighter.base.name,name:entry.definition.name,field:entry.id};
+      if (spec.kind==='field-entry-damage') {
+        const damage=spec.value>0?Math.max(1,Math.round(fighter.maxHp*spec.value/100)):0;
+        damageEvent(fighter,damage,side,events,{...event,type:'entry-damage'});
+      } else if (spec.kind==='field-entry-heal') {
+        const recovered=recoverHP(fighter,hpEffectAmount('heal',fighter,0,spec.value,'percent_maxhp'),{turn});
+        events.push({...event,type:'entry-heal',recovered});
+      } else if (spec.kind==='field-entry-en') {
+        const before=fighter.energy;changeEnergy(fighter,spec.value);
+        events.push({...event,type:'entry-energy',delta:fighter.energy-before});
+      } else if (spec.kind==='field-entry-stat') {
+        const source=entry.sourceSide===side?fighter:activeFighter(battle,opposingSide(side));
+        const delta=changeStage(fighter,spec.stat,spec.value,{source,side,events});
+        events.push({...event,type:'entry-stage',stat:spec.stat,delta,stage:fighter.stages[spec.stat]});
+      } else {
+        const definition=battle.effects.get(spec.status);
+        if (!definition || !['status','status-damage'].includes(effectKind(definition))) throw new Error('設置状態異常が未定義です: '+spec.status);
+        const success=applyStatus(fighter,definition,{...event,effect:entry.id},events);
+        events.push({...event,type:'entry-status',status:definition.name,success});
+      }
+    }
+    if (fighter.fainted) recordFaint(battle,side,fighter,events);
+  }
+
+  // Snapshot fields before any entry passive in a simultaneous replacement batch installs new fields.
+  function completeEntries(battle, entries, events) {
+    for (const entry of entries) applyEntryPassive(battle,entry.side,events,entry.replacement,entry.turn);
+    for (const entry of entries) applyEntryFields(battle,entry.side,entry.fields,events,entry.turn);
+  }
+
+  function previewEntryFields(battle, side, entries) {
+    const teams=Object.fromEntries(SIDES.map(s=>[s,battle.teams[s].map(cloneFighter)]));
+    const projected={...battle,teams,active:{...battle.active},...cloneBattleHistory(battle),onSwitch:null};
+    applyEntryFields(projected,side,entries,[]);
+    return projected;
   }
 
   function restorePassiveEnergy(fighter, side, effect, events) {
@@ -1678,6 +1793,27 @@ const geneOrderBattle = (() => {
       index !== battle.active[side] && !fighter.fainted && fighter.hp > 0 ? [index] : []);
   }
 
+  function forceSwitchPreview(battle, side, move, result, { actor = activeFighter(battle,side), defender = activeFighter(battle,opposingSide(side)), decoy = defender.decoy } = {}) {
+    const slots=moveEffectsWithPassive(actor,move).filter(slot=>slot.table==='effects'&&slot.target==='enemy'&&slot.chance>0&&effectKind(battle.effects.get(slot.id))==='force-switch');
+    if(!slots.length)return null;
+    const actorHp=result.actorHp??actor.hp,targetHp=result.targetHp??defender.hp;
+    const hidden=defender.pending?.definition.battle_effect_group==='position'&&move.hit_type!==defender.pending.definition.weak_hit_type;
+    const reason=actor.fainted||actorHp<=0?'使用者が戦闘不能':defender.fainted||targetHp<=0?'対象が戦闘不能':result.reason==='charging'?'溜め開始中':decoy?'デコイが防いだ':move.category==='attack'&&(result.reason!=='hit'||!(result.actualDamage>0))?'本体に命中していない':move.category==='status'&&(hidden||geneOrderPassives.statusMoveBlock(defender,actor,move))?'変化技が無効':'';
+    return {possible:!reason,reason,chance:100*(1-slots.reduce((remaining,slot)=>remaining*(1-Math.min(100,slot.chance)/100),1))};
+  }
+
+  function forceSwitchChoice(battle, side, actor, defender, move, result, decoy) {
+    const preview=forceSwitchPreview(battle,side,move,result,{actor,defender,decoy});
+    if(!preview?.possible||activeFighter(battle,opposingSide(side))!==defender)return null;
+    const candidates=switchTargets(battle,opposingSide(side));
+    if(!candidates.length)return null;
+    for(const slot of moveEffectsWithPassive(actor,move)){
+      if(slot.table!=='effects'||slot.target!=='enemy'||effectKind(battle.effects.get(slot.id))!=='force-switch')continue;
+      if(rollChance(slot.chance,battle.random))return {effect:slot.id,index:candidates.length===1?candidates[0]:candidates[Math.floor(battle.random()*candidates.length)]};
+    }
+    return null;
+  }
+
   function postMoveSwitchApplies(move, actualDamage = 0, decoyDamage = 0) {
     return move.category === "status" || (move.category === "attack" && actualDamage + decoyDamage > 0);
   }
@@ -1726,7 +1862,7 @@ const geneOrderBattle = (() => {
     events.push(...forms);
   }
 
-  function switchFighter(battle, side, index, reason, events, deferredEntries) {
+  function switchFighter(battle, side, index, reason, events, deferredEntries, entryTurn = null) {
     if (!switchTargets(battle, side).includes(index)) throw new Error("交代先に指定できません。");
     const from = activeFighter(battle, side);
     const to = battle.teams[side][index];
@@ -1735,6 +1871,7 @@ const geneOrderBattle = (() => {
     notify("before-switch");
     notify("leave");
     const replacement = reason === "replacement" && from.fainted;
+    const turn=entryTurn ?? battle.turn+(replacement?1:0);
     if (reason === "normal" && !from.fainted && from.hp > 0) {
       for (const effect of geneOrderPassives.matching(from, "normal-switch-heal")) {
         // MHB switch_heal uses floor(max HP * percent / 100). GO stores a ratio.
@@ -1770,7 +1907,7 @@ const geneOrderBattle = (() => {
     battle.active[side] = index;
     resetMoveExecutionHistory(from);
     resetMoveExecutionHistory(to);
-    to.enteredTurn = battle.turn + (replacement ? 1 : 0);
+    to.enteredTurn = turn;
     if (reason !== "replacement") (battle.switchedThisTurn ??= { player: false, enemy: false })[side] = true;
     battle.revealedFaints?.[side]?.delete(index);
     to.passiveState.entryMoves = 0;
@@ -1780,17 +1917,17 @@ const geneOrderBattle = (() => {
       if (delta) geneOrderPassives.activate(from, side, effect, events, { stat: effect.stat, delta, target: to.base.name });
     }
     notify("enter");
-    if (deferredEntries) deferredEntries.push({ side, replacement });
-    else applyEntryPassive(battle, side, events, replacement);
+    const entry={side,replacement,turn,fields:entryFields(battle,side,turn)};
+    if (deferredEntries) deferredEntries.push(entry);
+    else applyEntryPassive(battle,side,events,replacement,turn);
     events.push({ type: reason === "replacement" ? "replacement" : "switch", side, reason,
       actor: from.base.name, target: to.base.name, inheritedStages: stages, decoyHp: decoy?.hp ?? 0 });
+    if (!deferredEntries) applyEntryFields(battle,side,entry.fields,events,turn);
     notify("after-switch");
   }
 
   function previewSwitch(battle, side, index, reason, decoy = null) {
-    const clone = (fighter) => ({ ...fighter, timedEffects: new Map(fighter.timedEffects),
-      defenses: new Map(fighter.defenses), nextElementPower: new Map(fighter.nextElementPower), stages: { ...fighter.stages },
-      passiveState: geneOrderPassives.copyState(fighter) });
+    const clone = cloneFighter;
     const other = opposingSide(side);
     const team = battle.teams[side].slice();
     team[battle.active[side]] = clone(activeFighter(battle, side));
@@ -1820,6 +1957,23 @@ const geneOrderBattle = (() => {
     if (!candidates.length) return null;
     if (candidates.includes(index)) return index;
     return battle.manualSwitches ? yield { side, reason, candidates } : candidates[0];
+  }
+
+  function* settleEntryFaints(battle, events, endOfTurn = false) {
+    while (!battle.winner) {
+      determineWinner(battle,events);
+      if (battle.winner) return;
+      const replacements=[];
+      for (const side of SIDES) if (activeFighter(battle,side).fainted) {
+        const index=yield* selectSwitch(battle,side,'replacement');
+        if(index!==null)replacements.push({side,index});
+      }
+      if (!replacements.length) return;
+      const entries=[];
+      for (const {side,index} of replacements) switchFighter(battle,side,index,'replacement',events,entries,battle.turn+(endOfTurn?1:0));
+      completeEntries(battle,entries,events);
+      // Every further batch must consume at least one previously living reserve.
+    }
   }
 
   function orderActions(battle, selected) {
@@ -2001,17 +2155,19 @@ const geneOrderBattle = (() => {
   }
 
   function* runTurn(battle, actions, events) {
+    const displaced = new Set();
     for (const { side, action, actor, move, priority, priorityInfo } of actions) {
       if (battle.winner) break;
       let executionRecorded = false;
       try {
-      if (actor.fainted) {
+      if (actor.fainted || displaced.has(actor)) {
         events.push({ type: "skipped", side, actor: actor.base.name });
         continue;
       }
       const other = opposingSide(side);
       if (action.type === "switch") {
         switchFighter(battle, side, action.index, "normal", events);
+        if (activeFighter(battle,side).fainted) yield* settleEntryFaints(battle,events);
         continue;
       }
       if (action.type === "skip") {
@@ -2048,6 +2204,7 @@ const geneOrderBattle = (() => {
       }
       const defender = activeFighter(battle, other);
       const defenderWasFainted = defender.fainted;
+      const defenderHadDecoy = Boolean(defender.decoy);
       const special = specialSwitchEffect(move, battle);
       const kind = special && battleEffectKind(special.definition);
       let switchIndex = null;
@@ -2112,6 +2269,9 @@ const geneOrderBattle = (() => {
       executionRecorded = true;
       actor.pending = null;
       if (["hit", "decoy", "absorbed", "reflected"].includes(result.reason)) {
+        for (const {source,effect} of result.stageIgnorePassives ?? []) {
+          geneOrderPassives.activate(source === "self" ? actor : defender, source === "self" ? side : other, effect, events);
+        }
         const attackSource = result.attackStatSource === "enemy" ? defender : actor;
         const attackSourceSide = result.attackStatSource === "enemy" ? other : side;
         for (const effect of result.attackPassives) {
@@ -2190,12 +2350,23 @@ const geneOrderBattle = (() => {
       if (actor.fainted) recordFaint(battle, side, actor, events);
       if (defenderJustFainted || actor.fainted) determineWinner(battle, events);
       if (battle.winner || actor.fainted) continue;
+      const forced=forceSwitchChoice(battle,side,actor,defender,move,{...result,actualDamage},defenderHadDecoy);
+      if(forced){
+        displaced.add(defender);
+        switchFighter(battle,other,forced.index,'forced',events);
+        if(activeFighter(battle,other).fainted)yield* settleEntryFaints(battle,events);
+        if(battle.winner||actor.fainted)continue;
+      }
       if (specialTriggered && (kind === "decoy" || kind === "tail-purge")) createDecoy(actor, special.definition, side, events);
-      if (switchIndex !== null) switchFighter(battle, side, switchIndex, kind, events);
+      if (switchIndex !== null) {
+        switchFighter(battle, side, switchIndex, kind, events);
+        if (activeFighter(battle,side).fainted) yield* settleEntryFaints(battle,events);
+      }
       if (kind === "post-attack" && postMoveSwitchApplies(move, actualDamage, decoyDamage) && switchTargets(battle, side).length &&
         rollChance(geneOrderPassives.effectChance(actor, special.chance), battle.random)) {
         const index = yield* selectSwitch(battle, side, kind, action.switchIndex);
         switchFighter(battle, side, index, kind, events);
+        if (activeFighter(battle,side).fainted) yield* settleEntryFaints(battle,events);
       }
       } finally {
         // Only accepted actions reach this iterator. Failed execution breaks the chain;
@@ -2242,14 +2413,7 @@ const geneOrderBattle = (() => {
           events.push({ type: "effect-expired", side, actor: fighter.base.name, name: effect.definition.name });
         }, effect => ["en-charge-modifier", "en-cost-modifier", "hp-recovery-modifier"].includes(effectKind(effect.definition)));
       }
-      const replacements = [];
-      for (const side of SIDES) {
-        if (!activeFighter(battle, side).fainted) continue;
-        replacements.push({ side, index: yield* selectSwitch(battle, side, "replacement") });
-      }
-      const entries = [];
-      for (const { side, index } of replacements) switchFighter(battle, side, index, "replacement", events, entries);
-      for (const { side, replacement } of entries) applyEntryPassive(battle, side, events, replacement);
+      yield* settleEntryFaints(battle,events,true);
       battle.turn += 1;
     }
     battle.switchedThisTurn = { player: false, enemy: false };
@@ -2258,7 +2422,7 @@ const geneOrderBattle = (() => {
   return { skillSeals, previewSkillSeal, moveRestriction, resetMoveExecutionHistory, prospectiveMoveUses, recordMoveExecution, powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
     isFieldKind, fieldDestination, fieldClearable, fieldPowerMultiplier, elementResistanceMultiplier, effectivePriority, priorityDetails, currentElements, attackElementChange, moveElements, moveHasElement, moveWeaknessMultiplier, sameElementBonusForMove, calculateDamage, effectivenessFor, previewDamage, previewRelease, previewSwitch, moveEffects, moveEffectsWithPassive, decoyValues, residualDamage,
     naturalRecovery, previewTurnEndRecovery, statusStatMultiplier, actionFailureChance, effectiveEnergyCharge, effectiveMoveCost,
-    guardApplies, activeTimed, effectiveSpeed, reverseSpeedActive, compareActionOrder, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };
+    forceSwitchPreview, supportRecipients, applySupportEffect, entryFields, applyEntryFields, previewEntryFields, guardApplies, activeTimed, effectiveSpeed, reverseSpeedActive, compareActionOrder, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };
 })();
 
 // Pure battle calculation and battle-state helpers shared by app.js.

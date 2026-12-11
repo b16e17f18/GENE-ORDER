@@ -184,6 +184,62 @@ const geneOrderRecoveryEffects = (() => {
   return { groups, spec, issues };
 })();
 
+// The added recipient scopes deliberately support only direct friendly recovery/cure/energy effects.
+const geneOrderForceSwitch = (() => {
+  function issues(row, target) {
+    if(row?.effect_group!=='force_switch')return [];
+    const issues=[];
+    for(const [field,valid]of [['damage_type',row.damage_type==='none'],['damage_value',String(row.damage_value??'').trim()!==''&&Number(row.damage_value)===0],['turn',String(row.turn??'').trim()!==''&&Number(row.turn)===0],['target_stat',row.target_stat==='none'],['start_delay',Number(row.start_delay??0)===0]])if(!valid)issues.push({field,message:'強制交代は即時・ダメージなし（none／0／0ターン／target_stat=none／遅延0）で設定してください。'});
+    if(target!==undefined&&target!=='enemy')issues.push({field:'effect_target',message:'強制交代の対象はenemyのみです。'});
+    return issues;
+  }
+  const supports=row=>row?.effect_group==='force_switch'&&!issues(row).length;
+  return {issues,supports};
+})();
+
+// The added recipient scopes deliberately support only direct friendly recovery/cure/energy effects.
+const geneOrderTeamSupport = (() => {
+  const targets=new Set(['self_reserves','self_team']);
+  function supports(row) {
+    if(!row)return false;
+    const value=Number(row.damage_value);
+    if(row.effect_group==='heal'&&row.target_stat==='hp')return ['fixed_hp','percent_maxhp'].includes(row.damage_type)&&Number.isFinite(value)&&value>=0;
+    if(row.effect_group==='heal'&&row.target_stat==='en')return row.damage_type==='none'&&Number.isSafeInteger(value);
+    const spec=geneOrderInstantEffects.spec(row);
+    return !!spec&&['status-cure','set-en'].includes(spec.kind);
+  }
+  function issues(row,target) {
+    if(targets.has(target))return supports(row)?[]:[{field:'effect_target',message:'味方控え・チーム対象は直接HP回復・EN増減／固定・状態異常解除のみ対応しています。'}];
+    return !['self','enemy','',undefined,null].includes(target)?[{field:'effect_target',message:'未対応の効果対象です。'}]:[];
+  }
+  return {targets,supports,issues};
+})();
+
+// Optional battle-effect target_stat identifies an entry stat/status without repurposing guard/element columns.
+const geneOrderEntryFields = (() => {
+  const groups=new Set(['field_entry_damage','field_entry_stat','field_entry_en','field_entry_status','field_entry_heal']);
+  const statuses=['poison','burn','paralysis','frostbite','sleep'];
+  const stats=['phy_atk','phy_def','sp_atk','sp_def','speed'];
+  function spec(row) {
+    if(!row||!groups.has(row.battle_effect_group)||!['self','enemy','both'].includes(row.field_target)||
+      !Number.isSafeInteger(Number(row.turn))||Number(row.turn)<=0||
+      !Number.isSafeInteger(Number(row.start_delay??0))||Number(row.start_delay??0)<0||String(row.damage_value??'').trim()==='')return null;
+    const value=Number(row.damage_value),target=row.target_stat;if(!Number.isFinite(value))return null;
+    const kind=row.battle_effect_group.replaceAll('_','-');
+    if(['field_entry_damage','field_entry_heal'].includes(row.battle_effect_group))return row.damage_type==='percent_maxhp'&&value>=0&&target==='hp'?{kind,value}:null;
+    if(row.battle_effect_group==='field_entry_stat')return row.damage_type==='stat_stage'&&stats.includes(target)&&Number.isSafeInteger(value)&&Math.abs(value)<=6?{kind,value,stat:target}:null;
+    if(row.battle_effect_group==='field_entry_en')return row.damage_type==='none'&&target==='en'&&Number.isSafeInteger(value)?{kind,value}:null;
+    return row.damage_type==='none'&&value===0&&statuses.includes(target)?{kind,status:target}:null;
+  }
+  function issues(row,effects=[]) {
+    if(!groups.has(row.battle_effect_group))return [];
+    const s=spec(row);if(!s)return [{field:'battle_effect_group',message:'設置効果の対象・ダメージ種別・効果量・期間（1以上）・開始遅延（0以上）が不正です。'}];
+    if(s.status&&!effects.some(e=>e.effect_id===s.status&&Number(e.turn)>0&&['status','control','damage'].includes(e.effect_group)))return [{field:'target_stat',message:'付与する状態異常の定義が存在しません。'}];
+    return [];
+  }
+  return {groups,stats,statuses,spec,issues};
+})();
+
 // Shared-field contract; speed values and damage calculations never change.
 const geneOrderReverseSpeedField = {
   group:'field_reverse_speed',
@@ -520,6 +576,10 @@ function validateGeneOrderData(tables, imageExists) {
     masterReference("skills", id, row, "element", elementNames, true);
     masterReference("skills", id, row, "element2", elementNames);
     for (const field of ["effect1", "effect2", "effect3"]) reference("skills", id, row, field, "effects");
+    for(const slot of [1,2,3])if(isSet(row['effect'+slot])){
+      const effect=tables.effects.find(e=>e.effect_id===row['effect'+slot]);
+      for(const issue of [...geneOrderTeamSupport.issues(effect,row['effect_target'+slot]),...geneOrderForceSwitch.issues(effect,row['effect_target'+slot]||'enemy')])add('効果未対応','skills',id,'effect_target'+slot,issue.message);
+    }
     for (const field of ["battle_effect1", "battle_effect2"]) reference("skills", id, row, field, "battleEffects");
     if (isSet(row.power_rule) && !powerGroups.has(row.power_rule)) add("参照不一致", "skills", id, "power_rule", row.power_rule);
   }
@@ -596,6 +656,7 @@ function validateGeneOrderData(tables, imageExists) {
       if (table === "effects") for (const issue of geneOrderRecoveryEffects.issues(row, tables.effects)) {
         add("効果未対応", table, id, issue.field, issue.message);
       }
+      if (table === "effects") for (const issue of geneOrderForceSwitch.issues(row)) add("効果設定不正",table,id,issue.field,issue.message);
       if (table === "effects") for (const issue of geneOrderSkillSeals.issues(row)) {
         add("効果未対応", table, id, issue.field, issue.message);
       }
@@ -611,6 +672,9 @@ function validateGeneOrderData(tables, imageExists) {
         if (String(row.field_clearable ?? "").trim() && !/^(true|false)$/i.test(row.field_clearable)) add("参照不一致", table, id, "field_clearable", row.field_clearable);
       }
       if (table === 'battleEffects') for (const issue of geneOrderReverseSpeedField.issues(row)) {
+        add('効果未対応',table,id,issue.field,issue.message);
+      }
+      if (table === 'battleEffects') for (const issue of geneOrderEntryFields.issues(row,tables.effects)) {
         add('効果未対応',table,id,issue.field,issue.message);
       }
       if (table === "battleEffects" && row.battle_effect_group === "field_element_power") masterReference(table, id, row, "breakthrough_element", elements, true);

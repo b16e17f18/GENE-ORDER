@@ -129,3 +129,4 @@ skill_category_seal_status,変化技封印,skill_category_seal,none,0,3,TRUE,sta
 skill_category_seal_attack,攻撃技封印,skill_category_seal,none,0,3,TRUE,attack,{target}に{name}が発動した！,0,,,,,,,
 skill_repeat_seal,連続使用禁止,skill_repeat_seal,none,0,3,TRUE,last_used,{target}に{name}が発動した！,0,,,,,,,
 skill_seal,特定技封印,skill_seal,none,0,3,TRUE,last_used,{target}に{name}が発動した！,0,,,,,,,
+force_switch,強制交代,force_switch,none,0,0,TRUE,none,{target}は強制的に交代した！,0,,,,,,,

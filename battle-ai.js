@@ -1244,7 +1244,8 @@ const geneOrderAI = (() => {
     const ownFainted = own.filter(fighter=>fighter.fainted).length;
     const knownEnemyFaints = battle.revealedFaints?.[other]?.size ?? 0;
     const enemyUpper = Math.max(knownEnemyFaints,battle.teams[other].length-(target.fainted?0:1));
-    return { switchedThisTurn:{...battle.switchedThisTurn}, faintCountKnowledge:{[side]:[ownFainted,ownFainted],[other]:[knownEnemyFaints,enemyUpper]}, side, opponentMovesComplete: revealFixedMoves, previousSwitch, turn: battle.turn, winner: battle.winner,
+    return { entryFieldSequence:battle.entryFieldSequence??0, switchedThisTurn:{...battle.switchedThisTurn}, faintCountKnowledge:{[side]:[ownFainted,ownFainted],[other]:[knownEnemyFaints,enemyUpper]}, side, opponentMovesComplete: revealFixedMoves, previousSwitch, turn: battle.turn, winner: battle.winner,
+      opponentCount:battle.teams[other].length,
       active: { [side]: battle.active[side], [other]: 0 }, teams: { [side]: team, [other]: [opponent] },
       fields: { [side]: new Map(battle.fields[side]), [other]: new Map(battle.fields[other]), shared: new Map(battle.fields.shared ?? []) }, skills,
       effects: battle.effects, battleEffects: battle.battleEffects, powerRules: battle.powerRules, effectiveness: battle.effectiveness,
@@ -1404,6 +1405,26 @@ const geneOrderAI = (() => {
       if (!(chance > 0)) continue;
       const effect = board[table].get(id);
       const kind = table === "effects" ? go.effectKind(effect) : go.battleEffectKind(effect);
+      if(kind==='force-switch')continue;
+      if(table==='effects'&&geneOrderTeamSupport.targets.has(destination)){
+        if(actor.pending)continue;
+        for(const support of result.supportEffects??[]){
+          if(support.slotIndex!==slotIndex)continue;
+          const fighter=board.teams[side][support.index];let value=0;
+          if(support.kind==='heal'&&!support.active)value=support.recovered*config.HEAL_BASE_WEIGHT;
+          if(['recover-en','set-en'].includes(support.kind)){
+            value=support.delta*config.EN_WEIGHT;
+            if(support.delta>0&&fighter.energy===0)value+=config.EMPTY_ENERGY_PENALTY;
+            if(support.delta<0&&fighter.energy+support.delta===0)value-=config.EMPTY_ENERGY_PENALTY;
+          }
+          if(support.kind==='status-cure')value=support.removed.reduce((sum,status)=>{
+            const current=fighter.statuses.find(s=>s.definition.effect_id===status.id);
+            return sum+config.FIELD_VALUE+(current?go.residualDamage(fighter,current.definition)*Math.min(current.turns,config.STATUS_HORIZON):0);
+          },0);
+          score+=value*support.chance/100;
+        }
+        continue;
+      }
       const shared = go.isFieldKind(kind) && go.fieldDestination(effect) === "both";
       const self = shared || (go.isFieldKind(kind) ? go.fieldDestination(effect) : destination) === "self";
       if (!self && timing && timing.targetHp <= 0) continue;
@@ -1531,6 +1552,10 @@ const geneOrderAI = (() => {
         const projected = { ...board, fields: { ...board.fields, [fieldSide]: fields } };
         value = shared ? fieldAttackGain(board, side, projected) - fieldAttackGain(board, other, projected)
           : fieldAttackGain(board, recipientSide, projected) * (self ? 1 : -1);
+      } else if (geneOrderEntryFields.spec(effect)) {
+        const fieldSide=shared?'shared':self?side:other,old=board.fields[fieldSide].get(id);
+        const added=Math.max(0,Math.min(effect.turn,config.STATUS_HORIZON)-Math.max(0,(old?.expires??board.turn)-board.turn));
+        if(added)value=entryFieldValue(board,side,{id,definition:effect,sourceSide:side},shared?['player','enemy']:[self?side:other],config)*added/config.STATUS_HORIZON;
       } else if (kind === "field-periodic-damage") {
         const old = board.fields[self ? side : other].get(id);
         const addedTurns = Math.max(0, Math.min(effect.turn, config.STATUS_HORIZON) - Math.max(0, (old?.expires ?? board.turn) - board.turn));
@@ -1546,13 +1571,17 @@ const geneOrderAI = (() => {
           value = fieldAttackGain(board, self ? other : side, { ...board, teams: { ...board.teams, [recipientSide]: team } }) * (self ? -1 : 1);
         }
       } else if (kind === "clear-field") {
-        value = [...board.fields[self ? side : other].values()].filter(e => go.fieldClearable(e.definition) && go.activeTimed(e, board.turn))
+        const clearedSide=self?side:other;
+        value = [...board.fields[clearedSide].values()].filter(e => !geneOrderEntryFields.spec(e.definition) && go.fieldClearable(e.definition) && go.activeTimed(e, board.turn))
           .reduce((sum, e) => sum + (go.battleEffectKind(e.definition) === "field-periodic-damage" ? -1 : 1) * config.FIELD_VALUE * (self ? -1 : 1), 0);
         if (board.fields.shared?.size) {
           const shared = new Map([...board.fields.shared].filter(([, entry]) => !go.fieldClearable(entry.definition)));
           const projected = { ...board, fields: { ...board.fields, shared } };
           value += fieldAttackGain(board, side, projected, true) - fieldAttackGain(board, other, projected, true);
           value += speedOrderValue(projected, side, config) - speedOrderValue(board, side, config);
+        }
+        for(const entry of [...board.fields[clearedSide].values(),...(board.fields.shared?.values()??[])])if(geneOrderEntryFields.spec(entry.definition)&&go.fieldClearable(entry.definition)&&go.activeTimed(entry,board.turn)){
+          value-=entryFieldValue(board,side,entry,entry.definition.field_target==='both'?['player','enemy']:[clearedSide],config);
         }
       } else if (kind === 'field-reverse-speed') {
         const projected = {...board,fields:{...board.fields,shared:new Map(board.fields.shared)}};
@@ -1585,6 +1614,23 @@ const geneOrderAI = (() => {
       score += value * chance / 100;
     }
 
+    const force=(release??result).forceSwitch;
+    // The enemy bench is private: use only public team size/faints and the public active profile.
+    const knownFaints=board.faintCountKnowledge?.[other]?.[0]??0;
+    const possibleReserves=board.opponentCount==null?go.switchTargets(board,other).length:Math.max(0,board.opponentCount-knownFaints-1);
+    if(force?.possible&&possibleReserves>0){
+      const targetAfter=(release??result).targetAfter??target;
+      const stages=STATS.reduce((sum,stat)=>sum+targetAfter.stages[stat],0)*config.STAGE_WEIGHT;
+      const incoming={...targetAfter,stages:Object.fromEntries(STATS.map(stat=>[stat,0])),timedEffects:new Map(),bind:null,decoy:null};
+      const proxyTeam=board.teams[other].slice();proxyTeam[board.active[other]]=incoming;
+      const proxyBoard={...board,teams:{...board.teams,[other]:proxyTeam}};
+      const entries=go.activeFighter(go.previewEntryFields(proxyBoard,other,go.entryFields(board,other)),other);
+      const environmental=(incoming.hp-entries.hp)*config.SWITCH_THREAT_WEIGHT+(incoming.energy-entries.energy)*config.EN_WEIGHT;
+      const entryStages=-STATS.reduce((sum,stat)=>sum+entries.stages[stat],0)*config.STAGE_WEIGHT;
+      const entryStatuses=entries.statuses.filter(s=>!targetAfter.statuses.some(old=>old.definition.effect_id===s.definition.effect_id)).length*config.FIELD_VALUE;
+      const bindCost=targetAfter.bind?go.residualDamage(targetAfter,targetAfter.bind.definition)*Math.min(targetAfter.bind.turns,config.STATUS_HORIZON):0;
+      score+=(config.FIELD_VALUE+stages+(targetAfter.pending?config.FIELD_VALUE:0)+environmental+entryStages+entryStatuses-bindCost)*force.chance/100;
+    }
     if (!actor.pending) for (const effect of geneOrderPassives.useStageEffects(actor, move)) {
       const current = go.activeFighter(stageBoard, side);
       const prediction = go.previewStageChange(current, effect.stat, effect.value, { source: current });
@@ -1609,10 +1655,17 @@ const geneOrderAI = (() => {
       const risk = reason === "normal" ? next.danger * config.SWITCH_THREAT_WEIGHT : 0;
       const score = (next.score + entry - position.score) * config.SWITCH_GAIN_WEIGHT *
         enemyAiTypeMultiplier(config, "SWITCH_MATCHUP_ADVANTAGE_MULTIPLIER") - risk - recent -
-        (reason === "normal" ? config.SWITCH_COST : 0);
-      return { action: { type: "switch", index }, score, label: incoming.base.name,
+        (reason === "normal" ? config.SWITCH_COST : 0) - (incoming.fainted?config.SURVIVAL_LOSS:0);
+      return { action: { type: "switch", index }, score, fatal:incoming.fainted, label: incoming.base.name,
         reason: reason + "：交代後の攻守・HP/EN・登場効果" };
     }).sort((a, b) => b.score - a.score);
+  }
+
+  function entryFieldValue(board, side, entry, destinations, config) {
+    // Opponent reserves remain private. Use the public active profile as a future-entry proxy.
+    let projected=board;
+    for(const destination of destinations)projected=geneOrderBattle.previewEntryFields(projected,destination,[entry]);
+    return (matchup(projected,side,config).score-matchup(board,side,config).score)*config.SUPPORT_RISK;
   }
 
   function speedOrderValue(board, side, config) {

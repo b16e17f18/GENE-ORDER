@@ -57,7 +57,9 @@ export class BattleFlow {
       const result=execute(),views=Object.fromEntries(['player','enemy'].map(s=>[s,this.adapter.projectResult(this.session,result,s)]));
       if(continuing) {
         for(const s of ['player','enemy'])this.held[s].push(...views[s].events);
-        if(result.pendingSwitch){this.revision++;this.notify();return;}
+        // A partially selected simultaneous replacement has no public events yet.
+        // Hazard KOs after actual entry are public progress: publish/play them before another choice.
+        if(result.pendingSwitch&&!views.player.events.length&&!views.enemy.events.length){this.revision++;this.notify();return;}
         for(const s of ['player','enemy']){views[s].events=this.held[s];this.held[s]=[];}
       }
       this.revision++;this.phase='playback';this.acks.clear();
