@@ -1,2 +1,6 @@
 team_id,name,description,individual1,individual2,individual3,individual4,individual5,individual6
 チームID,チーム名,チーム説明,個体1のID,個体2のID,個体3のID,個体4のID,個体5のID,個体6のID
+team_A,チームA：速攻型,高い攻撃力と素早さを活かして速攻を仕掛けるチーム。,A1,A2,A3,A4,A5,A6
+team_B,チームB：バランス型,多様な役割を組み合わせて柔軟に戦うチーム。,B1,B2,B3,B4,B5,B6
+team_C,チームC：重量型,高い耐久力と攻撃力を活かして戦うチーム。,C1,C2,C3,C4,C5,C6
+team_D,チームD：耐久型,高い耐久力と回復・状態異常などを活かして戦うチーム。,D1,D2,D3,D4,D5,D6

@@ -181,7 +181,7 @@ const geneOrderBattle = (() => {
       const definition=fighter.formDefs?.find(row=>row.form_id===effect.formId && row.character_id===fighter.base.character_id && row.trigger_type==="passive");
       if(!definition || fighter.form?.form_id===definition.form_id || (definition.once&&(fighter.formUses?.get(definition.form_id)??0)>0) ||
         !geneOrderPassives.formConditionMatches(fighter,effect.condition,trigger)) continue;
-      const base={...fighter.base,...definition.overrides,skillIds:geneOrderFormData.skillsForForm(fighter.base.skillIds ?? [],definition)}, oldMaxHp=fighter.maxHp, oldHp=fighter.hp;
+      const base={...fighter.base,...definition.overrides,...fighter.base.formStatOverrides?.[definition.form_id],skillIds:geneOrderFormData.skillsForForm(fighter.base.skillIds ?? [],definition)}, oldMaxHp=fighter.maxHp, oldHp=fighter.hp;
       const maxHp=base.hp;
       const previous=formProfile(fighter),elementChanged=Boolean(fighter.form?.elementChanged)||Object.keys(definition.elementOverrides??{}).length>0;
       base.element_1=previous.element_1;base.element_2=previous.element_2;

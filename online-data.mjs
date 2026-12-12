@@ -1,6 +1,6 @@
 // Same byte framing as the Node adapter's dataVersion. This checks the static
 // client's actual CSV bytes, not an echo of the server's claimed version.
-export const CSV_PATHS = ['./data/character.csv','./data/passive.csv','./data/passive_type.csv','./data/form.csv','./data/skill.csv','./data/animation.csv','./data/effect.csv','./data/battle_effect.csv','./data/power_rule.csv','./data/element.csv','./data/element_effectiveness.csv','./data/species.csv'];
+export const CSV_PATHS = ['./data/character.csv','./data/passive.csv','./data/passive_type.csv','./data/form.csv','./data/skill.csv','./data/animation.csv','./data/effect.csv','./data/battle_effect.csv','./data/power_rule.csv','./data/element.csv','./data/element_effectiveness.csv','./data/species.csv','./data/individual.csv','./data/team.csv','./data/gene_order.csv','./data/learnset.csv'];
 export async function csvDataVersion(read, subtle = globalThis.crypto.subtle) {
   const encoder = new TextEncoder(), chunks = [];
   for (const path of CSV_PATHS) {

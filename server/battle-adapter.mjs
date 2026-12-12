@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
+import {RENTAL_TABLES,readRentalTable,createRentalCatalog} from './rental-teams.mjs';
 import {publicEvent} from './public-event.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -54,6 +55,10 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     if ([shared.ids[key], ...shared.columns[key]].some(column => !header.includes(column))) throw new Error('Missing CSV column: ' + path);
     return [key, shared.rows(text)];
   }));
+  for (const [key,path] of Object.entries(RENTAL_TABLES)) {
+    const bytes=readFileSync(resolve(root,path));csvFiles.push([key,path,bytes]);
+    tables[key]=readRentalTable(new TextDecoder('utf-8',{fatal:true}).decode(bytes),key,shared.parse);
+  }
   const diagnostics = clone(shared.validate(tables, path => existsSync(resolve(root, decodeURIComponent(path)))));
   if (diagnostics.some(d => d.level === '重複ID')) throw new Error('Duplicate master IDs: ' + JSON.stringify(diagnostics.filter(d => d.level === '重複ID')));
   const elements = shared.lookup(tables.elements, 'element_id'), species = shared.lookup(tables.species, 'species_id');
@@ -84,11 +89,10 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
   if ([...effectiveness.values()].some(chart => chart.size !== effectiveness.size)) throw new Error('Incomplete element chart');
   const assets = { skills, effects, battleEffects, forms, passives, powerRules, effectiveness };
   const dataVersion = hashFiles(csvFiles.map(([, path, bytes]) => [path, bytes]));
-  const engineVersion = hashFiles([...scripts, ['server/battle-adapter.mjs', readFileSync(new URL('./battle-adapter.mjs', import.meta.url))]]);
+  const engineVersion = hashFiles([...scripts, ['training-data.js',readFileSync(resolve(root,'training-data.js'))],['server/rental-teams.mjs',readFileSync(new URL('./rental-teams.mjs',import.meta.url))],['server/battle-adapter.mjs', readFileSync(new URL('./battle-adapter.mjs', import.meta.url))]]);
   const rulesetVersion = hashFiles([['data', Buffer.from(dataVersion)], ['engine', Buffer.from(engineVersion)]]);
 
-  function characterIssue(id) {
-    const c = characters.get(id);
+  function characterIssue(id, c = characters.get(id)) {
     if (!c || !Number.isSafeInteger(c.slot) || c.slot <= 0) return 'Unavailable character';
     if (!effectiveness.has(c.element_1) || (c.element_2 && !effectiveness.has(c.element_2)) || !c.species_id || ![c.hp,c.phy_atk,c.phy_def,c.sp_atk,c.sp_def,c.speed].every(n => Number.isSafeInteger(n) && n > 0) || !Number.isSafeInteger(c.energy_charge) || c.energy_charge < 0) return 'Invalid character stats or master reference';
     if (c.skillIds.some(skill => !skills.has(skill))) return 'Unknown learned skill';
@@ -97,13 +101,14 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     return '';
   }
 
+  const rentals=createRentalCatalog(tables,{characters,skills,forms,passives,characterIssue,moveIssue:move=>shared.go.moveAvailability(move,assets).issues.length,grade:shared.grade});
   function validateTeam(ids, lead, { partial = false } = {}) {
     if (!Array.isArray(ids) || ids.length > 3 || (!partial && ids.length !== 3) || new Set(ids).size !== ids.length ||
       ids.some(id => typeof id !== 'string' || characterIssue(id)) || (ids.length ? !ids.includes(lead) : lead !== null)) throw new Error('Invalid team or lead');
     return [lead, ...ids.filter(id => id !== lead)].filter(Boolean);
   }
   function lobbyCatalog() {
-    return { dataVersion, teamSize: 3, effectiveness:tables.effectiveness.map(r=>({attack:r.attack_element,defense:r.defense_element,multiplier:Number(r.multiplier)})), elements: tables.elements.map(row => ({ id: row.element_id, name: row.name })),
+    return { dataVersion, teamSize: 3, rentalTeams:rentals.catalog(), formats:["vs3","vs6"], effectiveness:tables.effectiveness.map(r=>({attack:r.attack_element,defense:r.defense_element,multiplier:Number(r.multiplier)})), elements: tables.elements.map(row => ({ id: row.element_id, name: row.name })),
       roster: [...characters.values()].filter(c => !characterIssue(c.character_id)).map(c => ({
         character_id: c.character_id, name: c.name, slot: c.slot, elements: [c.element_1,c.element_2].filter(Boolean), imageSrc: c.imageSrc })) };
   }
@@ -136,14 +141,15 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
       fields:{self:fields(side),opponent:fields(other)} });
   }
 
-  function createBattle({ player, enemy, seed, captureFrames = false }) {
+  function createBattle({ player, enemy, seed, captureFrames = false, rentalTeams = null, format = null }) {
     const random = seededRandom(seed);
-    const team = ids => {
+    const team = (ids,teamSide) => {
       if (!Array.isArray(ids) || ids.length !== 3 || new Set(ids).size !== ids.length) throw new Error('Select exactly 3 distinct character IDs');
+      if(rentalTeams){rentals.selection(rentalTeams[teamSide],ids,ids[0],{format});return ids.map(id=>rentals.profile(id));}
       return ids.map(id => { const issue = characterIssue(id); if (issue) throw new Error(id + ': ' + issue); return characters.get(id); });
     };
-    const initial = clone({ player, enemy, seed, rulesetVersion, captureFrames });
-    const options = clone({ ...assets, player: team(player), enemy: team(enemy) });
+    const initial = clone({ player, enemy, seed, rulesetVersion, captureFrames, rentalTeams, format });
+    const options = clone({ ...assets, player: team(player,"player"), enemy: team(enemy,"enemy") });
     const battle = shared.go.createBattle({ ...options, random, manualSwitches: true, captureFrame:captureFrames ? battle => Object.fromEntries(SIDES.map(side=>[side,initialView({battle},side)])) : null });
     const history = [];
     return {
@@ -190,6 +196,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
 
   return {
     dataVersion, engineVersion, rulesetVersion, diagnostics,
+    rentalDiagnostics: clone(rentals.issues), rentals,
     counts: Object.fromEntries(Object.entries(tables).map(([key, rows]) => [key, rows.length])),
     eligibleCharacterIds: () => [...characters.keys()].filter(id => !characterIssue(id)),
     createBattle, validateTeam, lobbyCatalog, initialView, controls, projectResult,

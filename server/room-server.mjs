@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { loadBattleAdapter } from './battle-adapter.mjs';
 import {loadRuntimeConfig,createClientAddressResolver} from './runtime-config.mjs';
 import {ONLINE_CONFIG} from '../online-config.mjs';
+import {RENTAL_COMMANDS,newRentalState,rentalView,prepareRental,validateRentalReady} from './rental-lobby.mjs';
 import { BattleFlow } from './battle-flow.mjs';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -53,7 +54,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
   function authFail(peer,code,requestId){const entry=addressState(peer.address);if(entry){if(clock.now()-entry.authStart>=limits.authWindowMs){entry.authStart=clock.now();entry.failures=0;}entry.failures++;}return fail(peer,code,requestId);}
   function releaseRoom(room){
     clock.clearTimeout(room.cleanupTimer);room.cleanupTimer=null;
-    for(const member of room.members.values()){invalidate(member);member.room=null;member.seat=null;member.team=[];member.ready=false;}
+    for(const member of room.members.values()){invalidate(member);member.room=null;member.seat=null;member.team=[];member.ready=false;Object.assign(member,newRentalState());}
     room.members.clear();room.battle=null;rooms.delete(room.code);
   }
   function retainTerminal(room){
@@ -63,12 +64,12 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
   }
   function publish(room, event, seat, reason) {
     const members = { host: room.members.has('host'), guest: room.members.has('guest') };
-    for (const peer of room.members.values()) send(peer, { type: 'room', roomId: room.id, code: room.code, you: peer.seat, members, event, seat, phase:room.phase, ready:{host:!!room.members.get('host')?.ready,guest:!!room.members.get('guest')?.ready}, ownTeam:{ids:[...peer.team],lead:peer.lead}, ...(reason ? { reason } : {}) });
+    for (const peer of room.members.values()) send(peer, { type: 'room', roomId: room.id, code: room.code, you: peer.seat, members, event, seat, phase:room.phase, ready:{host:!!room.members.get('host')?.ready,guest:!!room.members.get('guest')?.ready}, ownTeam:{ids:[...peer.team],lead:peer.lead}, ...(room.format!=='legacy'?rentalView(room,peer,battleAdapter):{}), ...(reason ? { reason } : {}) });
   }
   function invalidate(peer) {clock.clearTimeout(peer.expiryTimer);if(peer.token)tokens.delete(peer.token);peer.token=null;peer.expiryTimer=null;}
   function credential(peer) {
     peer.token=randomBytes(32).toString('base64url');tokens.set(peer.token,peer);
-    send(peer,{type:'resume_token',token:peer.token,roomId:peer.room.id,reconnectGraceMs});
+    send(peer,{type:'resume_token',token:peer.token,roomId:peer.room.id,reconnectGraceMs,lobby:peer.room.format!=='legacy'});
   }
   function connectionState(room) {
     return Object.fromEntries(['host','guest'].map(seat=>[seat,room.members.get(seat)?.ws?.readyState===WebSocket.OPEN]));
@@ -80,27 +81,27 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
   }
   function suspend(peer) {
     const room=peer.room;if(!room)return;
-    if(!['battle','finished'].includes(room.phase))return depart(peer,'disconnect');
+    if(!['battle','finished'].includes(room.phase)&&!(room.phase==='preparing'&&room.format!=='legacy'))return depart(peer,'disconnect');
     peer.ws=null;clock.clearTimeout(peer.expiryTimer);peer.deadline=clock.now()+reconnectGraceMs;
     peer.expiryTimer=clock.setTimeout(()=>{if(peer.room===room&&!peer.ws)depart(peer,'reconnect_timeout');},reconnectGraceMs);
-    peer.expiryTimer?.unref?.();pauseNotice(room);
+    peer.expiryTimer?.unref?.();if(room.battle)pauseNotice(room);else publish(room,'peer_disconnected',peer.seat);
   }
   function resume(peer,input) {
     if(peer.room)return fail(peer,'ALREADY_IN_ROOM',input.requestId);
     if(typeof input.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(input.token)||typeof input.roomId!=='string')return authFail(peer,'INVALID_TOKEN',input.requestId);
     const old=tokens.get(input.token),room=old?.room;
-    if(!old||!room||room.id!==input.roomId||!['battle','finished'].includes(room.phase))return authFail(peer,'INVALID_TOKEN',input.requestId);
+    if(!old||!room||room.id!==input.roomId||(!['battle','finished'].includes(room.phase)&&!(room.phase==='preparing'&&room.format!=='legacy')))return authFail(peer,'INVALID_TOKEN',input.requestId);
     if(old.deadline&&clock.now()>=old.deadline){depart(old,'reconnect_timeout');return fail(peer,'RECONNECT_EXPIRED',input.requestId);}
     clock.clearTimeout(old.expiryTimer);
     const oldSocket=old.ws;
-    Object.assign(peer,{room,seat:old.seat,team:old.team,lead:old.lead,ready:old.ready,dataVersion:old.dataVersion,token:old.token,deadline:null});
+    Object.assign(peer,{room,seat:old.seat,team:old.team,lead:old.lead,ready:old.ready,dataVersion:old.dataVersion,token:old.token,deadline:null,...Object.fromEntries(Object.keys(newRentalState()).map(key=>[key,old[key]]))});
     room.members.set(peer.seat,peer);tokens.set(peer.token,peer);
     old.revoked=true;old.room=null;old.seat=null;old.token=null;
     if(oldSocket){peers.delete(oldSocket);oldSocket.close(1000,'Connection replaced');}
-    room.battle.flow.refreshRevision();
-    catalogFor(peer);publish(room,'peer_reconnected',peer.seat);pauseNotice(room);
+    if(room.battle)room.battle.flow.refreshRevision();
+    catalogFor(peer);publish(room,'peer_reconnected',peer.seat);if(room.battle)pauseNotice(room);
     // Both sides discard old playback and re-sync; previously acknowledged sides do not ACK twice.
-    for(const member of room.members.values())send(member,room.battle.flow.restore(member.seat==='host'?'player':'enemy'));
+    if(room.battle)for(const member of room.members.values())send(member,room.battle.flow.restore(member.seat==='host'?'player':'enemy'));
   }
   function depart(peer, reason) {
     const room = peer.room;
@@ -108,7 +109,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
     invalidate(peer);
     const seat = peer.seat;
     peer.room = null; peer.seat = null; room.members.delete(seat);
-    peer.team = []; peer.lead = null; peer.ready = false;
+    peer.team = []; peer.lead = null; peer.ready = false;Object.assign(peer,newRentalState());
     for (const member of room.members.values()) member.ready = false;
     if (room.phase === 'battle') {room.battle?.flow.abort(reason);if(room.phase!=='finished')room.phase = 'ended';}
     if(room.phase==='ended'||room.phase==='finished')for(const [otherSeat,member] of room.members){invalidate(member);if(!member.ws){room.members.delete(otherSeat);member.room=null;member.seat=null;}}
@@ -118,13 +119,14 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
   }
   function catalogFor(peer) { send(peer, {type:'catalog',...battleAdapter.lobbyCatalog()}); }
   function startBattle(room) {
-    if (room.phase !== 'preparing' || room.members.size !== 2 || ![...room.members.values()].every(p=>p.ready)) return;
+    if (room.phase !== 'preparing' || room.members.size !== 2 || ![...room.members.values()].every(p=>p.ready&&p.ws?.readyState===WebSocket.OPEN)) return;
     room.phase = 'starting';
     try {
       const host=room.members.get('host'),guest=room.members.get('guest');
       if ([host,guest].some(p=>p.dataVersion!==battleAdapter.dataVersion)) throw Error('Version mismatch');
-      const player=battleAdapter.validateTeam(host.team,host.lead),enemy=battleAdapter.validateTeam(guest.team,guest.lead);
-      const session=battleAdapter.createBattle({player,enemy,seed:randomBytes(4).readUInt32LE(),captureFrames:true});
+      const rental=room.format!=='legacy',validate=p=>rental?battleAdapter.rentals.selection(p.rentalId,p.team,p.lead,{format:room.format}):battleAdapter.validateTeam(p.team,p.lead);
+      const player=validate(host),enemy=validate(guest);
+      const session=battleAdapter.createBattle({player,enemy,...(rental?{format:room.format,rentalTeams:{player:host.rentalId,enemy:guest.rentalId}}:{}),seed:randomBytes(4).readUInt32LE(),captureFrames:true});
       const id=randomUUID(),views=[battleAdapter.initialView(session,'player'),battleAdapter.initialView(session,'enemy')];
       const flow=new BattleFlow(battleAdapter,session,id,(side,payload)=>{const peer=room.members.get(side==='player'?'host':'guest');if(peer)send(peer,payload);},()=>{room.phase='finished';retainTerminal(room);},reason=>{room.phase='ended';room.battle=null;for(const member of room.members.values())invalidate(member);retainTerminal(room);if(reason==='SERVER_ERROR')publish(room,'battle_stopped');});
       room.battle={id,session,flow};room.phase='battle';
@@ -142,6 +144,13 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
     if(room.phase!=='preparing')return fail(peer,'BATTLE_STARTED',input.requestId);
     if(input.type==='ready' && typeof input.ready!=='boolean')return fail(peer,'INVALID_MESSAGE',input.requestId);
     if(input.dataVersion!==battleAdapter.dataVersion){return fail(peer,'DATA_MISMATCH',input.requestId);}
+    if(room.format!=='legacy'){
+      try{if(RENTAL_COMMANDS.includes(input.type)){prepareRental(room,peer,input,battleAdapter);peer.dataVersion=input.dataVersion;publish(room,'rental_changed');return;}
+        if(input.type!=='ready')throw Error('WRONG_PHASE');validateRentalReady(room,peer,input,battleAdapter);
+      }catch(error){return fail(peer,['STALE_SETUP','LOBBY_PAUSED','SELECTION_LOCKED','WRONG_PHASE','INVALID_RENTAL','INVALID_SELECTION'].includes(error.message)?error.message:'INVALID_SELECTION',input.requestId);}
+      peer.ready=input.ready;peer.dataVersion=input.dataVersion;publish(room,'ready_changed');startBattle(room);return;
+    }
+    if(RENTAL_COMMANDS.includes(input.type))return fail(peer,'WRONG_PHASE',input.requestId);
     if(input.type==='team') {
       try { battleAdapter.validateTeam(input.team,input.lead,{partial:true}); } catch { return fail(peer,'INVALID_TEAM',input.requestId); }
       peer.team=[...input.team];peer.lead=input.lead;peer.ready=false;peer.dataVersion=input.dataVersion;
@@ -162,8 +171,9 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
     try { if (binary) throw Error(); input = JSON.parse(bytes.toString()); } catch { return fail(peer, 'INVALID_MESSAGE'); }
     if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.type !== 'string' ||
       typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(input.requestId)) return fail(peer, 'INVALID_MESSAGE');
-    const keys = input.type === 'resume'?['type','requestId','roomId','token']:input.type === 'join' ? ['type','requestId','code'] : input.type === 'team' ? ['type','requestId','team','lead','dataVersion'] : input.type === 'ready' ? ['type','requestId','ready','dataVersion'] : input.type==='action'?['type','requestId','battle_id','turn','revision','action']:input.type==='replace'?['type','requestId','battle_id','turn','revision','index']:input.type==='battle_ack'?['type','requestId','battle_id','revision']:['type','requestId'];
-    if (!['create','join','leave','team','ready','action','replace','battle_ack','resume'].includes(input.type) || Object.keys(input).some(key => !keys.includes(key))) return fail(peer, 'INVALID_MESSAGE', input.requestId);
+    const rentalKeys={rental_team:['teamId'],rental_lock:[],rental_selection:['ids'],rental_confirm:[],rental_lead:['lead']};
+    const keys = RENTAL_COMMANDS.includes(input.type)?['type','requestId','dataVersion','setupRevision',...rentalKeys[input.type]]:input.type==='create'?['type','requestId','format']:input.type === 'resume'?['type','requestId','roomId','token']:input.type === 'join' ? ['type','requestId','code'] : input.type === 'team' ? ['type','requestId','team','lead','dataVersion'] : input.type === 'ready' ? ['type','requestId','ready','dataVersion','setupRevision'] : input.type==='action'?['type','requestId','battle_id','turn','revision','action']:input.type==='replace'?['type','requestId','battle_id','turn','revision','index']:input.type==='battle_ack'?['type','requestId','battle_id','revision']:['type','requestId'];
+    if (!['create','join','leave','team','ready','action','replace','battle_ack','resume',...RENTAL_COMMANDS].includes(input.type) || Object.keys(input).some(key => !keys.includes(key))) return fail(peer, 'INVALID_MESSAGE', input.requestId);
     if(['action','replace','battle_ack'].includes(input.type)&&
       (typeof input.battle_id!=='string'||input.battle_id.length>64||!Number.isSafeInteger(input.revision)||input.revision<0||
        (input.type!=='battle_ack'&&(!Number.isSafeInteger(input.turn)||input.turn<1))||
@@ -187,13 +197,14 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
       try{peer.room.battle.flow.command(peer.seat==='host'?'player':'enemy',input);}catch(error){const code=FLOW_ERRORS.has(error?.message)?error.message:'SERVER_ERROR';if(code==='SERVER_ERROR')abortRoom(peer.room);fail(peer,code,input.requestId);}
       return;
     }
-    if (['team','ready'].includes(input.type))return prepare(peer,input);
+    if (['team','ready',...RENTAL_COMMANDS].includes(input.type))return prepare(peer,input);
     if (peer.room) return fail(peer, 'ALREADY_IN_ROOM', input.requestId);
     if (input.type === 'create') {
+      if(input.format!==undefined&&!['vs3','vs6'].includes(input.format))return fail(peer,'INVALID_FORMAT',input.requestId);
       if (rooms.size >= maxRooms) return fail(peer, 'SERVER_FULL', input.requestId);
       let code;for(let attempt=0;attempt<32;attempt++){const candidate=makeCode(codeRandomBytes);if(!rooms.has(candidate)){code=candidate;break;}}
       if(!code)return fail(peer,'SERVER_FULL',input.requestId);
-      const room = { id: randomUUID(), code, members: new Map(), phase:'preparing', battle:null };
+      const room = { id: randomUUID(), code, members: new Map(), phase:'preparing', format:input.format??'legacy', battle:null };
       peer.seat = 'host'; peer.room = room; room.members.set(peer.seat, peer); rooms.set(code, room);
       publish(room, 'created', peer.seat);catalogFor(peer);credential(peer); return;
     }
@@ -221,7 +232,7 @@ export function createRoomServer({ allowedOrigins = DEFAULT_ORIGINS, trustedProx
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws,address));
   });
   wss.on('connection', (ws,address) => {
-    const peer = { ws, address, invalid:0, id: randomUUID(), room: null, seat: null, requests: new Set(), window: clock.now(), messages: 0, alive: true, team:[],lead:null,ready:false,dataVersion:null };
+    const peer = { ws, address, invalid:0, id: randomUUID(), room: null, seat: null, requests: new Set(), window: clock.now(), messages: 0, alive: true, team:[],lead:null,ready:false,dataVersion:null,...newRentalState() };
     peers.set(ws, peer);
     ws.on('pong', () => { peer.alive = true; });
     ws.on('message', (bytes, binary) => {try{message(peer,bytes,binary);}catch{abortRoom(peer.room);fail(peer,'SERVER_ERROR');}});

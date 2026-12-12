@@ -55,6 +55,19 @@ const geneOrderTraining = (() => {
     return result;
   }
 
+  function battleProfile(character, individual, order, forms = []) {
+    const calculated = calculateStats(character, individual, order);
+    if (!calculated) return null;
+    const formStatOverrides = {};
+    for (const form of forms) if (form.character_id === character.character_id && form.trigger_type === 'passive') {
+      const values = calculateStats({ ...character, ...form.overrides }, individual, order);
+      if (!values) return null;
+      formStatOverrides[form.form_id] = values;
+    }
+    return { ...character, ...calculated, individual_id: individual.individual_id,
+      skillIds: skillSlots.map(slot => individual[slot]).filter(Boolean), formStatOverrides };
+  }
+
   function learnedSkills(rows, characterId, currentPhase = Infinity) {
     return rows.filter(row => {
       const phase = integer(row.phase, 1);
@@ -64,7 +77,7 @@ const geneOrderTraining = (() => {
 
   return Object.freeze({
     statFields, stats, boostedStats, skillSlots, teamSlots, pointLimit, totalLimit,
-    integer, orderPair, orderMultipliers, pointAllocation, calculateStats, learnedSkills,
+    integer, orderPair, orderMultipliers, pointAllocation, calculateStats, battleProfile, learnedSkills,
   });
 })();
 
