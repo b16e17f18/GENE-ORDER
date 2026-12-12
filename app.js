@@ -3971,7 +3971,7 @@ async function loadGameData() {
   if (passiveTypes.issues.length) {
     throw new Error("./data/passive_type.csv: " + passiveTypes.issues.map((issue) => issue.id + " " + issue.field).join(" / "));
   }
-  const forms = new Map(tables.forms.map(geneOrderFormData.normalize).map(row=>[row.form_id,row]));
+  const forms = new Map(tables.forms.map(row=>geneOrderFormData.normalize(row,elementNames)).map(row=>[row.form_id,row]));
   for (const form of forms.values()) Object.assign(form, imageSources.get(form.imageSrc));
   const passiveFields = new Map([...tables.battleEffects.map(d => [d.battle_effect_id, d]), ...forms]);
   const passives = new Map(tables.passives.filter((row) => row.passive_id && row.name).map((row) => (

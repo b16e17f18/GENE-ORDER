@@ -191,6 +191,27 @@ const geneOrderUI = (() => {
       (hideValue ? '' : '<strong class="detail-stat-value">' + escapeHtml(value) + '</strong>') + '</div>';
   }
 
+  // Basic chart only: no battle passives, fields or temporary effects.
+  function basicResistances(base, data) {
+    return [...data.elements.keys()].map(element => ({ element,
+      multiplier: geneOrderBattle.effectivenessFor(element, { base }, data.effectiveness),
+    })).filter(entry => entry.multiplier !== 1);
+  }
+
+  function dexNavigation(entries, id) {
+    const index = entries.findIndex(entry => entry.character_id === id);
+    return { previous: index > 0 ? entries[index - 1].character_id : null,
+      next: index >= 0 && index + 1 < entries.length ? entries[index + 1].character_id : null };
+  }
+
+  function keepDexSelectionVisible(list, selected) {
+    if (!list || !selected) return;
+    const bounds = list.getBoundingClientRect(), item = selected.getBoundingClientRect();
+    const top = bounds.top + list.clientTop, bottom = top + list.clientHeight;
+    if (item.top < top) list.scrollTop += item.top - top;
+    else if (item.bottom > bottom) list.scrollTop += item.bottom - bottom;
+  }
+
   function mount(root, data, { limit = TEAM_LIMIT } = {}) {
     const template = document.getElementById("legacy-screens");
     const debug = document.querySelector(".go-preview");
@@ -306,6 +327,34 @@ const geneOrderUI = (() => {
     const settings = { team: { player: [], enemy: [] }, lead: {}, mode: "random-enemy" };
     let side = "player";
     let returnFocus;
+    let returnScroll = [];
+    let dexId = null;
+    let dexPosition = { list: 0, panel: 0 };
+
+    function rememberReturnFocus(control) {
+      returnFocus = control;
+      returnScroll = [];
+      for (let node = control?.parentElement; node; node = node.parentElement) {
+        returnScroll.push({ node, top: node.scrollTop, left: node.scrollLeft });
+      }
+    }
+
+    function restoreReturnFocus() {
+      returnFocus?.focus({ preventScroll: true });
+      for (const { node, top, left } of returnScroll) { node.scrollTop = top; node.scrollLeft = left; }
+    }
+
+    function rememberDexPosition() {
+      const panel = $("dexPanel"), list = panel.querySelector(".dex-list");
+      if (list) dexPosition = { list: list.scrollTop, panel: panel.scrollTop };
+    }
+
+    function closeOverlay(name) {
+      if (name === "dex") rememberDexPosition();
+      $(name + "Overlay").classList.add("is-hidden");
+      restoreReturnFocus();
+    }
+
     let match;
     let randomBattle = false;
     let randomOpponent = false;
@@ -348,8 +397,8 @@ const geneOrderUI = (() => {
 
     function showPage(next) {
       if (next === "dex") {
-        returnFocus = document.activeElement;
-        showDex(data.characters[0]?.character_id);
+        rememberReturnFocus(document.activeElement);
+        showDex(dexId ?? data.characters[0]?.character_id);
         return;
       }
       expandedMoveId = null;
@@ -404,7 +453,12 @@ const geneOrderUI = (() => {
         });
       });
       const passive = data.passives.get(base.passive_id);
-      return `<section class="detail-passive">
+      const resistances = basicResistances(base, data);
+      return `<section class="go-basic-resistances" aria-label="基本属性の耐性">
+        <div class="detail-section-title">耐性</div>
+        <div class="go-resistance-list">${resistances.map(({ element, multiplier }) =>
+          `<span class="go-resistance-chip" data-go-resistance="${esc(element)}">${typeBadge(element)}<strong>×${multiplier}</strong></span>`).join("") || '<span class="go-resistance-empty">すべて等倍</span>'}</div>
+      </section><section class="detail-passive">
         <div class="detail-section-title">パッシブ</div>
         <article class="detail-passive-card">
           <strong class="detail-passive-name">${esc(passive?.name ?? "未設定")}${passive && passive.status !== "implemented" ? "（未対応）" : ""}</strong>
@@ -417,14 +471,22 @@ const geneOrderUI = (() => {
       </section>`;
     }
 
-    function showDex(id) {
+    function showDex(id, direction = 0) {
       const base = data.characterMap.get(id);
       if (!base) return;
+      const visible = !dex.classList.contains("is-hidden");
+      if (visible) rememberDexPosition();
+      const entries = data.characters, navigation = dexNavigation(entries, id);
+      dexId = id;
       $("dexPanel").innerHTML = `<div class="detail-header"><div class="detail-title">図鑑</div>
-        <button class="small-button dex-close" type="button" data-go-close="dex">閉じる</button></div>
+        <div class="go-dex-controls">
+          <button class="small-button go-dex-step" type="button" data-go-dex-step="-1" aria-label="前のGENE" ${navigation.previous ? "" : "disabled"}>◁</button>
+          <button class="small-button go-dex-step" type="button" data-go-dex-step="1" aria-label="次のGENE" ${navigation.next ? "" : "disabled"}>▷</button>
+          <button class="small-button dex-close" type="button" data-go-close="dex">閉じる</button>
+        </div></div>
         <div class="dex-layout"><aside class="dex-list" aria-label="キャラクター一覧">
-        ${data.characters.map((entry) => `<button type="button" class="dex-list-button ${entry === base ? "is-selected" : ""}"
-          data-go-dex="${esc(entry.character_id)}"><span>${esc(entry.name)}</span><span class="go-dex-attributes">${attributes(entry)}</span></button>`).join("")}
+        ${entries.map((entry) => `<button type="button" class="dex-list-button ${entry === base ? "is-selected" : ""}"
+          aria-current="${entry.character_id === id ? "true" : "false"}" data-go-dex="${esc(entry.character_id)}"><span>${esc(entry.name)}</span><span class="go-dex-attributes">${attributes(entry)}</span></button>`).join("")}
         </aside><section class="dex-content">
           <div class="dex-profile">
             <div class="detail-image-frame dex-image-frame">${picture(base, "detail-image")}</div>
@@ -439,7 +501,14 @@ const geneOrderUI = (() => {
           ${profileSections(base)}
         </section></div>`;
       dex.classList.remove("is-hidden");
-      $("dexPanel").querySelector(".dex-close").focus();
+      const panel = $("dexPanel"), list = panel.querySelector(".dex-list");
+      list.scrollTop = dexPosition.list;
+      panel.scrollTop = dexPosition.panel;
+      const selected = list.querySelector('[aria-current="true"]');
+      keepDexSelectionVisible(list, selected);
+      const step = direction && panel.querySelector('[data-go-dex-step="' + direction + '"]');
+      (step && !step.disabled ? step : selected)?.focus({ preventScroll: true });
+      rememberDexPosition();
     }
 
     function renderSetup() {
@@ -519,7 +588,7 @@ const geneOrderUI = (() => {
         </div>`;
       $("detailPanel").scrollTop = 0;
       $("detailOverlay").classList.remove("is-hidden");
-      $("detailPanel").querySelector(".detail-close").focus();
+      $("detailPanel").querySelector(".detail-close").focus({ preventScroll: true });
     }
 
     function flags(fighter, frame, candidate) {
@@ -957,8 +1026,7 @@ const geneOrderUI = (() => {
       if (event.key === "Escape") {
         const overlay = [$("dexOverlay"), $("detailOverlay")].find((node) => node && !node.classList.contains("is-hidden"));
         if (overlay) {
-          overlay.classList.add("is-hidden");
-          returnFocus?.focus();
+          closeOverlay(overlay === dex ? "dex" : "detail");
         }
       }
     });
@@ -1007,12 +1075,15 @@ const geneOrderUI = (() => {
         return;
       }
       if (command.goClose) {
-        $(command.goClose + "Overlay").classList.add("is-hidden");
-        returnFocus?.focus();
+        closeOverlay(command.goClose);
+      } else if (command.goDexStep) {
+        const navigation = dexNavigation(data.characters, dexId);
+        const id = Number(command.goDexStep) < 0 ? navigation.previous : navigation.next;
+        if (id) showDex(id, Number(command.goDexStep));
       } else if (command.goDex) {
         showDex(command.goDex);
       } else if (command.goDetail) {
-        returnFocus = control;
+        rememberReturnFocus(control);
         renderDetail(command.goDetail);
       } else if (command.goSide || ["setupPlayerModeButton", "setupEnemyModeButton"].includes(control.id)) {
         side = command.goSide ?? (control.id === "setupPlayerModeButton" ? "player" : "enemy");
@@ -1084,5 +1155,5 @@ const geneOrderUI = (() => {
     setPage("title");
   }
 
-  return { stageMarks, battleStatMarkup, moveMatchup, mount, createMatch, randomOpponentSettings, randomBattleSettings, fighterIssue, captureFrame, PLAYBACK_TIMING, eventHold };
+  return { basicResistances, dexNavigation, keepDexSelectionVisible, stageMarks, battleStatMarkup, moveMatchup, mount, createMatch, randomOpponentSettings, randomBattleSettings, fighterIssue, captureFrame, PLAYBACK_TIMING, eventHold };
 })();

@@ -37,7 +37,7 @@ adaptive_stat_multiplier,最大能力差に適応,adaptive_stat_multiplier,stat-
 conditional_priority_modifier,条件付き技優先度変更,conditional_priority_modifier,move-priority,move_category,integer,,,TRUE,TRUE,priority_condition,,対象分類の技優先度に整数を加算する。条件は&でAND結合。回数制限は技使用成立時のみ消費する。
 on_attack_element_change,攻撃後属性変化,on_attack_element_change,after-attack,used_element,integer,1,1,TRUE,TRUE,none,,攻撃技の処理後に使用した技の最大2属性へ変化する。交代・戦闘不能で元の属性に戻る。
 on_entry_field_effect,登場時フィールド発生,on_entry_field_effect,entry,field,integer,1,1,TRUE,TRUE,empty,,登場時にtarget_idのフィールドを設置する。設置先・効果量・持続はbattle_effect.csvを参照。
-form_change,条件付きフォルム変化,form_change,hp-change,form,integer,1,1,TRUE,TRUE,stat_condition,,HP減少直後に条件を満たすとtarget_idのフォルムへ変化する。条件はpassive.csvのみで管理する。
+form_change,条件付きフォルム変化,form_change,hp-change,form,integer,1,1,TRUE,TRUE,stat_condition,,HP条件・指定属性の本体被弾・能力ランク条件でtarget_idのフォルムへ変化する。条件はpassive.csv、能力・属性・画像・技枠はform.csvで管理する。
 stat_stage_change_invert,能力ランク変動反転,stat_stage_change_invert,before-stage-change,all,integer,1,1,TRUE,TRUE,empty,,自身に発生する能力ランク変動の符号を反転する。反転は1回のみ。リセット・直接設定・現在ランクの反転は対象外。
 element_absorb,属性攻撃吸収,element_absorb,element-absorb,element,number,0,1,TRUE,TRUE,empty,,指定属性の攻撃技を無効にして最大HPに対する割合を回復する（0.25で25%）。
 ignore_opponent_stat_stage,相手能力ランク無視,ignore_opponent_stat_stage,damage-stage-ignore,damage_role,integer,1,1,TRUE,TRUE,empty,,ダメージ計算時に相手が所有する参照能力の正負の能力ランクを無視する。allは攻撃時と被弾時、offenseは自分の攻撃時、defenseは被弾時。自分のランク・行動順・状態異常・威力条件は変更しない。

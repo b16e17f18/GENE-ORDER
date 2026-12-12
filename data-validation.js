@@ -407,7 +407,7 @@ function geneOrderStatusIds(rows) {
 }
 
 const geneOrderFormData = (() => {
-  const columns = "form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed".split(",");
+  const columns = "form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed,element_1,element_2".split(",");
   const stats = {hp:"hp",pa:"phy_atk",pd:"phy_def",sa:"sp_atk",sd:"sp_def",sp:"speed",regen_value:"regen_value",evasion_percent:"evasion_percent",cost_charge:"energy_charge"};
   const blank = value => value == null || String(value).trim() === "";
   const skillColumns = ["skill1", "skill2", "skill3", "skill4"];
@@ -419,9 +419,13 @@ const geneOrderFormData = (() => {
     }
     return skills.filter(Boolean);
   }
-  function normalize(row) {
+  const elementColumns=['element_1','element_2'];
+  function canonicalElement(value,elements){const direct=elements?.get?.(value);return typeof direct==='string'?direct:direct?.element_id??[...(elements?.values?.()??[])].find(row=>row?.name===value)?.element_id??value;}
+  function elementsForForm(original,definition){const result=[...original];for(const [i,key]of elementColumns.entries()){const value=definition.elementOverrides?.[key]??definition[key];if(blank(value))continue;if(i===1&&value==='clear')result.splice(1);else result[i]=value;}return [...new Set(result.filter(value=>value!=null))];}
+  function normalize(row,elements) {
+    const elementOverrides=Object.fromEntries(elementColumns.filter(key=>!blank(row[key])).map(key=>[key,canonicalElement(String(row[key]).trim(),elements)]));
     const overrides = Object.fromEntries(Object.entries(stats).filter(([key]) => !blank(row[key])).map(([key,stat]) => [stat,Number(row[key])]));
-    return {...row, overrides, imageSrc: characterImagePath(row.image_id), once: row.once_per_battle === true || row.once_per_battle === "TRUE", persist: row.persist_on_switch === true || row.persist_on_switch === "TRUE"};
+    return {...row, overrides, elementOverrides, imageSrc: characterImagePath(row.image_id), once: row.once_per_battle === true || row.once_per_battle === "TRUE", persist: row.persist_on_switch === true || row.persist_on_switch === "TRUE"};
   }
   function issues(rows, characters = new Map(), elements = new Map(), imageExists, skills) {
     const errors=[],seen=new Set(),images=new Set();
@@ -438,6 +442,11 @@ const geneOrderFormData = (() => {
         if(images.has(key))add(row,"trigger_value","属性別画像の重複");images.add(key);
         for(const key of Object.keys(stats))if(!blank(row[key]))add(row,key,"属性連動フォルムは画像のみ");
       }
+      for(const key of elementColumns)if(!blank(row[key])){
+        const value=String(row[key]).trim(),id=canonicalElement(value,elements);
+        if(row.trigger_type==='element_change')add(row,key,'属性連動フォルムは画像のみ');
+        else if(!(key==='element_2'&&value==='clear')&&!elements.has(id))add(row,key,value);
+      }
       for (const key of skillColumns) if (!blank(row[key])) {
         const id = String(row[key]).trim();
         if (row.trigger_type === "element_change") add(row,key,"属性連動フォルムは画像のみ");
@@ -450,7 +459,7 @@ const geneOrderFormData = (() => {
     }
     return errors;
   }
-  return {columns, stats, skillColumns, skillsForForm, normalize, issues};
+  return {columns, stats, skillColumns, elementColumns, elementsForForm, skillsForForm, normalize, issues};
 })();
 
 function validateGeneOrderData(tables, imageExists) {

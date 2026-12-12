@@ -36,20 +36,21 @@ const geneOrderBattle = (() => {
   }
 
   function previewStageInversion(fighter) {
-    const projected = { ...fighter, stages: { ...fighter.stages } }, changes = [];
+    const projected = { ...fighter, stages: { ...fighter.stages }, passiveState:fighter.passiveState?geneOrderPassives.copyState(fighter):undefined }, changes = [];
     for (const stat of STATS) {
       const before = fighter.stages[stat];
       if (before === 0) continue;
       setStage(projected, stat, -before);
       changes.push({ stat, before, stage: projected.stages[stat], delta: projected.stages[stat] - before });
     }
+    if(changes.length)checkFormChange(projected,undefined,[],{kind:"stage"});
     return { fighter: projected, changes };
   }
 
   function previewInstantEffect(fighter, definition) {
     const spec = geneOrderInstantEffects.spec(definition, MAX_ENERGY);
     if (!spec) return null;
-    const projected = { ...fighter, stages: { ...fighter.stages }, statuses: [...fighter.statuses] };
+    const projected = { ...fighter, stages: { ...fighter.stages }, statuses: [...fighter.statuses], passiveState:fighter.passiveState?geneOrderPassives.copyState(fighter):undefined };
     const changes = [], removed = [];
     if (spec.kind === "status-cure") {
       projected.statuses = projected.statuses.filter(status => {
@@ -67,6 +68,7 @@ const geneOrderBattle = (() => {
         changes.push({ stat, before, stage: 0, delta: -before });
       }
     }
+    if(changes.length)checkFormChange(projected,undefined,[],{kind:"stage"});
     return { fighter: projected, kind: spec.kind, changes, removed, before: fighter.energy, energy: projected.energy };
   }
 
@@ -114,6 +116,7 @@ const geneOrderBattle = (() => {
       { stat, blockedDelta: result.effectiveDelta });
     if (events && result.protection) events.push({ type: "stage-protected", side, actor: fighter.base.name,
       name: result.protection.definition.name, effect: result.protection.id, stat, blockedDelta: result.effectiveDelta });
+    if(result.applied)checkFormChange(fighter,side,events??[],{kind:'stage'});
     return result.applied;
   }
 
@@ -172,15 +175,18 @@ const geneOrderBattle = (() => {
       passiveState:geneOrderPassives.copyState(fighter), moveExecutionHistory:{...fighter.moveExecutionHistory}, formUses:new Map(fighter.formUses??[]),
       timedEffects:new Map(fighter.timedEffects), defenses:new Map(fighter.defenses), nextElementPower:new Map(fighter.nextElementPower), moveUses:new Map(fighter.moveUses)};
   }
-  function checkFormChange(fighter, side, events=[]) {
+  function checkFormChange(fighter, side, events=[], trigger={kind:'entry'}) {
     if(fighter.transform || fighter.hp<=0 || fighter.fainted) return null;
     for(const effect of geneOrderPassives.matching(fighter,"hp-change")) {
       const definition=fighter.formDefs?.find(row=>row.form_id===effect.formId && row.character_id===fighter.base.character_id && row.trigger_type==="passive");
       if(!definition || fighter.form?.form_id===definition.form_id || (definition.once&&(fighter.formUses?.get(definition.form_id)??0)>0) ||
-        !geneOrderPassives.conditionMatches(fighter,effect.condition)) continue;
+        !geneOrderPassives.formConditionMatches(fighter,effect.condition,trigger)) continue;
       const base={...fighter.base,...definition.overrides,skillIds:geneOrderFormData.skillsForForm(fighter.base.skillIds ?? [],definition)}, oldMaxHp=fighter.maxHp, oldHp=fighter.hp;
       const maxHp=base.hp;
-      fighter.form={form_id:definition.form_id,base,definition};
+      const previous=formProfile(fighter),elementChanged=Boolean(fighter.form?.elementChanged)||Object.keys(definition.elementOverrides??{}).length>0;
+      base.element_1=previous.element_1;base.element_2=previous.element_2;
+      if(Object.keys(definition.elementOverrides??{}).length){const elements=geneOrderFormData.elementsForForm(currentElements(fighter),definition);base.element_1=elements[0];base.element_2=elements[1]??null;fighter.currentElements=null;}
+      fighter.form={form_id:definition.form_id,base,definition,elementChanged};
       if (fighter.pending && !base.skillIds.includes(fighter.pending.moveId)) fighter.pending = null;
       fighter.maxHp=maxHp;
       fighter.hp=Math.min(maxHp,Math.max(1,oldHp+(definition.hp_change_mode==="add_max_hp_difference"?maxHp-oldMaxHp:0)));
@@ -193,6 +199,7 @@ const geneOrderBattle = (() => {
   }
   function clearForm(fighter, side, events=[]) {
     if(!fighter.form) return;
+    if(fighter.form.elementChanged)fighter.currentElements=null;
     fighter.form=null;fighter.maxHp=fighter.base.hp;fighter.hp=Math.min(fighter.hp,fighter.maxHp);
     events.push({type:"form-ended",side,actor:fighter.base.name});
   }
@@ -1109,7 +1116,7 @@ const geneOrderBattle = (() => {
   function previewInstantMoveEffects(battle, side, move, result) {
     const actor = activeFighter(battle, side), defender = activeFighter(battle, opposingSide(side));
     const slots = moveEffectsWithPassive(actor, move);
-    if (!slots.some(slot => slot.table === "effects" && (geneOrderInstantEffects.groups.has(battle.effects.get(slot.id)?.effect_group) ||
+    if (!result.stageFormsProcessed && !slots.some(slot => slot.table === "effects" && (geneOrderInstantEffects.groups.has(battle.effects.get(slot.id)?.effect_group) ||
       geneOrderProtectionEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderSkillSeals.groups.has(battle.effects.get(slot.id)?.effect_group) || geneOrderTeamSupport.targets.has(slot.target))) &&
       ![actor, defender].some(fighter => protectionEffects(fighter, battle.turn).length)) return result;
     const actorAfter = cloneFighter(result.actorAfter ?? actor), targetAfter = cloneFighter(result.targetAfter ?? defender);
@@ -1131,6 +1138,7 @@ const geneOrderBattle = (() => {
         if (Object.hasOwn(timing, "actorForm")) {
           actorAfter.form = timing.actorForm; targetAfter.form = timing.targetForm;
           actorAfter.maxHp = timing.actorMaxHp; targetAfter.maxHp = timing.targetMaxHp;
+          if(timing.actorStages){actorAfter.stages={...timing.actorStages};targetAfter.stages={...timing.targetStages};actorAfter.currentElements=timing.actorElements;targetAfter.currentElements=timing.targetElements;}
         }
       }
       if (slot.table !== "effects" || !(slot.chance > 0) || actorAfter.fainted) continue;
@@ -1180,6 +1188,7 @@ const geneOrderBattle = (() => {
     actorAfter.fainted = result.actorHp <= 0; targetAfter.fainted = result.targetHp <= 0;
     if (result.actorAfter) {actorAfter.form = result.actorAfter.form; actorAfter.maxHp = result.actorAfter.maxHp;}
     if (result.targetAfter) {targetAfter.form = result.targetAfter.form; targetAfter.maxHp = result.targetAfter.maxHp;}
+    if(result.stageFormsProcessed)for(const [copy,final]of [[actorAfter,result.actorAfter],[targetAfter,result.targetAfter]]){copy.stages={...final.stages};copy.currentElements=final.currentElements;}
     return { ...result, actorAfter, targetAfter, instantEffects: projections, ...(supportTeam?{supportEffects,supportTeamAfter:supportTeam}:{}),
       targetActionFailureChanceAfterDamage: actionFailureChance(targetAfter) };
   }
@@ -1187,29 +1196,31 @@ const geneOrderBattle = (() => {
     const result = evaluateMoveDamage(battle, side, move);
     const actor = activeFighter(battle, side);
     const defender = activeFighter(battle, opposingSide(side));
+    const stageFormsProcessed=[actor,defender].some(f=>geneOrderPassives.matching(f,'hp-change',effect=>effect.condition?.kind==='stage').length>0);
     const hpCost = Math.min(actor.hp, result.hpCosts.reduce((sum, entry) => sum + entry.damage, 0));
     const actualDamage = Math.min(defender.hp, result.damage);
     const actualHeal = Math.min(defender.maxHp - defender.hp, result.heal ?? 0);
     const actorAfter=cloneFighter(actor), targetAfter=cloneFighter(defender), formEvents=[];
     for(const cost of result.hpCosts) applyHPDamage(actorAfter,cost.damage,{side,events:formEvents});
-    applyHPDamage(targetAfter,result.damage,{side:opposingSide(side),events:formEvents});
+    applyHPDamage(targetAfter,result.damage,{side:opposingSide(side),events:formEvents,receivedElements:move.category==='attack'&&result.reason==='hit'?moveElements(move):undefined});
     targetAfter.hp+=actualHeal;
     const lifestealHeal=lifestealEffects(actorAfter,move,actualDamage,actorAfter.hp).reduce((n,e)=>n+e.recovered,0);
     actorAfter.hp+=lifestealHeal;
+    if(stageFormsProcessed&&actualDamage>0){applyPassiveStages(targetAfter,opposingSide(side),'body-hit',formEvents,{move});if(!actorAfter.fainted&&!targetAfter.fainted)applyPassiveStages(actorAfter,side,'hit-enemy-stage',formEvents,{move,target:targetAfter});}
     let contactResponseDamage=0;
     for(const entry of contactEffects(targetAfter,move,actualDamage,targetAfter.hp,actorAfter.hp)) contactResponseDamage+=applyHPDamage(actorAfter,entry.damage,{side,events:formEvents});
     const responseDamage=contactResponseDamage+applyHPDamage(actorAfter,result.response?.damage??0,{side,events:formEvents});
     let actorHp=actorAfter.hp,targetHp=targetAfter.hp;
     const hpEffects = [];
     const effectSlots = moveEffectsWithPassive(actor, move);
-    const effectHP = effectSlots.some(slot => geneOrderTeamSupport.targets.has(slot.target) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
+    const effectHP = stageFormsProcessed || effectSlots.some(slot => geneOrderTeamSupport.targets.has(slot.target) || geneOrderRecoveryEffects.groups.has(battle.effects.get(slot.id)?.effect_group)) ? [] : null;
     if (!["hp-cost-faint", "no-target"].includes(result.reason)) {
       const statusBlock = geneOrderPassives.statusMoveBlock(defender, actor, move);
       const hidden = defender.pending?.definition.battle_effect_group === "position" &&
         move.hit_type !== defender.pending.definition.weak_hit_type;
       const releasing = actor.pending?.moveId === move.skill_id;
       for (const [slotIndex, { id, chance, target, table }] of effectSlots.entries()) {
-        if (effectHP) effectHP[slotIndex] = { actorHp, targetHp, actorForm: actorAfter.form, targetForm: targetAfter.form, actorMaxHp: actorAfter.maxHp, targetMaxHp: targetAfter.maxHp };
+        if (effectHP) effectHP[slotIndex] = { actorHp, targetHp, actorForm: actorAfter.form, targetForm: targetAfter.form, actorMaxHp: actorAfter.maxHp, targetMaxHp: targetAfter.maxHp, ...(stageFormsProcessed?{actorStages:{...actorAfter.stages},targetStages:{...targetAfter.stages},actorElements:actorAfter.currentElements,targetElements:targetAfter.currentElements}:{}) };
         if (table !== "effects" || !(chance > 0) || !actorHp) continue;
         if (geneOrderTeamSupport.targets.has(target) && target === "self_reserves") continue;
         const self = target === "self" || target === "self_team";
@@ -1219,6 +1230,15 @@ const geneOrderBattle = (() => {
         const definition = battle.effects.get(id);
         const kind = effectKind(definition);
         const recipient = self ? actorAfter : targetAfter;
+        if(stageFormsProcessed&&chance>=100){
+          const destination=self?side:opposingSide(side);
+          if(kind==='stage')changeStage(recipient,definition.target_stat,definition.damage_value,{source:actorAfter,side:destination,events:formEvents});
+          else if(kind==='stage-invert'){recipient.stages=previewStageInversion(recipient).fighter.stages;checkFormChange(recipient,destination,formEvents,{kind:'stage'});}
+          else if(['clear-buff','stage-clear'].includes(kind)){const p=previewInstantEffect(recipient,definition);recipient.stages=p.fighter.stages;if(p.changes.length)checkFormChange(recipient,destination,formEvents,{kind:'stage'});}
+          else if(['status','status-damage'].includes(kind))applyStatus(recipient,definition,{side:destination},formEvents);
+          else if(kind==='status-transfer')transferStatuses(actorAfter,targetAfter,definition,{side,events:formEvents});
+          actorHp=actorAfter.hp;targetHp=targetAfter.hp;
+        }
         if (kind === "hp-recovery-modifier") {if(chance>=100)recipient.timedEffects=previewRecoveryModifier(recipient,definition,battle.turn).fighter.timedEffects;continue;}
         if (!["heal", "drain", "recoil", "self-damage"].includes(kind)) continue;
         const hp = self ? actorHp : targetHp;
@@ -1233,6 +1253,7 @@ const geneOrderBattle = (() => {
         }
       }
     }
+    if(stageFormsProcessed&&!actor.pending&&!actorAfter.fainted){applyPassiveStages(actorAfter,side,'after-use',formEvents,{move});actorHp=actorAfter.hp;targetHp=targetAfter.hp;}
     const wakesTarget = wakesOnAttackDamage(defender, actualDamage);
     const targetAfterDamage = wakesTarget ? { ...targetAfter, statuses: targetAfter.statuses.filter(({ definition }) => definition.effect_id !== "sleep") } : targetAfter;
     const elementChange = attackElementChange(actor, move, result.reason, actorHp);
@@ -1242,7 +1263,7 @@ const geneOrderBattle = (() => {
     const transformation = !["charging", "hp-cost-faint", "no-target"].includes(result.reason) && actorHp > 0 && transformSlot(actor, move, battle)
       ? previewTransform(battle, side, move, { actualDamage, reason: result.reason, actorHp, actor:actorAfter, targetForm:targetAfter.form }) : null;
     if (transformation?.success) actorElementsAfter = currentElements(transformation.fighter);
-    return { ...result, actorAfter, targetAfter, formEvents:formEvents.filter(e=>e.type==="form-changed"), formHpGain:formEvents.filter(e=>e.type==="form-changed").reduce((n,e)=>n+Math.max(0,e.hpGain),0), transformation, elementChange, actorElementsAfter, lifestealHeal, contactResponseDamage, energyCost: effectiveMoveCost(actor, move, battle.turn), hpCost, actualDamage, actualHeal, responseDamage, hpEffects, effectHP, actorHp, targetHp,
+    return { ...result, actorAfter, targetAfter, stageFormsProcessed, formEvents:formEvents.filter(e=>e.type==="form-changed"), formHpGain:formEvents.filter(e=>e.type==="form-changed").reduce((n,e)=>n+Math.max(0,e.hpGain),0), transformation, elementChange, actorElementsAfter, lifestealHeal, contactResponseDamage, energyCost: effectiveMoveCost(actor, move, battle.turn), hpCost, actualDamage, actualHeal, responseDamage, hpEffects, effectHP, actorHp, targetHp,
       wakesTarget, targetActionFailureChanceAfterDamage: actionFailureChance(targetAfterDamage),
       actionFailureChance: failureChance, executionChance, expectedDamage: actualDamage * executionChance,
       expectedDecoyDamage: (result.decoyDamage ?? 0) * executionChance, expectedHpCost: hpCost * executionChance };
@@ -1479,6 +1500,7 @@ const geneOrderBattle = (() => {
       } else if (kind === "stage-invert") {
         const projection = previewStageInversion(recipient);
         recipient.stages = projection.fighter.stages;
+        checkFormChange(recipient,event.side,events,{kind:"stage"});
         events.push({ ...event, type: "stage-inverted", changes: projection.changes });
       } else if (["clear-buff", "stage-clear", "status-cure", "set-en"].includes(kind)) {
         const projection = previewInstantEffect(recipient, effect);
@@ -1486,6 +1508,7 @@ const geneOrderBattle = (() => {
         recipient.stages = projection.fighter.stages;
         recipient.statuses = projection.fighter.statuses;
         recipient.energy = projection.energy;
+        if(projection.changes.length)checkFormChange(recipient,event.side,events,{kind:"stage"});
         if (kind === "status-cure") {
           if (projection.removed.length) events.push({ ...event, type: "status-cured", removed: projection.removed });
         } else if (kind === "set-en") {
@@ -1992,13 +2015,13 @@ const geneOrderBattle = (() => {
     return actions;
   }
 
-  function applyHPDamage(fighter, damage, {side, events=[]}={}) {
+  function applyHPDamage(fighter, damage, {side, events=[], receivedElements}={}) {
     const actualDamage = Math.min(fighter.hp, damage);
     fighter.hp -= actualDamage;
     geneOrderPassives.recordLowestHp(fighter);
     fighter.fainted = fighter.hp === 0;
     if (fighter.fainted) resetMoveExecutionHistory(fighter);
-    if(actualDamage>0) checkFormChange(fighter,side,events);
+    if(actualDamage>0) checkFormChange(fighter,side,events,receivedElements?{kind:'direct',elements:receivedElements}:{kind:'hp'});
     return actualDamage;
   }
 
@@ -2291,7 +2314,7 @@ const geneOrderBattle = (() => {
       const attackTransformSlot = move.category === "attack" ? transformSlot(actor, move, battle) : null;
       const transformTarget = attackTransformSlot ? { ...defender, stages: { ...defender.stages }, currentElements: currentElements(defender) } : null;
       const damageForms=[];
-      const actualDamage = applyHPDamage(defender, result.damage,{side:other,events:damageForms});
+      const actualDamage = applyHPDamage(defender, result.damage,{side:other,events:damageForms,receivedElements:move.category==='attack'&&result.reason==='hit'?moveElements(move):undefined});
       const decoyDamage = result.decoyDamage ?? 0;
       if (decoyDamage) {
         defender.decoy.hp -= decoyDamage;

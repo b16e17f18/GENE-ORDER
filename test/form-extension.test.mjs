@@ -1,0 +1,102 @@
+import { battleSkillCatalog } from '../test-support/skill-catalog.mjs';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
+const ctx = vm.createContext({ document: { addEventListener() {} } });
+for (const file of ['data-validation.js','passive.js','battle-core.js','battle-ai.js','bgm.js','dialogue-manager.js','app.js']) vm.runInContext(read(file), ctx, { filename: file });
+const get = name => vm.runInContext(name, ctx);
+const go = get('geneOrderBattle'), ai = get('geneOrderAI');
+const rows = name => get('rowsFromCsv')(read('data/' + name + '.csv'));
+const elements = get('masterIdLookup')(rows('element'), 'element_id');
+const chart = new Map();
+for (const r of rows('element_effectiveness')) { if (!chart.has(r.attack_element)) chart.set(r.attack_element,new Map()); chart.get(r.attack_element).set(r.defense_element,Number(r.multiplier)); }
+const effects = new Map(rows('effect').map(r => [r.effect_id,get('normalizeEffect')(r)]));
+const defenses = new Map(rows('battle_effect').map(r => [r.battle_effect_id,get('normalizeBattleEffect')(r)]));
+const powerRules = new Map();
+for(const row of rows('power_rule').map(get('normalizePowerRule'))) { if(!powerRules.has(row.power_rule_group))powerRules.set(row.power_rule_group,[]);powerRules.get(row.power_rule_group).push(row); }
+const skills = new Map(rows('skill').filter(r => r.name).map(r => [r.skill_id,get('normalizeSkill')(r,elements)]));
+const types = get('geneOrderPassives.readTypes')(rows('passive_type'));
+const statusIds = get('geneOrderStatusIds')([...effects.values()]);
+const passives = new Map(rows('passive').filter(r => r.name).map(r => [r.passive_id,get('geneOrderPassives.normalize')(r,elements,statusIds,types)]));
+Object.assign(get('state'), { effects, battleEffects: defenses, skills, passives });
+const strike = { skill_id: 'attack',name:'Attack',category:'attack',attack_type:'physical',element:'none',element2:null,power:80,cost:2,priority:0,hit_type:'normal' };
+const wait = { type:'wait' }, use = id => ({ type:'move',moveId:id });
+const base = (o={}) => ({ character_id:'test',name:'Test',hp:200,phy_atk:120,phy_def:100,sp_atk:160,sp_def:100,speed:120,regen_value:0,energy_charge:0,element_1:'none',element_2:null,skillIds:['attack'],...o });
+function make({moves=[strike],player,enemy,random=()=>.99,...other}={}) {
+  return go.createBattle({effects,battleEffects:defenses,passives,powerRules,skills:battleSkillCatalog(skills,moves),effectiveness:chart,
+    player:player??[base({skillIds:moves.map(m=>m.skill_id)})],enemy:enemy??[base({character_id:'target',name:'Target',hp:2000})],random,...other});
+}
+const active = (b,s='player') => go.activeFighter(b,s);
+const attach = (fighter,id,turns=effects.get(id).turn,patch={}) => fighter.statuses.push({definition:{...effects.get(id),...patch},turns});
+const round = b => go.resolveTurn(b,{player:wait,enemy:wait});
+const statusMove = id => ({ ...strike,skill_id:'give-'+id,name:id,category:'status',power:0,cost:0,effect1:id,effect_target1:'enemy',effect_chance1:100 });
+
+
+
+
+
+
+
+const gp=get('geneOrderPassives'),fd=get('geneOrderFormData');
+const forms=new Map(rows('form').map(fd.normalize).map(f=>[f.form_id,f]));
+const species=get('masterIdLookup')(rows('species'),'species_id');
+const characters=new Map(rows('character').filter(r=>r.name).map(r=>[r.character_id,get('normalizeCharacter')(r,elements,species)]));
+const stats=['phy_atk','phy_def','sp_atk','sp_def','speed'];
+function formPassive(condition,formId){return gp.normalize({passive_id:'fixture_new_form',name:'条件検証',passive_type1:'form_change',target_id1:formId,value1:'1',condition1:condition,trigger_text1:'設定済みの発動文'},elements,statusIds,types,forms);}
+function setup(id='character_053',condition='received_element:thunder',options={}){
+ const formId=id==='character_053'?'necroion_true':'magmascale_true',p=formPassive(condition,formId);assert.equal(p.status,'implemented',JSON.stringify(p.issues));const who={...characters.get(id),passive_id:p.passive_id,skillIds:['attack']};return make({forms,passives:new Map([[p.passive_id,p]]),player:[who,base({character_id:'reserve'})],enemy:[base({character_id:'opponent',hp:2000})],...options});
+}
+const hit=(element,patch={})=>({...strike,cost:0,power:10,element,...patch});
+const incoming=(b,m)=>{b.skills.set(m.skill_id,m);active(b,'enemy').base={...active(b,'enemy').base,skillIds:[m.skill_id]};return go.resolveTurn(b,{player:wait,enemy:use(m.skill_id)});};
+test('direct thunder body damage triggers the provided Necroion form after the old-type damage and keeps ranks EN and status',()=>{
+ const b=setup(),f=active(b);f.energy=5;f.stages.phy_atk=2;attach(f,'poison');const before=go.currentElements(f),out=incoming(b,hit('thunder'));assert.equal(f.form.form_id,'necroion_true');assert.deepEqual([...go.currentElements(f)],['ice','thunder']);assert.equal(f.stages.phy_atk,2);assert.equal(f.energy,7);assert.ok(f.statuses.some(s=>s.definition.effect_id==='poison'));assert.ok(out.events.some(e=>e.type==='passive'&&e.text.includes('設定済みの発動文')));assert.deepEqual([...before],['ice','thunder']);
+});
+test('PD stage threshold triggers immediately on the shared stage commit',()=>{
+ const b=setup('character_054','self_pd_stage_gte:3'),f=active(b);const events=[];go.changeStage(f,'phy_def',2,{side:'player',events});assert.equal(f.form,undefined);go.changeStage(f,'phy_def',1,{side:'player',events});assert.equal(f.form.form_id,'magmascale_true');assert.deepEqual([...go.currentElements(f)],['fire','ice']);assert.equal(f.stages.phy_def,3);assert.equal(events.filter(e=>e.type==='form-changed').length,1);
+});
+
+const snap=b=>JSON.stringify(b,(_,v)=>Object.prototype.toString.call(v)==='[object Map]'||Object.prototype.toString.call(v)==='[object Set]'?[...v]:v);
+for(const element of ['none','fire','water','thunder','ice','wind','earth','light','dark'])test('received-element condition supports '+element+' direct attacks',()=>{const b=setup('character_053','received_element:'+element),f=active(b);f.currentElements=['none'];incoming(b,hit(element));assert.equal(f.form?.form_id,'necroion_true');assert.equal(f.formUses.get('necroion_true'),1);});
+for(const stat of ['pa','pd','sa','sd','sp'])test('rank threshold uses '+stat+' and fires after the committed stage',()=>{const b=setup('character_054','self_'+stat+'_stage_gte:3'),f=active(b),name={pa:'phy_atk',pd:'phy_def',sa:'sp_atk',sd:'sp_def',sp:'speed'}[stat],before=f.energy;go.changeStage(f,name,2);assert.equal(f.form,undefined);go.changeStage(f,name,1);assert.equal(f.form.form_id,'magmascale_true');assert.equal(f.energy,before);assert.equal(f.stages[name],3);});
+for(const threshold of [1,4,6])test('rank threshold is configurable: '+threshold,()=>{const b=setup('character_054','self_pd_stage_gte:'+threshold),f=active(b);go.changeStage(f,'phy_def',threshold-1);assert.equal(f.form,undefined);go.changeStage(f,'phy_def',1);assert.ok(f.form);});
+test('nonmatching attacks and environmental HP loss do not satisfy received-element condition',()=>{const b=setup(),f=active(b);incoming(b,hit('fire'));assert.equal(f.form,undefined);go.applyHPDamage(f,1,{side:'player'});assert.equal(f.form,undefined);assert.equal(f.formUses.size,0);});
+for(const blocked of ['evade','immunity','absorb','decoy','KO'])test('received-element form does not trigger on '+blocked,()=>{const b=setup(),f=active(b);if(blocked==='evade'){f.dodgeActive=true;f.defenses.set('bf_dodge_guard',{definition:defenses.get('bf_dodge_guard'),starts:1,expires:3});}if(blocked==='immunity'||blocked==='absorb'){const p=gp.normalize({...f.passive,condition1:'received_element:thunder',passive_type2:blocked==='absorb'?'element_absorb':'element_immunity',target_id2:'thunder',value2:blocked==='absorb'?'.25':'1',condition2:''},elements,statusIds,types,forms);assert.equal(p.status,'implemented');f.passive=p;f.passiveEffects=p.effects;}if(blocked==='decoy')f.decoy={hp:1,maxHp:1};if(blocked==='KO')f.hp=1;incoming(b,hit('thunder',{power:blocked==='KO'?2000:10}));assert.equal(f.form,undefined);assert.equal(f.formUses.size,0);});
+test('the triggering hit uses the old defensive types, and the next attack reads the new form types and STAB',()=>{const b=setup('character_054','received_element:thunder'),f=active(b),p=formPassive('received_element:thunder','magmascale_true');f.passive=p;f.passiveEffects=p.effects;const move=hit('thunder'),before=go.previewDamage(b,'enemy',move),out=incoming(b,move);assert.equal(out.events.find(e=>e.type==='move').actualDamage,before.actualDamage);assert.equal(before.effectiveness,2);assert.deepEqual([...go.currentElements(f)],['fire','ice']);assert.equal(go.previewDamage(b,'enemy',move).effectiveness,1);assert.equal(go.sameElementBonusForMove(f,{...strike,element:'ice'}),1.25);assert.equal(go.sameElementBonusForMove(f,{...strike,element:'water'}),1);});
+test('both blank elements preserve temporary attributes; clear explicitly removes element 2 and none stays a real element',()=>{for(const [patch,expected]of [[{element_1:'',element_2:''},['light','wind']],[{element_1:'ice',element_2:'clear'},['ice']],[{element_1:'none',element_2:'clear'},['none']],[{element_1:'ice',element_2:'ice'},['ice']]]){const def=fd.normalize({...rows('form').find(r=>r.form_id==='magmascale_true'),...patch}),b=setup('character_054','self_pd_stage_gte:3',{forms:new Map([[def.form_id,def]])}),f=active(b);f.currentElements=['light','wind'];go.changeStage(f,'phy_def',3);assert.deepEqual([...go.currentElements(f)],expected);}});
+test('persistent form and its attributes survive normal and forced switch, then clear to the original on battle end',()=>{const b=setup('character_054','self_pd_stage_gte:3'),f=active(b);go.changeStage(f,'phy_def',3);go.resolveTurn(b,{player:{type:'switch',index:1},enemy:wait});assert.equal(f.form.form_id,'magmascale_true');go.resolveTurn(b,{player:{type:'switch',index:0},enemy:wait});assert.deepEqual([...go.currentElements(f)],['fire','ice']);assert.equal(f.formUses.get('magmascale_true'),1);active(b,'enemy').hp=1;const m={...strike,cost:0,power:200};b.skills.set('attack',m);go.resolveTurn(b,{player:use('attack'),enemy:wait});assert.equal(b.winner,'player');assert.equal(f.form,null);assert.deepEqual([...go.currentElements(f)],['fire','water']);const fresh=setup('character_054','self_pd_stage_gte:3');assert.equal(active(fresh).form,undefined);assert.equal(active(fresh).formUses.size,0);});
+test('nonpersistent form reverts its attributes on leaving without resetting its once-per-battle limit',()=>{const def=fd.normalize({...rows('form').find(r=>r.form_id==='magmascale_true'),persist_on_switch:'FALSE'}),b=setup('character_054','self_pd_stage_gte:3',{forms:new Map([[def.form_id,def]])}),f=active(b);go.changeStage(f,'phy_def',3);go.resolveTurn(b,{player:{type:'switch',index:1},enemy:wait});assert.equal(f.form,null);assert.deepEqual([...go.currentElements(f)],['fire','water']);go.resolveTurn(b,{player:{type:'switch',index:0},enemy:wait});go.changeStage(f,'phy_def',3);assert.equal(f.form,null);});
+test('stage inversion passive is resolved before checking the rank condition',()=>{const b=setup('character_054','self_pd_stage_gte:3'),f=active(b),p=gp.normalize({...f.passive,condition1:'self_pd_stage_gte:3',passive_type2:'stat_stage_change_invert',target_id2:'all',value2:'1',condition2:''},elements,statusIds,types,forms);f.passive=p;f.passiveEffects=p.effects;go.changeStage(f,'phy_def',3);assert.equal(f.stages.phy_def,-3);assert.equal(f.form,undefined);go.changeStage(f,'phy_def',-6);assert.equal(f.stages.phy_def,3);assert.ok(f.form);});
+test('direct rank inversion can trigger the condition without invoking the stage-change inversion passive',()=>{const b=setup('character_054','self_pd_stage_gte:3'),f=active(b);f.stages.phy_def=-3;const m={...statusMove('stat_stage_invert'),effect_target1:'self',cost:0};b.skills.set(m.skill_id,m);f.base={...f.base,skillIds:[m.skill_id]};go.resolveTurn(b,{player:use(m.skill_id),enemy:wait});assert.equal(f.stages.phy_def,3);assert.ok(f.form);});
+test('transform suspends native form triggers and copies the current dual attributes when allowed',()=>{const b=setup('character_054','self_pd_stage_gte:3'),f=active(b);Object.assign(f,go.transformedFighter(f,active(b,'enemy')));go.changeStage(f,'phy_def',3);assert.equal(f.form,undefined);assert.ok(f.transform);});
+test('preview and AI do not mutate live state and forecast direct-hit form changes',()=>{const b=setup(),m=hit('thunder');b.skills.set(m.skill_id,m);active(b,'enemy').base={...active(b,'enemy').base,skillIds:[m.skill_id]};const before=snap(b),p=go.previewDamage(b,'enemy',m);assert.equal(p.targetAfter.form.form_id,'necroion_true');assert.deepEqual([...go.currentElements(p.targetAfter)],['ice','thunder']);ai.evaluate(ai.observe(b,'enemy'));assert.equal(snap(b),before);});
+test('preview of a PD boost predicts the same form, HP and post-form healing as execution',()=>{const b=setup('character_054','self_pd_stage_gte:3'),f=active(b),m={...statusMove('bf_pd_up3'),effect_target1:'self',effect2:'bf_heal_half',effect_target2:'self',effect_chance2:100,cost:0};b.skills.set(m.skill_id,m);f.base={...f.base,skillIds:[m.skill_id]};f.hp=30;const before=snap(b),p=go.previewDamage(b,'player',m);assert.equal(p.actorAfter.form.form_id,'magmascale_true');assert.equal(p.actorAfter.stages.phy_def,3);assert.deepEqual([...go.currentElements(p.actorAfter)],['fire','ice']);assert.equal(snap(b),before);go.resolveTurn(b,{player:use(m.skill_id),enemy:wait});assert.equal(f.hp,p.actorHp+Math.min(go.battleBase(f).regen_value,f.maxHp-p.actorHp));assert.equal(f.form.form_id,'magmascale_true');});
+test('form elements validate IDs, explicit clear, image-only restrictions and normalize Japanese element names',()=>{const row=rows('form').find(r=>r.form_id==='magmascale_true'),chars=new Map([...characters]),n=fd.normalize({...row,element_1:'火',element_2:'氷'},elements);assert.deepEqual([...fd.elementsForForm(['none'],n)],['fire','ice']);assert.equal(fd.issues([row],chars,elements,()=>true,skills).length,0);for(const patch of [{element_1:'clear'},{element_2:'bad'},{trigger_type:'element_change',trigger_value:'fire',element_1:'fire'}])assert.ok(fd.issues([{...row,...patch}],chars,elements,()=>true,skills).length);for(const field of ['element_1','element_2']){const legacy={...row};delete legacy[field];assert.ok(fd.normalize(legacy));}});
+for(const condition of ['received_element:bad','self_hp_eq:1/1','self_hp_lte:0/1','self_pd_stage_gte:1.2','self_hp_stage_gte:3','self_pd_stage_gte:Infinity'])test('form condition validation: '+condition,()=>{if(condition==='self_hp_lte:0/1'){assert.equal(formPassive(condition,'magmascale_true').status,'implemented');const b=setup('character_054',condition);go.applyHPDamage(active(b),active(b).maxHp);assert.equal(active(b).form,undefined);}else assert.notEqual(formPassive(condition,'magmascale_true').status,'implemented');});
+
+test('AI observation keeps the acquired form elements after temporary attributes have reset',()=>{const b=setup('character_054','self_pd_stage_gte:3');go.changeStage(active(b),'phy_def',3);const observed=ai.observe(b,'player');assert.deepEqual([...go.currentElements(active(observed))],['fire','ice']);assert.equal(go.sameElementBonusForMove(active(observed),{...strike,element:'ice'}),1.25);});
+
+for(const [id,condition,expected]of [['character_053','received_element:thunder',['ice','thunder']],['character_054','self_pd_stage_gte:3',['fire','ice']]])test('server snapshots and reconnect restore form, elements, image and CSV trigger text for '+id,async()=>{
+ const {loadBattleAdapter}=await import('../server/battle-adapter.mjs'),{BattleFlow}=await import('../server/battle-flow.mjs'),adapter=loadBattleAdapter(),ids=adapter.eligibleCharacterIds(),session=adapter.createBattle({player:ids.slice(0,3),enemy:ids.slice(3,6),seed:4004,captureFrames:true}),b=session.battle,f=active(b),other=active(b,'enemy'),fid=id==='character_053'?'necroion_true':'magmascale_true',p=formPassive(condition,fid);
+ f.base={...characters.get(id),skillIds:['fixture_form_idle','fixture_form_boost']};f.form=null;f.transform=null;f.formDefs=[forms.get(fid)];f.formUses=new Map();f.passive=p;f.passiveEffects=p.effects;f.statuses=[];f.hp=f.maxHp=f.base.hp;f.energy=4;f.stages=Object.fromEntries(stats.map(stat=>[stat,0]));
+ other.base={...other.base,skillIds:['fixture_form_hit','fixture_form_idle'],regen_value:0,energy_charge:0,evasion_percent:0};other.form=null;other.formDefs=[];other.passive=null;other.passiveEffects=[];other.hp=other.maxHp=5000;other.energy=7;
+ const idle={...statusMove('status_cure_all'),skill_id:'fixture_form_idle',effect_target1:'self',priority:-9},boost={...statusMove('bf_pd_up3'),skill_id:'fixture_form_boost',effect_target1:'self',priority:1},attack={...hit('thunder'),skill_id:'fixture_form_hit',priority:0};for(const m of [idle,boost,attack])b.skills.set(m.skill_id,m);
+ let result;const resolve=session.resolveTurn;session.resolveTurn=actions=>(result=resolve(actions));const packets=[],flow=new BattleFlow(adapter,session,'fixture_form_sync',(side,packet)=>packets.push({side,packet})),send=(side,type,extra={})=>flow.command(side,{type,battle_id:flow.id,revision:flow.revision,turn:b.turn,...extra});send('player','battle_ack');send('enemy','battle_ack');send('player','action',{action:use(id==='character_053'?'fixture_form_idle':'fixture_form_boost')});send('enemy','action',{action:use(id==='character_053'?'fixture_form_hit':'fixture_form_idle')});assert.equal(flow.phase,'playback');assert.equal(f.form.form_id,fid);
+ const owner=adapter.projectResult(session,result,'player'),opponent=adapter.projectResult(session,result,'enemy');assert.deepEqual(owner.state.self.elements,expected);assert.deepEqual(opponent.state.opponent.elements,expected);assert.ok(owner.state.self.imageSrc.endsWith(id+'_true.gif'));const activation=owner.events.find(e=>e.type==='passive'&&e.text.includes('設定済みの発動文'));assert.ok(activation);assert.equal(activation.state.self.energy,4);for(const key of ['hp','maxHp','energy','stats','base','formUses','passiveEffects'])assert.equal(Object.hasOwn(opponent.state.opponent,key),false,key);
+ const before=session.randomState();flow.setPaused(true);for(const side of ['player','enemy'])assert.deepEqual(flow.restore(side).state,adapter.initialView(session,side));flow.setPaused(false);assert.deepEqual(session.randomState(),before);assert.equal(session.history.length,1);assert.equal(f.formUses.get(fid),1);
+});
+
+test('direct rank-inversion prediction carries the new form without mutating original ranks or form-use history',()=>{const b=setup('character_054','self_pd_stage_gte:3'),f=active(b);f.stages.phy_def=-3;const before=snap(b),p=go.previewStageInversion(f);assert.equal(p.fighter.form?.form_id,'magmascale_true');assert.deepEqual([...go.currentElements(p.fighter)],['fire','ice']);assert.equal(snap(b),before);});
+test('rank-trigger form preview accounts for maximum-HP differences before later healing',()=>{const def=fd.normalize({...rows('form').find(r=>r.form_id==='magmascale_true'),hp:'500'}),b=setup('character_054','self_pd_stage_gte:3',{forms:new Map([[def.form_id,def]])}),f=active(b),m={...statusMove('bf_pd_up3'),effect_target1:'self',effect2:'bf_heal_half',effect_target2:'self',effect_chance2:100,cost:0};b.skills.set(m.skill_id,m);f.base={...f.base,skillIds:[m.skill_id]};f.hp=10;const p=go.previewDamage(b,'player',m);assert.equal(p.actorAfter.maxHp,500);assert.equal(p.actorHp,500);go.resolveTurn(b,{player:use(m.skill_id),enemy:wait});assert.equal(f.hp,500);assert.equal(f.maxHp,500);});
+
+
+test('provided formal form passives link to the supplied forms and activate without assigning formal skills',()=>{
+ for(const [id,fid,condition]of [['character_053','necroion_true','received_element:thunder'],['character_054','magmascale_true','self_pd_stage_gte:3']]){
+  const row=rows('passive').find(p=>p.passive_id===characters.get(id).passive_id),p=passives.get(row.passive_id);
+  assert.equal(row.passive_type1,'form_change');assert.equal(row.target_id1,fid);assert.equal(row.condition1,condition);assert.equal(p.status,'implemented');
+  const b=make({forms,player:[{...characters.get(id),skillIds:['attack']}]});
+  if(id==='character_053')incoming(b,hit('thunder'));else go.changeStage(active(b),'phy_def',3);
+  assert.equal(active(b).form.form_id,fid);assert.equal(active(b).passive.name,row.name);
+ }
+});

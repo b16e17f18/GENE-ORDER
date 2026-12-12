@@ -1211,7 +1211,7 @@ const geneOrderAI = (() => {
       originalStages: { ...fighter.transform.originalStages },
       base: { ...publicBase, ...Object.fromEntries([...STATS, "regen_value"].map(k => [k, profile[k]])), skillIds: [...skillIds] },
       passiveEffects: [...fighter.transform.passiveEffects] };
-    const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge"].map(k=>[k,fighter.form.base[k]]))}};
+    const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge","element_1","element_2"].map(k=>[k,fighter.form.base[k]]))}};
     return { lastExecutedSkillId:fighter.lastExecutedSkillId, moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
       stages: { ...fighter.stages }, pending: pending && { ...pending }, decoy: decoy && { ...decoy },
       statuses: fighter.statuses.map((status) => ({ ...status })), timedEffects: new Map(fighter.timedEffects),
@@ -1396,7 +1396,8 @@ const geneOrderAI = (() => {
     let exchangeBoard = board, exchangeSnapshot, stageBoard = board, instantEnergyPaid = false;
     const projectStages = (destination, fighter) => {
       const team = stageBoard.teams[destination].slice();
-      team[stageBoard.active[destination]] = fighter;
+      const projected=go.cloneFighter(fighter);go.checkFormChange(projected,destination,[],{kind:"stage"});
+      team[stageBoard.active[destination]] = projected;
       return { ...stageBoard, teams: { ...stageBoard.teams, [destination]: team } };
     };
     for (const [slotIndex, { id, chance, target: destination, table }] of go.moveEffectsWithPassive(actor, move).entries()) {

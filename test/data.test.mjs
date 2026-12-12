@@ -1291,7 +1291,18 @@ test('old ten-column effects still load with neutral modifiers and no action fai
   }
 });
 
-test("formal forms load with character linkage and preloaded images",()=>{assert.equal(go.run('state.forms.size'),10);assert.equal(go.run('state.characterMap.get("character_040").forms.length'),1);assert.equal(go.run('state.characterMap.get("character_043").forms.length'),9);assert.equal(go.run('state.forms.get("copen_true").overrides.hp'),229);assert.ok(go.images.some(p=>p.endsWith('character_040_true.png')));});
+test("formal forms load with character linkage and preloaded images",()=>{
+  const declared=Array.from(csvRows('form')).filter(row=>row.form_id);
+  assert.deepEqual(JSON.parse(go.run('JSON.stringify([...state.forms.keys()].sort())')),declared.map(row=>row.form_id).sort());
+  for(const row of declared){
+    const form=go.run('state.forms.get('+JSON.stringify(row.form_id)+')');
+    assert.equal(form.character_id,row.character_id);
+    assert.equal(go.run('state.characterMap.get('+JSON.stringify(row.character_id)+').forms.some(form=>form.form_id==='+JSON.stringify(row.form_id)+')'),true);
+    for(const [field,stat]of Object.entries(go.run('geneOrderFormData.stats')))if(row[field]!=='')assert.equal(form.overrides[stat],Number(row[field]));
+    assert.ok(go.images.some(path=>path.endsWith(row.image_id.replace(/\.gif$/i,'.png'))),row.form_id+' static image preload');
+    if(row.image_id.endsWith('.gif'))assert.ok(go.images.some(path=>path.endsWith(row.image_id)),row.form_id+' battle GIF preload');
+  }
+});
 
 function appendCsvRows(text, records) {
   const headers=text.split(/\r?\n/,1)[0].replace(/^\uFEFF/,'').split(',');

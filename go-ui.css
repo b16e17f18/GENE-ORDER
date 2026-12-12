@@ -456,3 +456,10 @@
 #go-app .go-stage-slot.go-stage-down { color: #1769ff; }
 #go-app .go-battle-stat .detail-stat-grade { grid-column: 3; grid-row: 1; justify-self: center; }
 #go-app .battle-inspect-stats .go-battle-stat .detail-stat-value { grid-column: 4; grid-row: 1; }
+
+/* Catalog navigation and base-type resistance use the shared research theme. */
+#go-app .go-dex-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#go-app .go-dex-step { min-width: 44px; min-height: 44px; padding-inline: 10px; }
+#go-app .go-resistance-list { display: flex; flex-wrap: wrap; gap: 8px; }
+#go-app .go-resistance-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--go-color-border); background: var(--go-color-panel); }
+#go-app .go-resistance-empty { color: var(--go-color-text-muted); }

@@ -11,7 +11,7 @@ export function publicEvent(event, side, {passiveName,animation}={}) {
   const descriptions={
     move:()=>a+'の「'+e.move+'」！'+({'passive-immune':'パッシブにより無効。',blocked:'攻撃は無効。','position-miss':'攻撃は届かなかった。'}[e.reason]||''),
     charge:()=>a+'は「'+e.move+'」を溜め始めた。',
-    passive:()=>a+'の'+(passiveName?'「'+passiveName+'」':'パッシブ')+'が発動した。',
+    passive:()=>e.phase==='hp-change'&&e.formId&&typeof e.text==='string'?e.text:a+'の'+(passiveName?'「'+passiveName+'」':'パッシブ')+'が発動した。',
     stage:()=>a+'の'+STATS[e.stat]+(e.direct?'ランクが0に戻った！':e.delta===0?'は変化しなかった。':(e.delta>0?'が上がった':'が下がった')+'（'+Math.abs(e.delta)+'段階）。'),
     'stage-inverted':()=>a+'の能力ランクの正負が反転した。',
     'stat-exchanged':()=>a+'の防御能力が入れ替わった。',

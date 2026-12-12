@@ -449,8 +449,8 @@ const geneOrderPassives = (() => {
     ["form_change", { phase: "hp-change", target: (id, elements, statuses, fields) => {
       const forms=[...(fields?.values()??[])].filter(row=>row.form_id);
       return id && id!=="none" && /^[a-z][a-z0-9_]*$/.test(id) && (!forms.length || forms.some(row=>row.form_id===id&&row.trigger_type==="passive")) ? {formId:id} : null;
-    }, targetKind:"form", conditionKind:"stat_condition", condition: raw => {
-      const condition=statCondition(raw);return condition?.kind==="self"&&condition.operator==="lte"?condition:null;
+    }, targetKind:"form", conditionKind:"stat_condition", condition: (raw,elements) => {
+      return formCondition(raw,elements);
     }}],
     ["on_entry_field_effect", { phase: "entry", target: (id, elements, statuses, fields) =>
       isFieldDefinition(fields?.get(id)) ? { fieldId: id } : null, targetKind: "field", conditionKind: "empty",
@@ -722,6 +722,19 @@ const geneOrderPassives = (() => {
     return Boolean(fighter?.statuses?.length);
   }
 
+  function formCondition(raw, elements) {
+    const received=/^received_element:([a-z][a-z0-9_]*)$/.exec(raw);
+    if(received){const id=element(received[1],elements);return id?{kind:'received-element',element:id}:null;}
+    const stage=/^self_(pa|pd|sa|sd|sp|phy_atk|phy_def|sp_atk|sp_def|speed)_stage_gte:([+-]?\d+)$/.exec(raw);
+    if(stage){const threshold=Number(stage[2]);return Number.isSafeInteger(threshold)?{kind:'stage',stat:stat(stage[1]),threshold}:null;}
+    const hp=statCondition(raw);return hp?.kind==='self'&&hp.operator==='lte'?hp:null;
+  }
+  function formConditionMatches(fighter, condition, trigger={kind:'entry'}) {
+    if(condition?.kind==='received-element')return trigger.kind==='direct'&&trigger.elements?.includes(condition.element);
+    if(condition?.kind==='stage')return ['entry','stage'].includes(trigger.kind)&&(fighter.stages[condition.stat]??0)>=condition.threshold;
+    return ['entry','hp','direct'].includes(trigger.kind)&&conditionMatches(fighter,condition);
+  }
+
   function conditionMatches(fighter, condition, opponent) {
     const { kind, numerator, denominator, operator = "lte" } = condition;
     if (kind === "always") return true;
@@ -801,5 +814,5 @@ const geneOrderPassives = (() => {
       slot: effect.slot, text: title + (message ? "：" + message : "が発動"), ...details });
   }
 
-  return { isFieldDefinition, attackElementMatches, readTypes, normalize, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, statCondition, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
+  return { isFieldDefinition, attackElementMatches, readTypes, normalize, formCondition, formConditionMatches, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, statCondition, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
 })();

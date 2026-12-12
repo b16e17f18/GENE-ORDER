@@ -2,9 +2,9 @@
 
 ## 正式データと参照元
 
-form.csvはUTF-8の正式マスタ。既存18列に任意の技上書き列skill1〜skill4と、へんしん可否列transform_allowedを追加する。旧18列・22列CSVも読み込み可能。
+form.csvはUTF-8の正式マスタ。既存18列に任意の技上書き列skill1〜skill4、へんしん可否列transform_allowed、属性上書き列element_1・element_2を追加する。旧18列・22列・23列CSVも読み込み可能。
 
-`form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed`
+`form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed,element_1,element_2`
 
 | 列 | 役割 |
 |---|---|
@@ -13,6 +13,7 @@ form.csvはUTF-8の正式マスタ。既存18列に任意の技上書き列skill
 | trigger_value | element_changeの場合のみ属性ID（noneも正式な値）。passiveでは空欄 |
 | hp / pa / pd / sa / sd / sp | 基礎能力の上書き。空欄は元キャラクターから継承 |
 | regen_value / evasion_percent / cost_charge | 回復力・回避率・EN自然回復量。0は有効な設定で空欄と区別 |
+| element_1 / element_2 | 成立後の属性ID。各空欄は現在の対応属性を継承。element_2=clearで単属性化。noneは無属性 |
 | transform_allowed | FALSEならその能力フォルムへのへんしんを拒否。TRUE・空欄・旧CSVで列なしの場合は許可 |
 | skill1 / skill2 / skill3 / skill4 | 対応する技枠の上書きID。空欄はその個体の通常時の同じ技枠を継承 |
 | image_id | asset/character/以下の画像ファイル名。既存のパス解決と透過・サイズ指定を使用 |
@@ -171,3 +172,53 @@ PD・SD交換との分離を解消し、両状態を保持して交代・プレ�
 - 既存の能力値・技・属性・画像・パッシブの設定と、前工程の技列統一は保持する。今回のCSV変更は上記1列の追加と真の姿のFALSE指定のみ。
 
 検証：関連5ファイル162件成功・0件失敗。Edge・Chromeの1280px／390pxの計4環境でへんしん可否の編集・CSV出力・再読込と既存の技上書きUIを確認。移行前CSVとの比較で既存10行の全既存列が不変であることを確認した。全体テスト・多数対戦は今回は再実行していない。未コミット変更を保持し、コミット・Push・マージは行わない。
+
+
+## 第3-D：被弾・能力ランク条件とフォルム属性（2026-12-12）
+
+### 設定
+
+既存のform_changeを拡張する。新しいパッシブタイプや列はpassive.csvへ追加しない。互換性のためpassive_type.csvのphase=hp-change・condition_kind=stat_conditionは維持する。
+
+| passive_id | passive_type1 | target_id1 | value1 | condition1 | フォルム属性 |
+|---|---|---|---|---|---|
+| passive_053 | form_change | necroion_true | 1 | received_element:thunder | ice / thunder |
+| passive_054 | form_change | magmascale_true | 1 | self_pd_stage_gte:3 | fire / ice |
+
+- received_element:<属性ID>：noneを含む正式9属性へ対応。複合攻撃に指定属性が含まれ、直接攻撃によって本体HPが実際に減り、生存している場合に成立する。相性無効・パッシブ無効／吸収・回避・デコイのみの被弾・反射／自傷／継続ダメージ・戦闘不能では成立しない。
+- self_<pa|pd|sa|sd|sp>_stage_gte:<整数>：能力ランク確定直後に閾値以上なら成立。能力変化反転・防止・上下限適用後を参照する。直接反転・ランク解除による確定と登場時の条件確認にも対応する。実効能力値の倍率は条件に使用しない。
+- 既存のself_hp_lte:1/2などのHP条件は変更しない。へんしん中の固有フォルム判定停止・元キャラクター限定・once_per_battleは従来どおり。
+- form.csvの能力値・画像・技枠はユーザーが追加した定義をそのまま使用する。今回のpassive.csv変更は上記2行のtype1/target1/value1/condition1のみ。名称・説明文・trigger_text・他の効果枠には触れない。
+
+### 属性と処理順
+
+1. 攻撃は変化前の属性で計算し、本体ダメージを確定する。
+2. 生存確認後に条件を判定し、能力値・属性・画像・既存の技上書きを反映する。能力ランク・状態異常・ENは維持する。
+3. 以降の属性相性・属性一致・属性を参照する効果・画面／通信表示は現在のフォルム属性を使用する。
+
+両属性列が空欄なら一時属性を含む現在属性を維持する。片方のみ設定した場合、空欄のもう片方は現在属性から継承する。element_1=ice,element_2=clearで氷単属性にできる。重複属性は除外する。noneは無属性であり解除指定ではない。
+
+persist_on_switch=TRUEならフォルム属性を交代後も維持し、FALSEならフォルム解除とともに元へ戻る。戦闘終了・新規戦闘では元データの属性を使用する。超適応がその後に変更した一時属性も既存の交代処理に従う。クアンタムのelement_change定義は画像専用のままで、属性上書き設定は検証エラーとする。
+
+発動文は既存のtrigger_text欄を使用する。空欄なら従来の汎用発動文とし、説明文の転用は行わない。通信でも同じ発動文と公開フォルム・属性・画像を配信し、相手HP実数・EN実数等は追加送信しない。再接続では確定状態を復元し、条件判定や乱数を再実行しない。
+
+### GOE
+
+- Formタブでelement_1・element_2を選択する。空欄は対応属性の維持、element_2のみclearを選択可能。旧CSVの列なしも継承として扱う。
+- Passiveタブでform_change・対象form_id・value=1を指定する。conditionは候補から選択でき、self_sp_stage_gte:4等の任意整数条件も入力できる。既存3枠すべてに対応する。
+- フォルム編集画面の関連条件を変更した場合はpassive.csvも保存／出力する。Form側だけの属性変更ではform.csvを保存する。
+- 無効な属性ID・第1属性のclear・不正な条件・画像専用フォームへの属性上書きは検証する。読み込み・編集・出力・再読み込みと旧18/22/23列互換性を自動テストする。
+
+### 今回の検証結果
+
+- 関連11ファイル：618件中615件成功・3件失敗。フォーム追加前の固定10件の期待値は、正式定義ごとの紐付け・全設定能力値・静止画／GIFの読み込み検証に置き換えた。
+- 失敗3件はdata.test.mjsのpassive_007を旧無属性半減として扱うテスト。現在のユーザー編集では同IDが修復機構・効果未設定になっている。変更前コードでも同じ3件を再現したため、今回の回帰とは区別し、正式データや無関係なテストは修正していない。
+- 通信アダプター・フロー・再接続・表示：71件成功・0件失敗。上記と合計689件中686件成功・3件失敗。
+- フォルム条件・属性・予測の新規テスト47件とGOE追加3件は成功。AI／プレビューでの判定が実個体の発動履歴を消費しないことも確認した。
+- 全回帰・2,505戦・実ブラウザの操作確認は今回の最終検証では実施していない（開発初期の既存2,000戦フォーム検証は成功したが、最終コードでの再実施とは区別する）。
+- 受領したform.csv、既存skill.csv・effect.csvはバイト一致を確認した。画像・GIF・animation.csv・character.csv・ユーザーの他パッシブ編集は変更していない。
+- character_053・054の正式技枠は現時点で未設定のため、通常編成ではまだ使用不可。技性能や割り当ては決定せず、検証用の技構成だけで戦闘テストした。両パッシブのtrigger_textは空欄のため汎用発動文になる。
+- main上に未コミット状態で保持。コミット・Push・マージは行わない。
+
+
+変更ファイル（本工程の編集）：battle-core.js、passive.js、data-validation.js、battle-ai.js、app.js、GO_Editor.html、server/public-event.mjs、data/passive.csv、data/passive_type.csv、test/form-extension.test.mjs（新規）、test/data.test.mjs、test/editor.test.mjs、docs/form-system.md。data/form.csvはユーザー提供の25列版を読み込み、その内容を変更していない。
