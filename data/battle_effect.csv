@@ -45,3 +45,5 @@ field_entry_heal,登場時HP回復,field_entry_heal,percent_maxhp,10,3,TRUE,none
 field_entry_stat,登場時能力変化,field_entry_stat,stat_stage,-1,3,TRUE,none,none,0,,,,,,,,enemy,,,TRUE,phy_def
 field_entry_en,登場時EN変化,field_entry_en,none,-1,3,TRUE,none,none,0,,,,,,,,enemy,,,TRUE,en
 field_entry_status,登場時状態異常,field_entry_status,none,0,3,TRUE,none,none,0,,,,,,,,enemy,,,TRUE,poison
+field_entry_damage_20,登場時HP20%ダメージ,field_entry_damage,percent_maxhp,20,3,TRUE,none,none,0,,,,,,,,enemy,,,TRUE,hp
+field_entry_en_up2,登場時EN2回復,field_entry_en,none,2,3,TRUE,none,none,0,,,,,,,,self,,,TRUE,en

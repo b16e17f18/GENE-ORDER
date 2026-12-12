@@ -130,3 +130,5 @@ skill_category_seal_attack,攻撃技封印,skill_category_seal,none,0,3,TRUE,att
 skill_repeat_seal,連続使用禁止,skill_repeat_seal,none,0,3,TRUE,last_used,{target}に{name}が発動した！,0,,,,,,,
 skill_seal,特定技封印,skill_seal,none,0,3,TRUE,last_used,{target}に{name}が発動した！,0,,,,,,,
 force_switch,強制交代,force_switch,none,0,0,TRUE,none,{target}は強制的に交代した！,0,,,,,,,
+bf_heal_quarter,最大HPの1/4回復,heal,percent_maxhp,25,0,TRUE,hp,{target}のHPが回復した！,,,,,,,,
+bf_heal_en2,EN2回復,heal,none,2,0,TRUE,en,{target}のENが回復した！,,,,,,,,
