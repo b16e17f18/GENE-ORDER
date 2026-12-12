@@ -1065,8 +1065,16 @@ test("zero damage from immunity or evasion never produces recoil", () => {
 });
 
 test("charge snapshots pre-cost EN, caps power, uses live stats, and applies first-turn effects once", () => {
-  const charge = skill("skill_054");
-  const match = battle({ ...assets, skills: [charge], player: [character({ skillIds: [charge.skill_id] }), character()],
+  // Controlled fixture: official skill_054 now intentionally uses a different EN table/cap.
+  const charge = { ...strike, skill_id: 'fixture_charge', power: 130, cost: 2,
+    effect1: 'bf_pd_up1', effect_target1: 'self', effect_chance1: 100,
+    battle_effect1: 'charge_attack', battle_effect_chance1: 100,
+    power_rule: 'en_value__charge_fixture', power_cap: 195 };
+  const rules = new Map(officialPower).set(charge.power_rule, [
+    vn('normalizePowerRule')({power_rule_id:'fixture_charge_low',power_rule_group:charge.power_rule,min_ratio:'0',max_ratio:'7',power_multiplier:'1'}),
+    vn('normalizePowerRule')({power_rule_id:'fixture_charge_high',power_rule_group:charge.power_rule,min_ratio:'7',max_ratio:'7',power_multiplier:'2'}),
+  ]);
+  const match = battle({ ...assets, powerRules: rules, skills: [charge], player: [character({ skillIds: [charge.skill_id] }), character()],
     enemy: [character({ hp: 500, element_1: "light" })] });
   const fighter = active(match);
   go.changeEnergy(fighter, 6);
@@ -1721,12 +1729,19 @@ test("normalizes three GO slots, compound IDs, explicit neutral and MHB's EN ali
   assert.equal(normalized.effects[1].element, "light");
   assert.equal(normalized.effects[1].stat, "phy_atk");
   assert.equal(normalized.effects[2].element, "none");
-  assert.equal(officialPassives.get("passive_007").effects[0].element, "none");
+  const neutral = normalizeGoPassive({name:'Neutral damage fixture',passive_type1:'element_damage_multiplier',target_id1:'neutral',value1:'0.5'},elements);
+  assert.equal(neutral.status,'implemented');
+  assert.equal(neutral.effects[0].element,'none');
   assert.equal(normalizeGoPassive({ ...row, target_id3: "unknown" }, elements).status, "partial");
   assert.equal(normalizeGoPassive({ ...row, passive_type3: "none" }, elements).status, "partial");
+});
+
+test('configured official passives satisfy their current CSV type contracts',()=>{
   const rows = csv(read("data/passive.csv")).filter(row=>row.name);
   const pending = rows.filter(row=>[1,2,3].every(slot=>!row['passive_type'+slot]||row['passive_type'+slot]==='none')).length;
   assert.equal(officialPassives.size, rows.length);
+  const configuredIssues=rows.filter(row=>[1,2,3].some(slot=>row['passive_type'+slot]&&row['passive_type'+slot]!=='none')).flatMap(row=>Array.from(officialPassives.get(row.passive_id).issues,issue=>({id:row.passive_id,...issue})));
+  assert.deepEqual(configuredIssues,[],'Configured passive CSV contains invalid fields');
   assert.deepEqual([...officialPassives.values()].filter(p=>p.status==='partial').map(p=>p.passive_id), []);
   assert.equal([...officialPassives.values()].filter(p=>p.status==='implemented').length, rows.length-pending);
   assert.equal([...officialPassives.values()].filter(p=>p.status==='pending').length, pending);
@@ -1749,11 +1764,13 @@ test("starting EN is capped and applies once to every fighter including the benc
   assert.equal(active(passiveBattle({ player: team, passives: new Map([["passive_003", capped]]) })).energy, 7);
 });
 
-test("Fluid Body halves neutral physical and special damage and preserves hit effects", () => {
+test("neutral damage multiplier halves physical and special damage and preserves hit effects", () => {
+  const passive = normalizeGoPassive({passive_id:"fixture_neutral_half",name:"Neutral half",passive_type1:"element_damage_multiplier",target_id1:"neutral",value1:"0.5"},elements);
+  assert.equal(passive.status,"implemented");
   for (const attack_type of ["physical", "special"]) {
     const move = { ...strike, attack_type, element: "none", cost: 0,
       effect1: "bf_pd_down1", effect_target1: "enemy", effect_chance1: 100 };
-    const match = passiveBattle({ skills: [move], enemy: [withPassive("007", { hp: 600, element_1: "water" })] });
+    const match = passiveBattle({ skills: [move], passives:new Map([...officialPassives,[passive.passive_id,passive]]), enemy: [character({passive_id:passive.passive_id,hp:600,element_1:"water"})] });
     const [attacker, defender] = fighters(match);
     const unprotected = { ...defender, passiveEffects: [] };
     const expected = go.calculateDamage(attacker, unprotected, move, chart, { finalMultiplier: 0.5 });

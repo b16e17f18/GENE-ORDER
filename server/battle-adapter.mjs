@@ -87,7 +87,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     chart.set(row.defense_element, multiplier);
   }
   if ([...effectiveness.values()].some(chart => chart.size !== effectiveness.size)) throw new Error('Incomplete element chart');
-  const assets = { skills, effects, battleEffects, forms, passives, powerRules, effectiveness };
+  const assets = { skills, effects, battleEffects, forms, passives, powerRules, effectiveness, elements:new Map(tables.elements.map(row => [row.element_id,row])) };
   const dataVersion = hashFiles(csvFiles.map(([, path, bytes]) => [path, bytes]));
   const engineVersion = hashFiles([...scripts, ['training-data.js',readFileSync(resolve(root,'training-data.js'))],['server/rental-teams.mjs',readFileSync(new URL('./rental-teams.mjs',import.meta.url))],['server/battle-adapter.mjs', readFileSync(new URL('./battle-adapter.mjs', import.meta.url))]]);
   const rulesetVersion = hashFiles([['data', Buffer.from(dataVersion)], ['engine', Buffer.from(engineVersion)]]);

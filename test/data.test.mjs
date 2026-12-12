@@ -1363,3 +1363,15 @@ test('each undefined formal power-rule reference is diagnosed and remains unusab
  const run=go.run;
  for(const issue of unconfiguredReferenceIssues){const id=JSON.stringify(issue.id),rule=JSON.stringify(issue.value);assert.equal(run('state.dataDiagnostics.some(d=>d.level==="参照不一致"&&d.id==='+id+'&&d.field==="power_rule"&&d.value==='+rule+')'),true);const reason=run('(()=>{const source={...state.characterMap.get("character_001"),skillIds:['+id+']},b=geneOrderBattle.createBattle({player:[source],enemy:[source],skills:state.skills,effects:state.effects,battleEffects:state.battleEffects,powerRules:state.powerRules,effectiveness:state.effectiveness});const before=JSON.stringify([b.turn,b.teams.player[0].hp,b.teams.player[0].energy,b.teams.player[0].stages]);const reason=geneOrderBattle.checkAction(b,"player",{type:"move",moveId:'+id+'});if(JSON.stringify([b.turn,b.teams.player[0].hp,b.teams.player[0].energy,b.teams.player[0].stages])!==before)throw Error("Validation mutated the battle");return reason;})()');assert.ok(reason.includes(issue.value),issue.id);assert.match(reason,/威力ルール/);}
 });
+
+test('element status immunity metadata loads unchanged and official IDs validate',()=>{
+ assert.equal(go.run('state.elements.get("fire").status_immunity'),'burn');assert.equal(go.run('state.elements.get("thunder").status_immunity'),'paralysis');assert.equal(go.run('state.elements.get("ice").status_immunity'),'frostbite');assert.equal(go.run('state.dataDiagnostics.some(d=>d.table==="elements"&&d.field==="status_immunity")'),false);
+});
+test('unknown element status IDs are diagnosed without changing other element data',async()=>{
+ const revised=runtime({transforms:{'./data/element.csv':text=>text.replace('ice,氷,frostbite','ice,氷,freeze')}});await revised.boot();
+ assert.equal(revised.run('state.dataDiagnostics.some(d=>d.table==="elements"&&d.id==="ice"&&d.field==="status_immunity"&&d.value==="freeze")'),true);assert.equal(revised.run('state.elements.get("ice").name'),'氷');
+});
+test('legacy element CSV without the optional column remains loadable with no immunity',async()=>{
+ const revised=runtime({transforms:{'./data/element.csv':text=>text.split(/\r?\n/).map(line=>line.split(',').slice(0,2).join(',')).join('\n')}});await revised.boot();
+ assert.equal(revised.run('state.elements.get("fire").status_immunity'),undefined);assert.equal(revised.run('state.dataDiagnostics.some(d=>d.table==="elements")'),false);
+});

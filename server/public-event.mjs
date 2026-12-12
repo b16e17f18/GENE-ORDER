@@ -28,6 +28,7 @@ export function publicEvent(event, side, {passiveName,animation}={}) {
     'skill-seal-applied':()=>a+'に'+name+'（'+e.turns+'ターン'+(e.replaced?'・更新':'')+'）',
     'skill-seal-failed':()=>a+'への'+name+'は対象の技がなく不成立。',
     'skill-sealed':()=>a+'は'+name+'により技を使えなかった。',
+    'element-status-immune':()=>a+'は'+name+'にならない！',
     'status-prevented':()=>a+'の'+name+'が'+e.status+'を予防した！',
     'stage-protected':()=>a+'の'+name+'が'+STATS[e.stat]+'の能力変化を防いだ！',
     'status-cured':()=>a+'の'+e.removed.map(status=>status.name).join('・')+'が解除された！',

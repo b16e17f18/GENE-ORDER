@@ -406,6 +406,22 @@ function geneOrderStatusIds(rows) {
     .map((row) => row.effect_id));
 }
 
+// Optional element metadata. Missing/blank legacy cells grant no status immunity.
+const geneOrderElementStatuses = (() => {
+  const status = row => String(row?.status_immunity ?? "").trim();
+  function issues(rows, statusIds) {
+    return rows.flatMap(row => status(row) && statusIds && !statusIds.has(status(row))
+      ? [{ id: row.element_id, field: "status_immunity", value: status(row) }] : []);
+  }
+  function compile(elements, statusIds) {
+    const rows = [...(elements?.values?.() ?? elements ?? [])];
+    const invalid = issues(rows, statusIds);
+    if (invalid.length) throw new Error("属性 " + invalid[0].id + " の status_immunity: 状態異常ID " + invalid[0].value + " が存在しません。");
+    return new Map(rows.filter(row => status(row)).map(row => [row.element_id, status(row)]));
+  }
+  return { issues, compile };
+})();
+
 const geneOrderFormData = (() => {
   const columns = "form_id,character_id,name,trigger_type,trigger_value,hp,pa,pd,sa,sd,sp,regen_value,evasion_percent,cost_charge,image_id,hp_change_mode,once_per_battle,persist_on_switch,skill1,skill2,skill3,skill4,transform_allowed,element_1,element_2".split(",");
   const stats = {hp:"hp",pa:"phy_atk",pd:"phy_def",sa:"sp_atk",sd:"sp_def",sp:"speed",regen_value:"regen_value",evasion_percent:"evasion_percent",cost_charge:"energy_charge"};
@@ -598,6 +614,7 @@ function validateGeneOrderData(tables, imageExists) {
   }
 
   const statusIds = geneOrderStatusIds(tables.effects);
+  for (const issue of geneOrderElementStatuses.issues(tables.elements, statusIds)) add("参照不一致", "elements", issue.id, issue.field, issue.value);
   const passiveTypes = geneOrderPassives.readTypes(tables.passiveTypes);
   for (const issue of passiveTypes.issues) add("種別定義不正", "passiveTypes", issue.id, issue.field, issue.value);
   const passiveFields = new Map([...tables.battleEffects.map(d => [d.battle_effect_id, d]), ...(tables.forms ?? []).map(d => [d.form_id,d])]);

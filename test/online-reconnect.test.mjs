@@ -170,3 +170,17 @@ test('forced entry hazard KO resumes replacement and cancels the old action even
  }});
  const p=await x.choices();submit(x.a,x,p.revision,{type:'move',moveId:id});submit(x.b,x,p.revision,{type:'move',moveId:hit});const first=await receive(x.a,'battle_update');await receive(x.b,'battle_update');assert.equal(x.session.battle.turn,1);assert.ok(first.events.some(e=>e.type==='entry-damage'));for(const c of [x.a,x.b])c.send('battle_ack',{battle_id:x.initial.battle_id,revision:first.revision});await x.b.next(m=>m.type==='battle_prompt'&&m.phase==='replacement');await x.disconnect(x.b,x.a);const back=await x.resume(x.b);assert.equal(back.restored.prompt.phase,'replacement');assert.ok(back.restored.prompt.replacement.candidates.some(c=>c.index===0));const rng=x.session.randomState();back.c.send('replace',{...x.meta(),revision:back.restored.revision,index:0});const final=await receive(back.c,'battle_update'),other=await receive(x.a,'battle_update');assert.equal(x.session.battle.active.enemy,0);assert.equal(final.state.self.hp,2500);assert.equal(other.state.self.hp,5000);assert.equal(x.session.battle.turn,2);assert.equal(final.events.some(e=>e.type==='move'&&e.side==='self'),false);assert.equal(x.session.history.filter(h=>h.type==='turn').length,1);assert.deepEqual(x.session.randomState(),rng);privateSafe({state:other.state});
 });
+
+test('elemental status immunity is server authoritative, public-safe and survives reconnect with current elements',async t=>{
+ const moveId='fixture_element_status',noopId='fixture_noop',x=await fixture(t,{patch:b=>{
+  for(const side of ['player','enemy'])for(const f of b.teams[side]){f.passive=null;f.passiveEffects=[];f.form=null;f.formDefs=[];f.transform=null;f.statuses=[];f.base={...f.base,skillIds:[moveId,noopId],energy_charge:0,regen_value:0};f.energy=7;f.hp=f.maxHp=2000;}
+  b.teams.enemy[0].currentElements=['fire','thunder'];
+  b.skills.set(moveId,{skill_id:moveId,name:'属性耐性検証',category:'attack',attack_type:'physical',element:'none',power:20,cost:0,priority:0,hit_type:'normal',effect1:'burn',effect_target1:'enemy',effect_chance1:100,effect2:'bf_pd_down1',effect_target2:'enemy',effect_chance2:100});
+  b.skills.set(noopId,{skill_id:noopId,name:'通信検証',category:'status',attack_type:'none',element:'none',power:0,cost:0,priority:0,effect1:'en_set',effect_target1:'self',effect_chance1:100});
+ }});
+ const p=await x.choices();submit(x.a,x,p.revision,{type:'move',moveId});submit(x.b,x,p.revision,{type:'move',moveId:noopId});
+ const owner=await receive(x.a,'battle_update'),other=await receive(x.b,'battle_update');
+ for(const result of [owner,other]){const messages=result.events.filter(e=>e.type==='element-status-immune');assert.equal(messages.length,1);assert.match(messages[0].text,/火やられにならない/);privateSafe(result);}
+ assert.equal(x.session.battle.teams.enemy[0].statuses.length,0);assert.equal(x.session.battle.teams.enemy[0].stages.phy_def,-1);assert.ok(x.session.battle.teams.enemy[0].hp<2000);
+ await x.disconnect(x.b,x.a);const back=await x.resume(x.b);assert.deepEqual(back.restored.state.self.elements,['fire','thunder']);assert.equal(back.restored.state.self.statuses.length,0);assert.equal(x.session.history.length,1);assert.equal(x.session.battle.teams.enemy[0].elementStatusImmunities.get('fire'),'burn');privateSafe(back.restored);
+});

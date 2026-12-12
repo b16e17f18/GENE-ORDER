@@ -827,7 +827,9 @@ const geneOrderBattle = (() => {
       const spec = geneOrderProtectionEffects.spec(entry.definition);
       return spec.kind === "status-prevention" && ["all", statusId].includes(spec.status);
     });
-    return protection ? { protection } : null;
+    if (protection) return { protection };
+    const element = currentElements(fighter).find(id => fighter.elementStatusImmunities?.get(id) === statusId);
+    return element ? { element } : null;
   }
 
   function stageProtection(fighter, stat, delta, source) {
@@ -1373,7 +1375,8 @@ const geneOrderBattle = (() => {
     const immune = statusApplicationBlock(recipient, definition.effect_id);
     if (immune) {
       if (immune.passive) geneOrderPassives.activate(recipient, event.side, immune.passive, events, { blockedStatus: definition.effect_id });
-      else events.push({ ...event, type: "status-prevented", name: immune.protection.definition.name, status: definition.name });
+      else if (immune.protection) events.push({ ...event, type: "status-prevented", name: immune.protection.definition.name, status: definition.name });
+      else events.push({ ...event, type: "element-status-immune", name: definition.name, status: definition.effect_id, element: immune.element });
       return false;
     }
     const existing = recipient.statuses.find((status) => status.definition.effect_id === definition.effect_id);
@@ -1732,11 +1735,14 @@ const geneOrderBattle = (() => {
   }
 
   function createBattle({ player, enemy, skills, effectiveness, effects = new Map(), battleEffects = new Map(), powerRules = new Map(),
-    passives = new Map(), forms, random = Math.random, manualSwitches = false, onSwitch = null, captureFrame = null }) {
+    passives = new Map(), forms, elements = new Map(), random = Math.random, manualSwitches = false, onSwitch = null, captureFrame = null }) {
     if (!player.length || !enemy.length) throw new Error("両チームに個体が必要です。");
+    const elementStatusImmunities = geneOrderElementStatuses.compile(elements,
+      new Set([...effects.values()].filter(definition => ["status", "status-damage"].includes(effectKind(definition))).map(definition => definition.effect_id)));
     const teams = { player: player.map((base) => createFighter(base, passives, forms)),
       enemy: enemy.map((base) => createFighter(base, passives, forms)) };
     for (const team of Object.values(teams)) for (const fighter of team) {
+      fighter.elementStatusImmunities = elementStatusImmunities;
       for (const definition of fighter.formDefs) for (const column of geneOrderFormData.skillColumns) {
         const id = String(definition[column] ?? "").trim();
         if (id && !skills.has(id)) throw new Error(`フォルム ${definition.form_id} の ${column}: 技ID ${id} が存在しません。`);

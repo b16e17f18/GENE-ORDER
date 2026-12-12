@@ -1212,7 +1212,7 @@ const geneOrderAI = (() => {
       base: { ...publicBase, ...Object.fromEntries([...STATS, "regen_value"].map(k => [k, profile[k]])), skillIds: [...skillIds] },
       passiveEffects: [...fighter.transform.passiveEffects] };
     const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge","element_1","element_2"].map(k=>[k,fighter.form.base[k]]))}};
-    return { lastExecutedSkillId:fighter.lastExecutedSkillId, moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
+    return { elementStatusImmunities:fighter.elementStatusImmunities, lastExecutedSkillId:fighter.lastExecutedSkillId, moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
       stages: { ...fighter.stages }, pending: pending && { ...pending }, decoy: decoy && { ...decoy },
       statuses: fighter.statuses.map((status) => ({ ...status })), timedEffects: new Map(fighter.timedEffects),
       defenses: new Map(fighter.defenses), nextElementPower: new Map(fighter.nextElementPower), bind: null, passiveEffects,
@@ -1719,6 +1719,7 @@ const geneOrderAI = (() => {
     const toxic = result.actualDamage > 0 && result.targetHp > 0
       ? geneOrderPassives.matching(target, "body-hit-status", (effect) => effect.condition.attackType === move.attack_type)
         .reduce((sum, effect) => {
+          if (go.statusApplicationBlock(actor, effect.statusId, board.turn)) return sum;
           const status = board.effects.get(effect.statusId);
           const existing = actor.statuses.find(({ definition }) => definition.effect_id === effect.statusId);
           const added = status ? Math.max(0, Math.min(status.turn - (existing?.turns ?? 0), config.STATUS_HORIZON)) : 0;

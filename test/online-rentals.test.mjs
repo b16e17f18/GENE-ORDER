@@ -15,7 +15,7 @@ const idsA=['B1','B2','B3'],idsB=['B4','B5','B6'];
 const messageOf=packets=>JSON.stringify(packets.filter(p=>p.type==='room'));
 
 test('rental data uses shared training stats and individual skills, reports invalid records without rewriting CSV',()=>{
- const c=adapter.rentals.member('B1'),p=adapter.rentals.profile('B1');assert.equal(c.individual_id,'B1');assert.deepEqual(c.skills.map(s=>s.id),p.skillIds);assert.equal(c.hp,p.hp);assert.ok(p.formStatOverrides);assert.ok(adapter.rentalDiagnostics.some(i=>i.id==='A1'&&i.field==='skill3'));assert.equal(adapter.rentals.catalog().find(t=>t.id==='team_A').formats.length,0);assert.deepEqual(adapter.rentals.catalog().find(t=>t.id==='team_B').formats,['vs3','vs6']);
+ const c=adapter.rentals.member('B1'),p=adapter.rentals.profile('B1');assert.equal(c.individual_id,'B1');assert.deepEqual(c.skills.map(s=>s.id),p.skillIds);assert.equal(c.hp,p.hp);assert.ok(p.formStatOverrides);for(const t of adapter.rentals.catalog()){assert.equal(t.formats.length>0,t.errors.length===0);if(t.errors.length)assert.throws(()=>adapter.rentals.team(t.id,'vs3'));}assert.deepEqual(adapter.rentals.catalog().find(t=>t.id==='team_B').formats,['vs3','vs6']);
  for(const [ids,lead]of [[['B1','B1','B2'],'B1'],[['B1','B2'],'B1'],[['B1','B2','C1'],'B1'],[idsA,'B6']])assert.throws(()=>adapter.rentals.selection('team_B',ids,lead,{format:'vs3'}));assert.throws(()=>adapter.rentals.team('bad','vs6'));
 });
 test('client hashes the training CSV bytes in the same order as the server',async()=>{assert.equal(await csvDataVersion(path=>readFileSync(new URL('../'+path,import.meta.url))),adapter.dataVersion);for(const name of ['individual','team','gene_order','learnset'])assert.ok(CSV_PATHS.includes('./data/'+name+'.csv'));});
@@ -36,17 +36,20 @@ for(const format of ['vs3','vs6'])test(format+' formal same-team rental 3v3 comp
  assert.ok(session.battle.winner);const replay=adapter.replay(session.initial,session.history);assert.equal(replay.battle.winner,session.battle.winner);assert.deepEqual(replay.randomState(),session.randomState());for(const side of ['player','enemy'])assert.deepEqual(replay.battle.teams[side].map(f=>f.hp),session.battle.teams[side].map(f=>f.hp));
  const view=adapter.initialView(session,'player');assert.equal(Object.hasOwn(view,'opponentTeam'),false);assert.equal(Object.hasOwn(view.opponent,'stats'),false);
 });
-async function fixture(t,format){
- let session;const app=createRoomServer({allowedOrigins:['http://127.0.0.1:8000'],battleAdapter:{...adapter,createBattle(options){session=adapter.createBattle({...options,seed:6621});return session;}}});await app.listen(0);const clients=[];
+async function fixture(t,format,options={}){
+ let session;const app=createRoomServer({...(options.clock?{clock:options.clock}:{}),heartbeatMs:1000000,allowedOrigins:['http://127.0.0.1:8000'],battleAdapter:{...adapter,createBattle(options){session=adapter.createBattle({...options,seed:6621});return session;}}});await app.listen(0);const clients=[];
  t.after(async()=>{for(const c of clients)c.ws.terminate();await app.close();});
- async function connect(){const ws=new WebSocket('ws://127.0.0.1:'+app.address().port+'/ws',{origin:'http://127.0.0.1:8000'}),queue=[],waiters=[],history=[],c={ws,seq:0,history,room:null,send(type,extra={}){ws.send(JSON.stringify({type,requestId:'x'+(++c.seq),...extra}));},next(test){const i=queue.findIndex(test);if(i>=0)return Promise.resolve(queue.splice(i,1)[0]);return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('timeout')),2500);waiters.push({test,resolve:p=>{clearTimeout(timer);resolve(p);}});});}};ws.on('error',()=>{});ws.on('message',raw=>{const p=JSON.parse(raw);history.push(p);if(p.type==='room')c.room=p;if(p.type==='resume_token')c.token=p;const i=waiters.findIndex(w=>w.test(p));if(i>=0)waiters.splice(i,1)[0].resolve(p);else queue.push(p);});clients.push(c);await once(ws,'open');await c.next(p=>p.type==='connected');return c;}
+ async function connect(){const ws=new WebSocket('ws://127.0.0.1:'+app.address().port+'/ws',{origin:'http://127.0.0.1:8000'}),queue=[],waiters=[],history=[],c={ws,seq:0,history,room:null,send(type,extra={}){options.beforeSend?.(type);ws.send(JSON.stringify({type,requestId:'x'+(++c.seq),...extra}));},next(test){const i=queue.findIndex(test);if(i>=0)return Promise.resolve(queue.splice(i,1)[0]);return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('timeout')),2500);waiters.push({test,resolve:p=>{clearTimeout(timer);resolve(p);}});});}};ws.on('error',()=>{});ws.on('message',raw=>{const p=JSON.parse(raw);history.push(p);if(p.type==='room')c.room=p;if(p.type==='resume_token')c.token=p;const i=waiters.findIndex(w=>w.test(p));if(i>=0)waiters.splice(i,1)[0].resolve(p);else queue.push(p);});clients.push(c);await once(ws,'open');await c.next(p=>p.type==='connected');return c;}
  const a=await connect(),b=await connect();a.send('create',{format});const room=await a.next(p=>p.type==='room'&&p.event==='created');await a.next(p=>p.type==='catalog');await a.next(p=>p.type==='resume_token');b.send('join',{code:room.code});await b.next(p=>p.type==='catalog');await b.next(p=>p.type==='resume_token');await a.next(p=>p.type==='room'&&p.event==='peer_joined');
  async function op(c,type,extra={},error){const revision=c.room.ownRental.revision;c.send(type,{dataVersion:adapter.dataVersion,setupRevision:revision,...extra});return c.next(error?p=>p.type==='error'&&p.code===error:p=>p.type==='room'&&p.ownRental?.revision===revision+1);}
  async function resume(c){c.ws.terminate();await new Promise(resolve=>setImmediate(resolve));const next=await connect();next.send('resume',{roomId:c.token.roomId,token:c.token.token});await next.next(p=>p.type==='room'&&p.event==='peer_reconnected');next.token=c.token;return next;}
  return {a,b,app,op,resume,connect,get session(){return session;}};
 }
 for(const format of ['vs3','vs6'])test(format+' room gates previews, locks choices, rejects forged data and restores preparation and battle',async t=>{
- const x=await fixture(t,format);let {a,b}=x;
+ // A 1 s UI input cadence plus 5 s playback/decision time, without real sleeps.
+ let simulatedTime=100000;
+ const clock={now:()=>simulatedTime,setTimeout,clearTimeout,setInterval,clearInterval};
+ const x=await fixture(t,format,{clock,beforeSend:()=>{simulatedTime+=1000;}});let {a,b}=x;
  await x.op(a,'rental_team',{teamId:'unknown'},'INVALID_RENTAL');await x.op(a,'rental_team',{teamId:'team_B'});await x.op(b,'rental_team',{teamId:'team_B'});
  assert.equal('opponentPreview' in a.room,false);assert.equal('opponentPreview' in b.room,false);
  if(format==='vs6'){await x.op(a,'rental_lock');await x.op(a,'rental_selection',{ids:idsA},'WRONG_PHASE');assert.equal('opponentPreview' in a.room,false);await x.op(b,'rental_lock');await a.next(p=>p.type==='room'&&p.opponentPreview?.length===6);assert.equal(a.room.opponentPreview.length,6);await x.op(a,'rental_team',{teamId:'team_C'},'SELECTION_LOCKED');}
@@ -64,6 +67,7 @@ for(const format of ['vs3','vs6'])test(format+' room gates previews, locks choic
  let revision=restored.revision,playback=true;
  const choose=side=>{const actions=x.session.legalActions(side),moves=actions.filter(a=>a.type==='move'&&x.session.battle.skills.get(a.moveId).category==='attack');moves.sort((a,b)=>x.session.battle.skills.get(b.moveId).power-x.session.battle.skills.get(a.moveId).power);return moves[0]??actions.find(a=>a.type==='move')??actions[0];};
  for(let step=0;step<180;step++){
+  simulatedTime+=5000;
   if(playback){for(const c of [a,b])c.send('battle_ack',{battle_id:initial.battle_id,revision});}
   if(x.session.battle.winner){const done=await a.next(p=>p.type==='battle_finished');const other=await b.next(p=>p.type==='battle_finished');assert.ok(['win','lose','draw'].includes(done.result));assert.notEqual(done.result,other.result);break;}
   const prompt=await a.next(p=>p.type==='battle_prompt'&&p.revision>=revision&&['choice','replacement'].includes(p.phase)&&!p.selected?.self);
@@ -74,7 +78,10 @@ for(const format of ['vs3','vs6'])test(format+' room gates previews, locks choic
   await b.next(p=>p.type===update.type&&p.revision===update.revision);revision=update.revision;playback=update.type==='battle_update';
  }
  assert.ok(x.session.battle.winner);
-
+ a.send('leave');await a.next(p=>p.type==='left');b.send('leave');await b.next(p=>p.type==='left');
+ a.send('create',{format:format==='vs3'?'vs6':'vs3'});const fresh=await a.next(p=>p.type==='room'&&p.event==='created');
+ assert.equal(fresh.ownRental.teamId,null);assert.equal(fresh.ownRental.selectionLocked,false);
+ assert.equal([...a.history,...b.history].some(p=>p.type==='error'&&p.code==='RATE_LIMIT'),false,'ordinary input pacing must permit play and next-room creation');
 });
 
 

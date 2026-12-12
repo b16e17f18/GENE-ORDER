@@ -415,3 +415,13 @@ test('GOE exposes generic received-element and rank conditions for all form-chan
 test('GOE legacy 18 22 and 23-column forms remain byte-exact until edited and inherit blank elements',()=>{
  for(const count of [18,22,23]){ctx.extCount=count;run("tab='form';extOld={...db.form,headers:geneOrderFormData.columns.slice(0,extCount),dirty:true};extOldCsv=serialize(extOld);extOldBack=parse(extOldCsv)");assert.equal(run('serialize(extOldBack)'),run('extOldCsv'));assert.equal(run('extOldBack.headers.length'),count);assert.equal(run('geneOrderFormData.normalize(extOldBack.rows[0]).elementOverrides.element_1'),undefined);assert.equal(run("validate(extOldBack,'form').length"),0);}
 });
+
+test('GOE preserves optional element immunity through CSV roundtrip and flags unknown status IDs',()=>{
+ ctx.elementImmunityCsv=readFileSync(new URL('../data/element.csv',import.meta.url),'utf8');ctx.elementStatusCsv=readFileSync(new URL('../data/effect.csv',import.meta.url),'utf8');
+ run('db.effect=parse(elementStatusCsv);elementTable=parse(elementImmunityCsv);elementTable.dirty=true;elementBack=parse(serialize(elementTable))');
+ assert.equal(run("validate(elementBack,'element').length"),0);assert.equal(run('JSON.stringify(elementBack.rows)'),run('JSON.stringify(elementTable.rows)'));
+ assert.equal(run("elementBack.rows.find(r=>r.element_id==='ice').status_immunity"),'frostbite');
+ assert.ok(run("validate({...elementBack,rows:[{element_id:'ice',name:'氷',status_immunity:'freeze'}]},'element').some(e=>e.includes('status_immunity')&&e.includes('freeze'))"));
+ ctx.elementLegacyCsv=["element_id,name","fire,火","ice,氷", ""].join(String.fromCharCode(10));run("elementLegacy=parse(elementLegacyCsv)");assert.equal(run("validate(elementLegacy,'element').length"),0);assert.equal(run('serialize(elementLegacy)'),ctx.elementLegacyCsv);
+ assert.ok(html.includes("[...editable,'animation','element'].flatMap"));
+});

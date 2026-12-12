@@ -143,7 +143,7 @@ test('formal manual UI and server adapter produce the same turn and replacement 
   for(const filename of ['data-validation.js','passive.js','battle-core.js','battle-ai.js','dialogue-manager.js','go-ui.js','app.js'])vm.runInContext(readFileSync(new URL('../'+filename,import.meta.url),'utf8'),context,{filename});
   const ui=vm.runInContext('geneOrderUI',context),server=start(), source=server.battle;
   const bases=[...source.teams.player,...source.teams.enemy].map(f=>f.base);
-  const data={characters:bases,characterMap:new Map(bases.map(c=>[c.character_id,c])),elements:source.effectiveness,
+  const data={characters:bases,characterMap:new Map(bases.map(c=>[c.character_id,c])),elements:new Map(vm.runInContext('rowsFromCsv',context)(readFileSync(new URL('../data/element.csv',import.meta.url),'utf8')).map(row=>[row.element_id,row])),
     ...Object.fromEntries(['skills','effects','battleEffects','powerRules','effectiveness'].map(k=>[k,source[k]])),
     passives:new Map([...source.teams.player,...source.teams.enemy].filter(f=>f.passive).map(f=>[f.passive.passive_id,f.passive])),
     forms:new Map([...source.teams.player,...source.teams.enemy].flatMap(f=>f.formDefs.map(form=>[form.form_id,form])))};
