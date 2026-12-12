@@ -73,7 +73,9 @@ test('all unchanged formal attack references retain the previous damage formula 
   let checked=0;
   for(const formal of skills.values())if(formal.category==='attack'&&formal.power>0&&['physical','special'].includes(formal.attack_type)){
     const move={...formal,power_rule:'none',battle_effect1:'none',battle_effect2:'none'},b=board(move),a=active(b),d=active(b,'enemy');
-    const p=go.calculateDamage(a,d,move,chart),attack=go.statValue(a,move.attack_stat||(move.attack_type==='physical'?'phy_atk':'sp_atk'),{opponent:d}),defense=go.statValue(d,move.attack_type==='physical'?'phy_def':'sp_def',{opponent:a});
+    const owner=move.attack_stat_source==='enemy'?d:a,opponent=owner===a?d:a;
+    const p=go.calculateDamage(a,d,move,chart),attack=go.statValue(owner,move.attack_stat||(move.attack_type==='physical'?'phy_atk':'sp_atk'),{opponent}),defense=go.statValue(d,move.defense_stat||(move.attack_type==='physical'?'phy_def':'sp_def'),{opponent:a});
+    assert.equal(p.attack,attack,formal.skill_id+' attack owner');assert.equal(p.defense,defense,formal.skill_id+' defense reference');
     const baseDamage=Math.floor(22*move.power*attack/(50*defense))+2,stab=go.roundHalfDown(baseDamage*go.sameElementBonusForMove(a,move)),affinity=go.moveWeaknessMultiplier(d,move,chart);
     assert.equal(p.damage,affinity===0?0:Math.max(1,go.roundHalfDown(Math.floor(stab*affinity))),formal.skill_id);checked++;
   }

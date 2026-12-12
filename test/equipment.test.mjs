@@ -68,7 +68,9 @@ test('equipment detects duplicates, invalid species, trigger, value, conditions,
 
 test('legacy 13-column individuals keep every original value and export empty equipment IDs', () => {
   const { run, context, output } = fixture();
-  const [header, description] = context.files.individual.replace(/^\ufeff/, '').split(/\r?\n/);
+  // The historical 13-column fixture is independent of the edited official header.
+  const header = 'individual_id,character_id,skill1,skill2,skill3,skill4,hp,pa,pd,sa,sd,sp,order_id,equipment_id';
+  const description = JSON.parse(run('JSON.stringify(goeTraining.descriptions.individual)')).join(',');
   const source = ['old_unit', 'character_001', '', '', '', '', '5', '2', '0', '0', '0', '1', 'order_000'];
   context.legacy = '\ufeff' + [header.slice(0, header.lastIndexOf(',')), description.slice(0, description.lastIndexOf(',')), source.join(',')].join('\r\n') + '\r\n';
   const migrated = output("parse(legacy,'individual')");

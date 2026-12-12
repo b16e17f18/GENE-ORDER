@@ -1861,7 +1861,9 @@ test("stage immunity blocks hostile PD drops only, including a future external p
   const spiral = skill("skill_013");
   const self = { ...spiral, skill_id: "self-pd", element: "fire", effect_target1: "self", cost: 0 };
   const clear = { ...skill("skill_001"), skill_id: "clear", effect1: "clear_buff", cost: 0 };
-  const match = passiveBattle({ skills: [spiral, self, clear], player: [withPassive("010", { skillIds: [self.skill_id] }), character()],
+  const pdImmunity = normalizeGoPassive({passive_id:'fixture_pd_immunity',name:'PD低下無効の検証',passive_type1:'debuff_immunity',target_id1:'pd',value1:'1'}, elements);
+  assert.equal(pdImmunity.status,'implemented');
+  const match = passiveBattle({ passives:new Map([...officialPassives,['fixture_pd_immunity',pdImmunity]]), skills: [spiral, self, clear], player: [character({passive_id:'fixture_pd_immunity',skillIds:[self.skill_id]}), character()],
     enemy: [character({ skillIds: [spiral.skill_id, clear.skill_id] })] });
   const [holder, foe] = fighters(match);
   full(foe);

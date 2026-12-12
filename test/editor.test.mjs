@@ -391,3 +391,12 @@ test('GOE opponent-stage-ignore help explains owner-based scope and unchanged sp
  const nodes=new Map(),node=()=>({append(child){if(child.id)nodes.set(child.id,child)},remove(){nodes.delete(this.id)}}),oldGet=ctx.document.getElementById,oldCreate=ctx.document.createElement;ctx.document.getElementById=id=>nodes.get(id)??null;ctx.document.createElement=()=>node();nodes.set('form',node());
  try{run("tab='passive';draft={passive_type1:'ignore_opponent_stat_stage'};renderPassiveDamageHelp()");const text=nodes.get('passive-damage-help').textContent;for(const word of ['all','offense','defense','value=1','condition','所有者','行動順','状態異常','威力条件'])assert.ok(text.includes(word),word);}finally{ctx.document.getElementById=oldGet;ctx.document.createElement=oldCreate;}
 });
+
+
+test('GOE recognizes legacy power-rule aliases without mutating saved skill values',()=>{
+ ctx.auditPowerCsv=readFileSync(new URL('../data/power_rule.csv',import.meta.url),'utf8');ctx.auditSkillCsv=readFileSync(new URL('../data/skill.csv',import.meta.url),'utf8');run("db.power_rule=parse(auditPowerCsv);db.skill=parse(auditSkillCsv);tab='skill';auditAlias={...db.skill.rows.find(r=>r.skill_id==='skill_005'),power_rule:'hp_exact_1',effect1:'none',effect2:'none',effect3:'none',battle_effect1:'none',battle_effect2:'none',animation_id:''};db.skill.rows=[auditAlias];db.skill.dirty=true;auditSaved=serialize(db.skill)");assert.equal(run("validate(db.skill,'skill').length"),0);assert.equal(run('serialize(db.skill)'),run('auditSaved'));assert.equal(run("parse(serialize(db.skill)).rows[0].power_rule"),'hp_exact_1');
+});
+
+test('GOE protects canonical power rules referenced through a legacy alias and updates aliases on explicit rename',()=>{
+ run("db.power_rule=parse(auditPowerCsv);db.skill=parse(auditSkillCsv);db.skill.rows=[{...auditAlias}];tab='power_rule'");assert.equal(run("powerRuleUsers('bf_hp_exact_1').length"),1);assert.throws(()=>run("removePowerRuleGroup('bf_hp_exact_1')"),/参照保護/);run("renamePowerRuleGroup('bf_hp_exact_1','bf_hp_exact_1__audit');auditRenamed=parse(serialize(db.skill))");assert.equal(run("auditRenamed.rows[0].power_rule"),'bf_hp_exact_1__audit');assert.equal(run("validate(auditRenamed,'skill').length"),0);assert.equal(run("validate(parse(serialize(db.power_rule)),'power_rule').length"),0);
+});

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import vm from "node:vm";
+import {imageGeometry} from "../test-support/image-geometry.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (path) => readFileSync(join(root, path));
@@ -79,6 +80,10 @@ const declaredCharacterRows = csvRows('character').filter(row => row.character_i
 const declaredCharacters = declaredCharacterRows.filter(row => row.content_scope !== 'tutorial');
 // Explicitly unconfigured source data stays visible; no engine checks are disabled.
 const unconfiguredPowerIssues = Array.from(declaredSkills).filter(row=>row.category==='attack'&&Number(row.power)===0).map(row=>({level:'数値異常',table:'skills',id:row.skill_id,field:'power',value:String(row.power)}));
+const declaredPowerGroups=new Set(csvRows('power_rule').map(row=>row.power_rule_group));
+const unconfiguredReferenceIssues=Array.from(declaredSkills,go.run('canonicalizeGeneOrderSkill')).filter(row=>row.power_rule&&row.power_rule!=='none'&&!declaredPowerGroups.has(row.power_rule)).map(row=>({level:'参照不一致',table:'skills',id:row.skill_id,field:'power_rule',value:row.power_rule}));
+// An explicit local fixture tests the unavailable state independently of edited official move slots.
+const unconfiguredRosterCode=(id='fixture_unconfigured')=>`(()=>{const id=${JSON.stringify(id)},base=state.characterMap.get(id)??state.characterMap.get('character_001'),blank={...base,character_id:id,skillIds:[]};return {...state,characters:state.characters.filter(c=>c.character_id!==id).concat(blank),characterMap:new Map(state.characterMap).set(id,blank)};})()`;
 const reservedMasters = reservedPassives + csvRows('character').filter(row => row.character_id && !row.name).length + csvRows('skill').filter(row => row.skill_id && !row.name && !row.category).length;
 
 
@@ -173,7 +178,9 @@ test("natural recovery reloads from character CSV and emits the actual recovered
 });
 
 test("passive type master covers the handlers, configured effects and legacy alias", () => {
-  assert.equal(go.run("state.passiveTypes.size"), 41);
+  const declaredTypes=Array.from(csvRows('passive_type'),row=>row.passive_type_id).filter(Boolean).sort();
+  assert.deepEqual(JSON.parse(go.run('JSON.stringify([...state.passiveTypes.keys()].sort())')),declaredTypes);
+  assert.ok(declaredTypes.includes('ignore_opponent_stat_stage'));
   assert.equal(go.run('state.passives.size'), passiveRows.filter(row=>row.name).length);
   assert.equal(go.run('[...state.passives.values()].filter(p=>!'+JSON.stringify(pendingPassiveIds)+'.includes(p.passive_id)).every(p=>p.status==="implemented")'),true);
   assert.deepEqual(JSON.parse(go.run('JSON.stringify([...state.passives.values()].filter(p=>p.issues.length).map(p=>[p.passive_id,p.status,p.issues.map(i=>[i.field,i.value])]))')), []);
@@ -250,21 +257,22 @@ test("invalid passive type definitions stop startup with the master path", async
   assert.match(missing.elements.get("#go-status").textContent, /passive_type[.]csv/);
 });
 
-test("configured animation IDs resolve to matching PNG sheets and CSV blanks stay reported", t => {
+test("configured animation IDs resolve to PNG or WebP sheets with every frame in bounds and CSV blanks reported", t => {
   const actualMissing=JSON.parse(go.run('JSON.stringify([...state.skills.values()].filter(move=>!state.moveAnimations.has(move.animation_id)).map(move=>move.skill_id).sort())'));
   const declaredBlanks=Array.from(declaredSkills).filter(row=>!row.animation_id?.trim()).map(row=>row.skill_id).sort();
   assert.deepEqual(actualMissing,declaredBlanks,'A nonblank animation ID must resolve; absent IDs must remain explicit blanks');
   t.diagnostic('演出未設定（未設定のまま保持）: '+actualMissing.length+'件 '+actualMissing.join(','));
   const sheets = go.run("[...state.moveAnimations.values()]");
   assert.ok(sheets.length > 5);
-  for (const { path, width, height, columns, rows } of sheets) {
-    const image = read(path);
-    assert.equal(image.toString("ascii", 1, 4), "PNG", path);
-    assert.equal(image.readUInt32BE(16), width * columns, path);
-    assert.equal(image.readUInt32BE(20), height * rows, path);
+  for (const { path, width, height, columns, rows, order } of sheets) {
+    const image=imageGeometry(read(decodeURIComponent(path)));
+    // GOE and the renderer allow unused margins; every declared frame must still fit.
+    assert.ok(image.width>=width*columns,path+' sheet width');assert.ok(image.height>=height*rows,path+' sheet height');
+    for(const cell of order){assert.ok((cell%columns+1)*width<=image.width,path+' frame '+cell+' width');assert.ok((Math.floor(cell/columns)+1)*height<=image.height,path+' frame '+cell+' height');}
+    if(image.format==='webp'&&path.toLowerCase().endsWith('.png'))t.diagnostic('既存素材の拡張子と実形式が不一致（未変更）: '+decodeURIComponent(path));
   }
   assert.equal(go.run('state.skills.get("skill_045").animation_id'), "attack_slash03");
-  assert.equal(go.run('state.skills.get("skill_038").repeat_count'), 2);
+  assert.equal(go.run('state.skills.get("skill_038").repeat_count'), Number(declaredSkills.find(row=>row.skill_id==='skill_038').repeat_count||1));
 });
 
 test("loads Japanese character, skill and passive names and keeps passive linkage", () => {
@@ -306,7 +314,8 @@ test("excludes placeholders and preserves the CSV move slots without MHB fallbac
     if(!ids.length)expectedUnconfigured.push([row.character_id,'習得技未設定']);
   }
   assert.deepEqual(JSON.parse(go.run('JSON.stringify(state.characters.filter(c=>geneOrderUI.fighterIssue(c,state)).map(c=>[c.character_id,geneOrderUI.fighterIssue(c,state)]))')),expectedUnconfigured);
-  assert.equal(go.run('movesForCharacter(state.characterMap.get("character_047")).length'),0);
+  const k12=declaredCharacters.find(row=>row.character_id==='character_047');
+  assert.equal(go.run('movesForCharacter(state.characterMap.get("character_047")).length'),new Set([k12.skill_1,k12.skill_2,k12.skill_3,k12.skill_4].filter(id=>declaredIds.includes(id))).size);
   assert.equal(go.run('state.skills.has("basic_strike")'),false);
 });
 
@@ -615,7 +624,7 @@ test("diagnoses invalid passive conditions and missing status targets", async ()
 test("formal CSV diagnoses zero-power attacks uniformly and still rejects other numeric and reference errors", async () => {
   const diagnostics=JSON.parse(go.run('JSON.stringify(state.dataDiagnostics.filter(d=>["数値異常","重複ID","相性欠落","相性重複"].includes(d.level)))'));
   assert.deepEqual(diagnostics,unconfiguredPowerIssues);
-  assert.equal(go.run('state.dataDiagnostics.filter(d => d.level === "参照不一致").length'),0);
+  assert.deepEqual(JSON.parse(go.run('JSON.stringify(state.dataDiagnostics.filter(d => d.level === "参照不一致"))')),unconfiguredReferenceIssues);
   assert.equal(go.run('state.dataDiagnostics.filter(d => d.table === "passives" && d.level === "予約行").length'), reservedPassives);
   const invalid = runtime({ transforms: {
     "./data/character.csv": (text) => text.replace("獣族,125,81,75", "獣族,0,81.5,75"),
@@ -656,7 +665,7 @@ test("CSV edits change the speed multiplier and burn damage and duration in a ne
 
 test("existing CSVs configure both bind moves, attack reference, and evasion timing", async () => {
   const revised = runtime({ transforms: {
-    "./data/skill.csv": (csv) => csv.replace(/(^skill_033,.*),phy_def\r?$/m, "$1,sp_def"),
+    "./data/skill.csv": (csv) => patchCsv(csv,"skill_id","skill_033",{attack_stat:"sp_def"}),
     "./data/effect.csv": (csv) => patchCsv(patchCsv(csv, "effect_id", "bind", { damage_value: 20, turn: 2 }), "effect_id", "evasion_up", { start_delay: 0 }),
   } });
   await revised.boot();
@@ -688,7 +697,7 @@ test("existing CSVs configure both bind moves, attack reference, and evasion tim
       return JSON.stringify([bind, ref, starts]);
     })()
   `);
-  assert.deepEqual(JSON.parse(result), [[[40, 1, true], [40, 1, true]], 88, 1]);
+  assert.deepEqual(JSON.parse(result), [[[40, 1, true], [40, 1, true]], Number(declaredCharacterRows.find(row=>row.character_id==='character_010').sp_def), 1]);
 });
 
 test("all 60 rank effects can be assigned by short ID and change the correct rank", () => {
@@ -895,13 +904,13 @@ test("random battle excludes placeholders and invalid slots, preserves data and 
 });
 
 test("official UI accepts configured fighters and rejects unconfigured, invalid, duplicate and oversized teams", () => {
-  assert.equal(go.run('geneOrderUI.fighterIssue(state.characterMap.get("character_047"), state)'), "習得技未設定");
+  assert.equal(go.run('(()=>{const data='+unconfiguredRosterCode('character_047')+';return geneOrderUI.fighterIssue(data.characterMap.get("character_047"),data);})()'), "習得技未設定");
   assert.equal(go.run('geneOrderUI.fighterIssue(state.characterMap.get("character_005"), state)'), "");
   assert.equal(go.run(`(${formalMatch()}).battle.teams.player[0].base.name`), "ユーズドマウス");
   assert.throws(() => go.run(formalMatch().replace('"character_016", "character_015", "character_019"', "")), /先発/);
   assert.throws(() => go.run(formalMatch().replace('"character_016"', '"character_015"')), /先発/);
   assert.throws(() => go.run(formalMatch().replace("random: ()", "limit: 2, random: ()")), /1〜2体/);
-  assert.throws(()=>go.run(formalMatch().replace('"character_016"','"character_047"')),/習得技未設定/);
+  assert.throws(()=>go.run('(()=>{const data='+unconfiguredRosterCode('character_047')+';return '+formalMatch().trim().replace('createMatch(state,','createMatch(data,').replace('"character_016"','"character_047"')+';})()'),/習得技未設定/);
 });
 
 test("official match maps manual versus AI through GO and records display frames without legacy state", () => {
@@ -1161,9 +1170,9 @@ test("selected player party preserves first-selected lead and random AI opponent
 test("random opponent selection rejects incomplete, duplicate and placeholder player parties before drawing", () => {
   for (const ids of [[], ["character_001"], ["character_001", "character_002"],
     ["character_001", "character_002", "character_003", "character_004"],
-    ["character_001", "character_001", "character_003"], ["character_001", "character_002", "character_045"],
+    ["character_001", "character_001", "character_003"], ["character_001", "character_002", "fixture_unconfigured"],
     ["character_001", "character_002", "unknown"]]) {
-    assert.throws(() => go.run('geneOrderUI.randomOpponentSettings(state, ' + JSON.stringify(ids) +
+    assert.throws(() => go.run('geneOrderUI.randomOpponentSettings('+unconfiguredRosterCode()+', ' + JSON.stringify(ids) +
       ', () => { throw new Error("draw must not happen"); })'), /3体/);
   }
   for (const invalid of ["1", "-1", "NaN", "Infinity"]) {
@@ -1293,7 +1302,13 @@ function appendCsvRows(text, records) {
 
 test('unknown effect IDs in a test CSV are still diagnosed and cannot execute',async()=>{const invalid=runtime({transforms:{'./data/skill.csv':text=>patchCsv(text,'skill_id','skill_001',{effect1:'fixture_missing_effect',effect_target1:'enemy',effect_chance1:'100'})}});await invalid.boot();assert.equal(invalid.run('state.dataDiagnostics.some(d=>d.level==="参照不一致"&&d.id==="skill_001"&&d.value==="fixture_missing_effect")'),true);assert.equal(invalid.run('geneOrderBattle.moveAvailability(state.skills.get("skill_001"),state).issues.includes("fixture_missing_effect")'),true);});
 
-test('K-12 stays unavailable in manual and random team selection until skills are configured',()=>{assert.equal(go.run('state.characterMap.get("character_047").skillIds.length'),0);assert.equal(go.run('geneOrderUI.fighterIssue(state.characterMap.get("character_047"),state)'), '習得技未設定');assert.throws(()=>go.run(formalMatch().replace('"character_016"','"character_047"')),/習得技未設定/);assert.equal(go.run('(()=>{for(let i=0;i<30;i++){const settings=geneOrderUI.randomBattleSettings(state,()=>i/31);if([...settings.team.player,...settings.team.enemy].includes("character_047"))return false;}return true;})()'),true);});
+test('K-12 follows official CSV while an explicit unconfigured fixture stays unavailable',()=>{
+ const row=declaredCharacters.find(row=>row.character_id==='character_047'),ids=[...new Set([row.skill_1,row.skill_2,row.skill_3,row.skill_4].filter(Boolean))];
+ assert.deepEqual(JSON.parse(go.run('JSON.stringify(state.characterMap.get("character_047").skillIds)')),ids);
+ const data=unconfiguredRosterCode('character_047');assert.equal(go.run('(()=>{const data='+data+';return geneOrderUI.fighterIssue(data.characterMap.get("character_047"),data);})()'),'習得技未設定');
+ assert.throws(()=>go.run('(()=>{const data='+data+';return '+formalMatch().trim().replace('createMatch(state,','createMatch(data,').replace('"character_016"','"character_047"')+';})()'),/習得技未設定/);
+ assert.equal(go.run('(()=>{const data='+data+';for(let i=0;i<30;i++){const settings=geneOrderUI.randomBattleSettings(data,()=>i/31);if([...settings.team.player,...settings.team.enemy].includes("character_047"))return false;}return true;})()'),true);
+});
 
 test('a nonblank invalid animation reference is diagnosed rather than accepted as a draft blank',async()=>{const invalid=runtime({transforms:{'./data/skill.csv':text=>patchCsv(text,'skill_id','skill_001',{animation_id:'fixture_missing_animation'})}});await invalid.boot();assert.equal(invalid.run('state.dataDiagnostics.some(d=>d.level==="参照不一致"&&d.id==="skill_001"&&d.field==="animation_id"&&d.value==="fixture_missing_animation")'),true);assert.equal(invalid.run('state.moveAnimations.has(state.skills.get("skill_001").animation_id)'),false);});
 
@@ -1316,8 +1331,10 @@ for(const [field,value]of [['attack_stat_source','other'],['defense_stat','hp']]
  }}});await invalid.boot();assert.ok(invalid.run('state.dataDiagnostics.some(d=>d.id==="skill_033"&&d.field==='+JSON.stringify(field)+')'));assert.match(invalid.run('geneOrderBattle.unsupportedMoveReason(state.skills.get("skill_033"),state)'),new RegExp(field));
 });
 
-test('legacy skill CSV without optional reference columns loads with identical normalized skills',async()=>{
- const legacy=runtime({transforms:{'./data/skill.csv':text=>{const matrix=go.run('parseCsv')(text),keep=matrix[0].map((field,index)=>['attack_stat_source','defense_stat'].includes(field)?-1:index).filter(i=>i>=0),quote=value=>{value=String(value??'');return /[",\r\n]/.test(value)?'"'+value.replaceAll('"','""')+'"':value};return matrix.filter(row=>row.some(v=>v!=='')).map(row=>keep.map(i=>quote(row[i])).join(',')).join('\n')+'\n';}}});await legacy.boot();assert.equal(legacy.run('JSON.stringify([...state.skills])'),go.run('JSON.stringify([...state.skills])'));
+test('legacy skill CSV without optional reference columns loads with identical default reference skills',async()=>{
+ const data=(text,remove)=>{const matrix=go.run('parseCsv')(text.replace(/^\uFEFF/,'')),headers=matrix[0],optional=['attack_stat_source','defense_stat'],keep=headers.map((f,i)=>remove&&optional.includes(f)?-1:i).filter(i=>i>=0),quote=value=>{value=String(value??'');return /[",\r\n]/.test(value)?'"'+value.replaceAll('"','""')+'"':value;};for(const row of matrix.slice(1))for(const f of optional){const i=headers.indexOf(f);if(i>=0)row[i]='';}return matrix.filter(row=>row.some(v=>v!=='')).map(row=>keep.map(i=>quote(row[i])).join(',')).join('\n')+'\n';};
+ const control=runtime({transforms:{'./data/skill.csv':text=>data(text,false)}}),legacy=runtime({transforms:{'./data/skill.csv':text=>data(text,true)}});await control.boot();await legacy.boot();assert.equal(legacy.run('JSON.stringify([...state.skills])'),control.run('JSON.stringify([...state.skills])'));
+ for(const row of declaredSkills.filter(r=>r.attack_stat_source||r.defense_stat)){const actual=JSON.parse(go.run('JSON.stringify(state.skills.get('+JSON.stringify(row.skill_id)+'))'));assert.equal(actual.attack_stat_source,row.attack_stat_source||'self');assert.equal(actual.defense_stat,row.defense_stat||'');}
 });
 
 function modifierTestCsv(text,patch){
@@ -1328,4 +1345,10 @@ for(const field of ['ignore_attack_stage','ignore_defense_stage','ignore_attack_
 });
 test('legacy CSV without four ignore columns loads with the same normalized skills and FALSE defaults',async()=>{
  const legacy=runtime({transforms:{'./data/skill.csv':text=>{const matrix=go.run('parseCsv')(text.replace(/^\uFEFF/,'')),headers=matrix[0],keep=headers.map((field,index)=>/^ignore_(attack|defense)_(stage|status)$/.test(field)?-1:index).filter(i=>i>=0),cell=value=>'"'+String(value??'').replaceAll('"','""')+'"';return keep.map(i=>headers[i]).join(',')+'\n'+matrix.slice(1).filter(row=>row.some(v=>v!=='')).map(row=>keep.map(i=>cell(row[i])).join(',')).join('\n');}}});await legacy.boot();assert.ok(legacy.run('state.skills.size')>0);assert.equal(legacy.run('JSON.stringify([...state.skills])'),go.run('JSON.stringify([...state.skills])'));
+});
+
+
+test('each undefined formal power-rule reference is diagnosed and remains unusable without invented tuning',()=>{
+ const run=go.run;
+ for(const issue of unconfiguredReferenceIssues){const id=JSON.stringify(issue.id),rule=JSON.stringify(issue.value);assert.equal(run('state.dataDiagnostics.some(d=>d.level==="参照不一致"&&d.id==='+id+'&&d.field==="power_rule"&&d.value==='+rule+')'),true);const reason=run('(()=>{const source={...state.characterMap.get("character_001"),skillIds:['+id+']},b=geneOrderBattle.createBattle({player:[source],enemy:[source],skills:state.skills,effects:state.effects,battleEffects:state.battleEffects,powerRules:state.powerRules,effectiveness:state.effectiveness});const before=JSON.stringify([b.turn,b.teams.player[0].hp,b.teams.player[0].energy,b.teams.player[0].stages]);const reason=geneOrderBattle.checkAction(b,"player",{type:"move",moveId:'+id+'});if(JSON.stringify([b.turn,b.teams.player[0].hp,b.teams.player[0].energy,b.teams.player[0].stages])!==before)throw Error("Validation mutated the battle");return reason;})()');assert.ok(reason.includes(issue.value),issue.id);assert.match(reason,/威力ルール/);}
 });

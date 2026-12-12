@@ -27,7 +27,11 @@ test('training CSVs retain their Japanese second rows, edited values and empty f
   const { context, run } = fixture();
   for (const key of types) {
     context.key = key;
-    assert.equal(run('serialize(db[key])'), context.files[key]);
+    if(run('db[key].migrated')){
+      assert.equal(key,'individual');assert.equal(run("db[key].headers.at(-1)"),'equipment_id');
+      assert.equal(run("db[key].rows.every(row=>row.equipment_id==='')"),true);
+      assert.equal(run("serialize({...db[key],headers:db[key].headers.slice(0,-1),description:db[key].description.slice(0,-1),dirty:true})"),context.files[key]);
+    }else assert.equal(run('serialize(db[key])'), context.files[key]);
     assert.equal(run('db[key].description.length'), run('db[key].headers.length'));
     assert.equal(run('validate(db[key],key).length'), 0);
     assert.equal(run("parse(serialize({...db[key],dirty:true,rows:[]}),key).rows.length"), 0);
@@ -35,8 +39,8 @@ test('training CSVs retain their Japanese second rows, edited values and empty f
     assert.equal(run("JSON.stringify(parse(serialize({...db[key],dirty:true}),key).description)"), run('JSON.stringify(db[key].description)'));
     assert.throws(() => run("parse(files[key].replace(/(\\r?\\n)[^\\n]*\\n/,'$1'),key)"), /日本語/);
   }
-  assert.equal(run('db.individual.rows.length'), 0);
-  assert.equal(run('db.team.rows.length'), 0);
+  assert.equal(run("parse(serialize({...db.individual,dirty:true,rows:[]}),'individual').rows.length"), 0);
+  assert.equal(run("parse(serialize({...db.team,dirty:true,rows:[]}),'team').rows.length"), 0);
   const description = '日本語,「引用」"あり"\n2行目';
   context.description = description;
   assert.equal(run("parse(serialize({...db.team,dirty:true,rows:[{team_id:'test',description}]}),'team').rows[0].description"), description);
@@ -58,11 +62,14 @@ test('the 21 official orders contain each valid combination once and can exchang
     orders.find((_, i) => pairs[i].up === 'sa' && pairs[i].down === 'sp').order_id);
 });
 
-test('learnset is seeded only from unique normal skill slots, with cumulative positive phases', () => {
+test('learnset preserves independently edited official selections and cumulative positive phases', () => {
   const { run } = fixture();
-  const expected = JSON.parse(run("JSON.stringify(db.character.rows.flatMap(row=>[...new Set([row.skill_1,row.skill_2,row.skill_3,row.skill_4].filter(Boolean))].map(id=>[row.character_id,row.name,'1',id])))"));
-  assert.deepEqual(JSON.parse(run("JSON.stringify(db.learnset.rows.map(row=>Object.values(row)))")), expected);
-  assert.ok(expected.length > 0);
+  const learned=JSON.parse(run('JSON.stringify(db.learnset.rows)'));
+  const characters=new Set(JSON.parse(run('JSON.stringify(db.character.rows.filter(row=>row.name).map(row=>row.character_id))')));
+  const skills=new Set(JSON.parse(run('JSON.stringify(db.skill.rows.filter(row=>row.name).map(row=>row.skill_id))')));
+  const seen=new Set();assert.ok(learned.length>0);
+  for(const row of learned){const id=row.character_id+'|'+row.skill_id;assert.ok(characters.has(row.character_id),id);assert.ok(skills.has(row.skill_id),id);assert.match(row.phase,/^[1-9][0-9]*$/);assert.equal(seen.has(id),false,id);seen.add(id);}
+  const before=run('serialize(db.learnset)');run("db.character.rows=db.character.rows.map(row=>({...row,skill_1:'fixture_future_skill'}))");assert.equal(run('serialize(db.learnset)'),before,'editing normal slots must not rewrite independent learnset data');
   assert.equal(run("db.learnset.rows.some(row=>row.character_id==='character_040'&&row.skill_id==='skill_122')"), false);
   const phases = [1, 2, 4, 5000].map(phase => ({ character_id: 'ch', phase: String(phase) }));
   assert.deepEqual(training.learnedSkills(phases, 'ch', 2), phases.slice(0, 2));
@@ -92,6 +99,7 @@ test('point limits, neutral HP and exact rounding use the shared game stat keys'
 
 test('editor saves and validates individuals and teams, with reference-safe updates', () => {
   const { run, message } = fixture();
+  run('db.individual.rows=[];db.team.rows=[]'); // Isolate edits from the user-maintained data.
   run("tab='individual';selected=-1;draft={...goeTraining.defaults(tab),individual_id:'unit_1',character_id:db.learnset.rows[0].character_id,skill1:db.learnset.rows[0].skill_id};saveTrainingRow()");
   assert.equal(run('db.individual.rows.length'), 1);
   run("selected=-1;draft={...db.individual.rows[0],individual_id:'unit_2'};saveTrainingRow();draft.pa='20';saveTrainingRow()");
