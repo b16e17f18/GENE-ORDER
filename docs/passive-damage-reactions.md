@@ -82,3 +82,20 @@
 変更ファイルは `passive.js`、`battle-core.js`、`data/passive_type.csv`、`GO_Editor.html`、本書、`test/passive-damage-reactions.test.mjs`、`test/editor.test.mjs`、`test/online-reconnect.test.mjs`。定義数の期待値のみ更新した既存テストは `adaptive-passive`、`data`、`hp-conditional-passives`、`passive-events`、`passive28`、`priority`、`stage-inversion`、`super-adaptation` の8ファイル。
 
 正式な `passive.csv`・`skill.csv`・`character.csv`、他の戦闘性能CSV、画像素材は変更しない。作業中に変更されたExcel素材も編集しない。main上の未コミット状態で保持し、コミット・Push・マージは行わない。
+
+## 属性無効の変化技対応
+
+`element_immunity` のconditionは空欄／attackで従来の攻撃技のみ、statusで相手の変化技が本人へ直接与える効果のみ、allで両方を無効化する。target_idは従来の属性IDまたはexcept:fire|wind、value=1。condition_kindはmove_categoryとし、旧passive_type.csvのnone定義も受け入れる。正式な個別パッシブの割り当て・条件・説明は自動変更しない。
+
+| 設定例 | passive_type1 | target_id1 | value1 | condition1 |
+|---|---|---|---|---|
+| 水属性の攻撃技だけ無効 | element_immunity | water | 1 | attack（空欄も同じ） |
+| 水属性の変化技による本人への効果だけ無効 | element_immunity | water | 1 | status |
+| 水属性の攻撃と本人への変化効果を無効 | element_immunity | water | 1 | all |
+| 火・風以外の両分類を無効 | element_immunity | except:fire\|wind | 1 | all |
+
+変化技は既存のstatusMoveBlockを共有し、相手から本人への毒・能力変化・締め付け・EN操作・強制交代・へんしんなどを防ぐ。複数の直接効果を持つ技でも無効パッシブの発動ログは1回。技を使用した相手自身への強化・回復、味方控え支援、フィールドの設置・解除は従来どおり処理する。技の実行・EN消費は既存ルールを維持する。
+
+属性の一致・除外指定・複合属性は攻撃時と同じ判定で、除外方式の火・風技は通り、火・水技は水が許可外なので本人への直接効果を防ぐ。既存の変化技無効パッシブが同時に該当する場合はそちらを優先する。element_absorbは引き続き攻撃技だけを対象とし、変化技からの回復は発生しない。
+
+GOEのPassiveタブで各condition枠から空欄／attack／status／allを選択する。既存の対象選択とCSVの保存・再読込、AIの効果評価・強制交代予測、通信サーバーの判定と再接続は同じ共通処理を利用する。通信の非公開情報やフィールドの仕様は変更しない。

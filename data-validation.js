@@ -409,17 +409,46 @@ function geneOrderStatusIds(rows) {
 // Optional element metadata. Missing/blank legacy cells grant no status immunity.
 const geneOrderElementStatuses = (() => {
   const status = row => String(row?.status_immunity ?? "").trim();
-  function issues(rows, statusIds) {
+  function issues(rows, statusIds, idColumn = "element_id") {
     return rows.flatMap(row => status(row) && statusIds && !statusIds.has(status(row))
-      ? [{ id: row.element_id, field: "status_immunity", value: status(row) }] : []);
+      ? [{ id: row[idColumn], field: "status_immunity", value: status(row) }] : []);
   }
-  function compile(elements, statusIds) {
+  function compile(elements, statusIds, idColumn = "element_id") {
     const rows = [...(elements?.values?.() ?? elements ?? [])];
-    const invalid = issues(rows, statusIds);
-    if (invalid.length) throw new Error("属性 " + invalid[0].id + " の status_immunity: 状態異常ID " + invalid[0].value + " が存在しません。");
-    return new Map(rows.filter(row => status(row)).map(row => [row.element_id, status(row)]));
+    const invalid = issues(rows, statusIds, idColumn);
+    if (invalid.length) throw new Error((idColumn === "species_id" ? "種族 " : "属性 ") + invalid[0].id + " の status_immunity: 状態異常ID " + invalid[0].value + " が存在しません。");
+    return new Map(rows.filter(row => status(row)).map(row => [row[idColumn], status(row)]));
   }
   return { issues, compile };
+})();
+
+// Data-driven classification only; entry and residual effects keep their existing execution paths.
+const geneOrderHazards = (() => {
+  const tag = row => String(row?.hazard_type ?? '').trim();
+  const tokens = value => String(value ?? '').trim() ? String(value).trim().split(';').map(v=>v.trim()) : [];
+  const identifier = value => /^[a-z][a-z0-9_]*$/.test(value) && value !== 'all';
+  function fieldIssues(rows) {
+    return rows.filter(row=>tag(row)&&!identifier(tag(row))).map(row=>({id:row.battle_effect_id,field:'hazard_type',value:tag(row)}));
+  }
+  function issues(rows, fields) {
+    const known = fields == null ? null : new Set([...fields].map(tag).filter(Boolean));
+    return rows.flatMap(row=>{
+      const values=tokens(row.hazard_immunity);
+      return values.some(v=>v!=='all'&&(!identifier(v)||(known&&!known.has(v)))) || new Set(values).size!==values.length || (values.includes('all')&&values.length!==1)
+        ? [{id:row.element_id,field:'hazard_immunity',value:row.hazard_immunity}] : [];
+    });
+  }
+  function compile(elements, fields) {
+    const rows=[...(elements?.values?.()??elements??[])],definitions=[...(fields?.values?.()??fields??[])];
+    const invalid=[...fieldIssues(definitions),...issues(rows,fields==null?null:definitions)];
+    if(invalid.length)throw Error(invalid[0].id+' '+invalid[0].field+': '+invalid[0].value);
+    return new Map(rows.filter(row=>tokens(row.hazard_immunity).length).map(row=>[row.element_id,tokens(row.hazard_immunity)]));
+  }
+  function labels(elements, immunity) {
+    const values=[...new Set(elements.flatMap(id=>immunity.get(id)??[]))];
+    return values.includes('all')?['設置物無効']:values.length?['設置物無効（'+values.join('・')+'）']:[];
+  }
+  return {tag,tokens,fieldIssues,issues,compile,labels};
 })();
 
 const geneOrderFormData = (() => {
@@ -615,6 +644,9 @@ function validateGeneOrderData(tables, imageExists) {
 
   const statusIds = geneOrderStatusIds(tables.effects);
   for (const issue of geneOrderElementStatuses.issues(tables.elements, statusIds)) add("参照不一致", "elements", issue.id, issue.field, issue.value);
+  for (const issue of geneOrderElementStatuses.issues(tables.species, statusIds, "species_id")) add("参照不一致", "species", issue.id, issue.field, issue.value);
+  for (const issue of geneOrderHazards.fieldIssues(tables.battleEffects)) add("効果設定不正", "battleEffects", issue.id, issue.field, issue.value);
+  for (const issue of geneOrderHazards.issues(tables.elements, tables.battleEffects)) add("参照不一致", "elements", issue.id, issue.field, issue.value);
   const passiveTypes = geneOrderPassives.readTypes(tables.passiveTypes);
   for (const issue of passiveTypes.issues) add("種別定義不正", "passiveTypes", issue.id, issue.field, issue.value);
   const passiveFields = new Map([...tables.battleEffects.map(d => [d.battle_effect_id, d]), ...(tables.forms ?? []).map(d => [d.form_id,d])]);

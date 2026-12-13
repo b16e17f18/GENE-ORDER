@@ -28,3 +28,8 @@ test('move explanations use the same whole-abbreviation Japanese labels',()=>{as
 test('EN chips close their own spans so adjacent move icons and power stay outside the cost',()=>{for(const value of [0,1,2,7]){const html=onlineEnergyBadge(value);assert.equal((html.match(/<span\b/g)||[]).length,(html.match(/<\/span>/g)||[]).length);}});
 
 test('online and offline use identical shared battle stylesheet URLs, including cache keys',()=>{const links=file=>[...readFileSync(new URL('../'+file,import.meta.url),'utf8').matchAll(/href="([^"<>]*(?:styles|go-ui)\.css[^"<>]*)"/g)].map(m=>m[1].replaceAll('&amp;','&'));assert.deepEqual(links('online.html'),links('index.html'));});
+
+test('online details display current public hazard immunity without using private stats',()=>{
+ for(const own of [true,false]){const html=onlineInspectMarkup({...fighter,hazardImmunity:['設置物無効']},own,'風');assert.ok(html.includes('設置物無効'));if(!own)assert.equal(html.includes('91827'),false);}
+ const safe=onlineInspectMarkup({...fighter,hazardImmunity:['<script>']},true,'風');assert.equal(safe.includes('<script>'),false);
+});

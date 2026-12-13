@@ -1194,7 +1194,7 @@ const geneOrderAI = (() => {
 
   function publicFighter(fighter, skillIds, own) {
     const { base } = fighter;
-    const publicBase = Object.fromEntries(["character_id", "name", "hp", "element_1", "element_2", "energy_charge",
+    const publicBase = Object.fromEntries(["character_id", "name", "hp", "element_1", "element_2", "species_id", "energy_charge",
       "evasion_percent", "regen_value", ...STATS].map((key) => [key, base[key]]));
     if (own) Object.assign(publicBase, { ai_type: base.ai_type, ai_setup_skill: base.ai_setup_skill, ai_main_skill: base.ai_main_skill });
     publicBase.skillIds = own ? [...base.skillIds] : [...skillIds];
@@ -1212,7 +1212,7 @@ const geneOrderAI = (() => {
       base: { ...publicBase, ...Object.fromEntries([...STATS, "regen_value"].map(k => [k, profile[k]])), skillIds: [...skillIds] },
       passiveEffects: [...fighter.transform.passiveEffects] };
     const ownForm=fighter.form && {...fighter.form,base:{...publicBase,skillIds:[...skillIds],...Object.fromEntries(["hp",...STATS,"regen_value","evasion_percent","energy_charge","element_1","element_2"].map(k=>[k,fighter.form.base[k]]))}};
-    return { elementStatusImmunities:fighter.elementStatusImmunities, lastExecutedSkillId:fighter.lastExecutedSkillId, moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
+    return { elementStatusImmunities:fighter.elementStatusImmunities, speciesStatusImmunities:fighter.speciesStatusImmunities, elementHazardImmunities:fighter.elementHazardImmunities, lastExecutedSkillId:fighter.lastExecutedSkillId, moveExecutionHistory:{...fighter.moveExecutionHistory}, enteredTurn:fighter.enteredTurn, powerRuleKnowledge, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])), base: publicBase, form:ownForm, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), passive: fighter.passive, transform: transformation, currentElements: fighter.currentElements && [...fighter.currentElements], dodgeUses:fighter.dodgeUses??0, hp, maxHp, energy, fainted, dodgeActive, halfGuard, tookDirectDamage,
       stages: { ...fighter.stages }, pending: pending && { ...pending }, decoy: decoy && { ...decoy },
       statuses: fighter.statuses.map((status) => ({ ...status })), timedEffects: new Map(fighter.timedEffects),
       defenses: new Map(fighter.defenses), nextElementPower: new Map(fighter.nextElementPower), bind: null, passiveEffects,
@@ -1542,6 +1542,9 @@ const geneOrderAI = (() => {
             sum + stageValue(actor, entry.stat, entry.value), 0);
           value += geneOrderPassives.matching(actor, "evaded").reduce((sum, entry) =>
             sum + stageValue(actor, entry.stat, entry.value), 0) * success * evadable * config.SUPPORT_RISK;
+          const evadeEnergy = Math.min(go.MAX_ENERGY - actor.energy + go.effectiveMoveCost(actor, move, board.turn),
+            geneOrderPassives.matching(actor, "evaded-energy").reduce((sum, entry) => sum + entry.value, 0));
+          value += evadeEnergy * config.EN_WEIGHT * success * evadable * config.SUPPORT_RISK;
         }
       } else if (kind === "evasion-boost" && !already(actor.timedEffects, id)) {
         value = go.evasionRate(actor, board.turn) / 100 * (effect.damage_value - 1) * config.FIELD_VALUE;

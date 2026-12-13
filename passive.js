@@ -456,7 +456,8 @@ const geneOrderPassives = (() => {
       isFieldDefinition(fields?.get(id)) ? { fieldId: id } : null, targetKind: "field", conditionKind: "empty",
       condition: raw => raw === "" ? {} : null }],
     ["starting_en", { phase: "battle-start", target: (id) => ["en", "none"].includes(id) ? {} : null, targetKind: "energy" }],
-    ["element_immunity", { phase: "element-immunity", target: immunityTarget, targetKind: "element" }],
+    ["element_immunity", { phase: "element-immunity", target: immunityTarget, targetKind: "element",
+      conditionKind: "move_category", condition: raw => ["", "attack", "status", "all"].includes(raw) ? { moveCategory: raw || "attack" } : null }],
     ["element_absorb", { phase: "element-absorb", target: strictElementalTarget, targetKind: "element",
       conditionKind: "empty", condition: raw => raw === "" ? {} : null }],
     ["element_damage_multiplier", { phase: "incoming-damage", target: elementalTarget, targetKind: "element" }],
@@ -468,6 +469,8 @@ const geneOrderPassives = (() => {
     ["on_entry_enemy_stat_stage", { phase: "entry", target: statTarget, targetKind: "stat" }],
     ["on_dodge_action_stat_stage", { phase: "dodge-action", target: statTarget, targetKind: "stat" }],
     ["on_evade_stat_stage", { phase: "evaded", target: statTarget, targetKind: "stat" }],
+    ["on_evade_en_restore", { phase: "evaded-energy", target: energyTarget, targetKind: "energy",
+      conditionKind: "empty", condition: raw => raw === "" ? {} : null }],
     ["conditional_damage_multiplier", { phase: "incoming-damage", target: attackTarget, targetKind: "attack_type",
       conditionKind: "stat_condition", condition: statCondition }],
     ["adaptive_stat_multiplier", { phase: "stat-multiplier", target: literalTarget("auto"), targetKind: "adaptive_stat" }],
@@ -501,7 +504,8 @@ const geneOrderPassives = (() => {
     ["on_ko_en_restore", { phase: "on-ko", target: energyTarget, targetKind: "energy" }],
     ["on_damage_en_restore", { phase: "body-hit-energy", target: energyTarget, targetKind: "energy" }],
     ["on_ko_stat_stage", { phase: "on-ko", target: statTarget, targetKind: "stat" }],
-    ["on_switch_out_heal", { phase: "normal-switch-heal", target: literalTarget("hp"), targetKind: "hp" }],
+    ["on_switch_out_heal", { phase: "normal-switch-heal", target: literalTarget("hp"), targetKind: "hp",
+      conditionKind: "switch_reason", condition: raw => ["", "normal", "all"].includes(raw) ? { switchMode: raw || "normal" } : null }],
     ["on_hit_enemy_stat_stage", { phase: "hit-enemy-stage", target: statTarget, targetKind: "stat" }],
     ["on_enemy_ko_en_restore", { phase: "replacement-entry", target: energyTarget, targetKind: "energy" }],
     ["damage_lifesteal", { phase: "after-damage", target: attackTarget, targetKind: "attack_type" }],
@@ -530,7 +534,8 @@ const geneOrderPassives = (() => {
       else {
         if (row.phase !== handler.phase) issue(row, "phase");
         if (row.target_kind !== handler.targetKind) issue(row, "target_kind");
-        if (row.condition_kind !== (handler.conditionKind ?? "none")) issue(row, "condition_kind");
+        const legacyCondition = ["on_switch_out_heal", "element_immunity"].includes(row.handler) && row.condition_kind === "none";
+        if (row.condition_kind !== (handler.conditionKind ?? "none") && !legacyCondition) issue(row, "condition_kind");
       }
       if (!["integer", "number"].includes(row.value_type)) issue(row, "value_type");
       const bound = (field) => String(row[field] ?? "").trim() === "" ? null : Number(row[field]);
@@ -576,11 +581,19 @@ const geneOrderPassives = (() => {
     return targets.every(Boolean) && new Set(targets).size === targets.length ? { exceptElements: targets } : null;
   }
 
-  // A matching component blocks the whole move, as with the original immunity.
-  function attackElementMatches(effect, move) {
-    if (move?.category !== "attack") return false;
+  // Component matching is shared by whole-attack and hostile direct-status immunity.
+  function elementMatches(effect, move) {
     const elements = geneOrderBattle.moveElements(move);
     return effect.exceptElements ? elements.some(element => !effect.exceptElements.includes(element)) : elements.includes(effect.element);
+  }
+
+  function attackElementMatches(effect, move) {
+    return move?.category === "attack" && elementMatches(effect, move);
+  }
+
+  function elementImmunityMatches(effect, move) {
+    const category = effect.condition?.moveCategory ?? "attack";
+    return ["attack", "status"].includes(move?.category) && (category === "all" || category === move.category) && elementMatches(effect, move);
   }
 
   function statCondition(raw) {
@@ -782,7 +795,8 @@ const geneOrderPassives = (() => {
 
   function statusMoveBlock(fighter, source, move) {
     if (move.category !== "status" || !externalPassiveSource(source, fighter)) return null;
-    return first(fighter, "before-status-effect", (effect) => effect.value > 0);
+    return first(fighter, "before-status-effect", effect => effect.value > 0) ??
+      first(fighter, "element-immunity", effect => effect.value > 0 && elementImmunityMatches(effect, move));
   }
 
   function statusBlock(fighter, statusId, phase = "before-status-applied") {
@@ -814,5 +828,5 @@ const geneOrderPassives = (() => {
       slot: effect.slot, text: title + (message ? "：" + message : "が発動"), ...details });
   }
 
-  return { isFieldDefinition, attackElementMatches, readTypes, normalize, formCondition, formConditionMatches, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, statCondition, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
+  return { isFieldDefinition, attackElementMatches, elementImmunityMatches, readTypes, normalize, formCondition, formConditionMatches, matching, first, used, survive, blocksStage, hasStatus, conditionMatches, statCondition, priorityCondition, priorityDetails, recordMoveUse, copyState, recordLowestHp, adaptiveStat, statModifiers, damageModifiers, useStageEffects, moveCosts, statusMoveBlock, statusBlock, attackEffects, effectChance, healBlock, criticalBlock, activate };
 })();

@@ -461,7 +461,7 @@ const geneOrderBattle = (() => {
       attackPassives: [], defensePassives: [], damagePassives: [],
       heal: hpRecoveryAmount(defender, Math.floor(defender.maxHp * absorption.value), { turn: modifiers.turn ?? 1 }) };
     const immunity = geneOrderPassives.first(defender, "element-immunity",
-      effect => geneOrderPassives.attackElementMatches(effect, move) && effect.value > 0);
+      effect => geneOrderPassives.elementImmunityMatches(effect, move) && effect.value > 0);
     if (immunity) return { damage: 0, decoyDamage: 0, power, reason: "passive-immune", powerPassives, immunity };
     const pierce = move.hit_type === "guard_break"
       ? effects.find((effect) => battleEffectKind(effect) === "position")?.modifier ?? GUARD_BREAK_REMAINING_CUT : 1;
@@ -829,7 +829,23 @@ const geneOrderBattle = (() => {
     });
     if (protection) return { protection };
     const element = currentElements(fighter).find(id => fighter.elementStatusImmunities?.get(id) === statusId);
-    return element ? { element } : null;
+    if (element) return { element };
+    const species = battleBase(fighter).species_id;
+    return fighter.speciesStatusImmunities?.get(species) === statusId ? { species } : null;
+  }
+
+  function hazardBlock(fighter, definition) {
+    const type = geneOrderHazards.tag(definition);
+    if (!fighter || !type) return null;
+    const element = currentElements(fighter).find(id => {
+      const immunity = fighter.elementHazardImmunities?.get(id) ?? [];
+      return immunity.includes('all') || immunity.includes(type);
+    });
+    return element ? {element,type} : null;
+  }
+
+  function hazardImmunityLabels(fighter) {
+    return geneOrderHazards.labels(currentElements(fighter), fighter.elementHazardImmunities ?? new Map());
   }
 
   function stageProtection(fighter, stat, delta, source) {
@@ -1376,6 +1392,7 @@ const geneOrderBattle = (() => {
     if (immune) {
       if (immune.passive) geneOrderPassives.activate(recipient, event.side, immune.passive, events, { blockedStatus: definition.effect_id });
       else if (immune.protection) events.push({ ...event, type: "status-prevented", name: immune.protection.definition.name, status: definition.name });
+      else if (immune.species) events.push({ ...event, type: "species-status-immune", name: definition.name, status: definition.effect_id });
       else events.push({ ...event, type: "element-status-immune", name: definition.name, status: definition.effect_id, element: immune.element });
       return false;
     }
@@ -1413,8 +1430,6 @@ const geneOrderBattle = (() => {
         continue;
       }
       if (kind === "stat-exchange" && (defender.fainted || defender.hp <= 0)) continue;
-      // Forced withdrawal resolves once, after this move and its damage responses.
-      if (kind === "force-switch") continue;
       // Attack transforms resolve after all damage responses/recoil and original KO passives.
       if (kind === "transform" && move.category === "attack") continue;
       const target = isFieldKind(kind) ? fieldDestination(effect) : slotTarget;
@@ -1440,6 +1455,8 @@ const geneOrderBattle = (() => {
         if (kind === "transform" && chance > 0) events.push({ type: "transform-failed", side, actor: actor.base.name, reason: "変化技が無効" });
         continue;
       }
+      // Actual forced withdrawal resolves once after this move; immunity is checked above.
+      if (kind === "force-switch") continue;
       if (!rollChance(chance, battle.random)) continue;
       const event = { side: recipient === actor ? side : (side === "player" ? "enemy" : "player"),
         actor: recipient.base.name, effect: id };
@@ -1626,6 +1643,7 @@ const geneOrderBattle = (() => {
     for (const entry of entries) {
       if (fighter.fainted) break;
       const spec=geneOrderEntryFields.spec(entry.definition),event={side,actor:fighter.base.name,name:entry.definition.name,field:entry.id};
+      if (hazardBlock(fighter,entry.definition)) { events.push({...event,type:'hazard-immune'}); continue; }
       if (spec.kind==='field-entry-damage') {
         const damage=spec.value>0?Math.max(1,Math.round(fighter.maxHp*spec.value/100)):0;
         damageEvent(fighter,damage,side,events,{...event,type:'entry-damage'});
@@ -1735,14 +1753,19 @@ const geneOrderBattle = (() => {
   }
 
   function createBattle({ player, enemy, skills, effectiveness, effects = new Map(), battleEffects = new Map(), powerRules = new Map(),
-    passives = new Map(), forms, elements = new Map(), random = Math.random, manualSwitches = false, onSwitch = null, captureFrame = null }) {
+    passives = new Map(), forms, elements = new Map(), species = new Map(), random = Math.random, manualSwitches = false, onSwitch = null, captureFrame = null }) {
     if (!player.length || !enemy.length) throw new Error("両チームに個体が必要です。");
     const elementStatusImmunities = geneOrderElementStatuses.compile(elements,
       new Set([...effects.values()].filter(definition => ["status", "status-damage"].includes(effectKind(definition))).map(definition => definition.effect_id)));
+    const speciesStatusImmunities = geneOrderElementStatuses.compile(species,
+      new Set([...effects.values()].filter(definition => ["status", "status-damage"].includes(effectKind(definition))).map(definition => definition.effect_id)), "species_id");
+    const elementHazardImmunities = geneOrderHazards.compile(elements, battleEffects);
     const teams = { player: player.map((base) => createFighter(base, passives, forms)),
       enemy: enemy.map((base) => createFighter(base, passives, forms)) };
     for (const team of Object.values(teams)) for (const fighter of team) {
       fighter.elementStatusImmunities = elementStatusImmunities;
+      fighter.speciesStatusImmunities = speciesStatusImmunities;
+      fighter.elementHazardImmunities = elementHazardImmunities;
       for (const definition of fighter.formDefs) for (const column of geneOrderFormData.skillColumns) {
         const id = String(definition[column] ?? "").trim();
         if (id && !skills.has(id)) throw new Error(`フォルム ${definition.form_id} の ${column}: 技ID ${id} が存在しません。`);
@@ -1901,8 +1924,9 @@ const geneOrderBattle = (() => {
     notify("leave");
     const replacement = reason === "replacement" && from.fainted;
     const turn=entryTurn ?? battle.turn+(replacement?1:0);
-    if (reason === "normal" && !from.fainted && from.hp > 0) {
-      for (const effect of geneOrderPassives.matching(from, "normal-switch-heal")) {
+    if (!from.fainted && from.hp > 0) {
+      for (const effect of geneOrderPassives.matching(from, "normal-switch-heal", effect => reason === "normal" ||
+        (effect.condition?.switchMode === "all" && ["relay", "tail-purge", "post-attack", "forced"].includes(reason)))) {
         // MHB switch_heal uses floor(max HP * percent / 100). GO stores a ratio.
         const recovered = hpRecoveryAmount(from, hpEffectAmount("heal", from, 0, effect.value * 100, "percent_maxhp"));
         if (!recovered) continue;
@@ -2068,6 +2092,7 @@ const geneOrderBattle = (() => {
 
   function residualDamage(fighter, definition) {
     const kind = effectKind(definition);
+    if (battleEffectKind(definition) === "field-periodic-damage" && hazardBlock(fighter,definition)) return 0;
     if (!["status-damage", "bind-damage"].includes(kind) && battleEffectKind(definition) !== "field-periodic-damage") return 0;
     if (kind === "status-damage" && geneOrderPassives.statusBlock(fighter, definition.effect_id, "before-status-damage")) return 0;
     return Math.max(1, Math.round(fighter.maxHp * definition.damage_value / 100));
@@ -2123,6 +2148,7 @@ const geneOrderBattle = (() => {
       for (const entry of fieldEffectsForSide(battle, side).values()) {
         if (fighter.fainted) break;
         if (!activeTimed(entry, battle.turn) || battleEffectKind(entry.definition) !== "field-periodic-damage") continue;
+        if (hazardBlock(fighter,entry.definition)) { events.push({type:'hazard-immune',side,actor:fighter.base.name,name:entry.definition.name,field:entry.id}); continue; }
         damageEvent(fighter,residualDamage(fighter,entry.definition),side,events,{type:"residual",side,actor:fighter.base.name,name:entry.definition.name,field:entry.id});
       }
       if (fighter.fainted) defeated.push({ side, fighter });
@@ -2337,6 +2363,9 @@ const geneOrderBattle = (() => {
       if (result.reason === "evaded") {
         events.push({ type: "evaded", side: other, actor: defender.base.name, move: move.name });
         applyPassiveStages(defender, other, "evaded", events);
+        for (const effect of geneOrderPassives.matching(defender, "evaded-energy")) {
+          restorePassiveEnergy(defender, other, effect, events);
+        }
       }
       for (const entry of lifestealEffects(actor, move, actualDamage, actor.hp)) {
         actor.hp += entry.recovered;
@@ -2448,7 +2477,7 @@ const geneOrderBattle = (() => {
     battle.switchedThisTurn = { player: false, enemy: false };
   }
 
-  return { skillSeals, previewSkillSeal, moveRestriction, resetMoveExecutionHistory, prospectiveMoveUses, recordMoveExecution, powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
+  return { hazardBlock, hazardImmunityLabels, skillSeals, previewSkillSeal, moveRestriction, resetMoveExecutionHistory, prospectiveMoveUses, recordMoveExecution, powerReferenceValue, powerReferenceValues, powerRuleAt, hpRecoveryEffects, hpRecoveryAmount, recoverHP, previewRecoveryModifier, previewStatusTransfer, protectionEffects, statusApplicationBlock, previewProtectionEffect, previewInstantEffect, exchangeStatTargets, statExchangeSnapshot, previewStatExchange, formProfile, appearanceForm, currentFormId, cloneFighter, checkFormChange, clearForm, applyHPDamage, postMoveSwitchApplies, battleBase, battlePassive, battleSkills, battleAppearance, transformedFighter, previewTransform, transformFailure, clearTransform, legalActions, fieldEffectsForSide, installField, clearFields, START_ENERGY, MAX_ENERGY, SWITCH_PRIORITY, roundHalfDown, setStage, previewStageInversion, previewStageChange, changeStage, stageDelta, statValue, effectiveStat, changeEnergy,
     isFieldKind, fieldDestination, fieldClearable, fieldPowerMultiplier, elementResistanceMultiplier, effectivePriority, priorityDetails, currentElements, attackElementChange, moveElements, moveHasElement, moveWeaknessMultiplier, sameElementBonusForMove, calculateDamage, effectivenessFor, previewDamage, previewRelease, previewSwitch, moveEffects, moveEffectsWithPassive, decoyValues, residualDamage,
     naturalRecovery, previewTurnEndRecovery, statusStatMultiplier, actionFailureChance, effectiveEnergyCharge, effectiveMoveCost,
     forceSwitchPreview, supportRecipients, applySupportEffect, entryFields, applyEntryFields, previewEntryFields, guardApplies, activeTimed, effectiveSpeed, reverseSpeedActive, compareActionOrder, evasionRate, moveAvailability, unsupportedMoveReason, validAttackStat, effectKind, battleEffectKind, createBattle, activeFighter, switchTargets, checkAction, resolveTurn, continueSwitch };

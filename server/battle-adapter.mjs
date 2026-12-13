@@ -47,7 +47,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     parse: parseCsv, rows: rowsFromCsv, lookup: masterIdLookup, validate: validateGeneOrderData,
     character: normalizeCharacter, skill: normalizeSkill, effect: normalizeEffect,
     battleEffect: normalizeBattleEffect, power: normalizePowerRule, form: geneOrderFormData.normalize,
-    passives: geneOrderPassives, statuses: geneOrderStatusIds, grade: goStatRank, imageCandidates: characterImageCandidates, animation: normalizeGoMoveAnimation })`, context);
+    passives: geneOrderPassives, statuses: geneOrderStatusIds, hazards: geneOrderHazards, grade: goStatRank, imageCandidates: characterImageCandidates, animation: normalizeGoMoveAnimation })`, context);
   const csvFiles = Object.entries(shared.paths).map(([key, path]) => [key, path, readFileSync(resolve(root, path))]);
   const tables = Object.fromEntries(csvFiles.map(([key, path, bytes]) => {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -87,7 +87,8 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     chart.set(row.defense_element, multiplier);
   }
   if ([...effectiveness.values()].some(chart => chart.size !== effectiveness.size)) throw new Error('Incomplete element chart');
-  const assets = { skills, effects, battleEffects, forms, passives, powerRules, effectiveness, elements:new Map(tables.elements.map(row => [row.element_id,row])) };
+  const assets = { skills, effects, battleEffects, forms, passives, powerRules, effectiveness, elements:new Map(tables.elements.map(row => [row.element_id,row])), species:new Map(tables.species.map(row => [row.species_id,row])) };
+  const elementHazardImmunities = shared.hazards.compile(assets.elements,battleEffects);
   const dataVersion = hashFiles(csvFiles.map(([, path, bytes]) => [path, bytes]));
   const engineVersion = hashFiles([...scripts, ['training-data.js',readFileSync(resolve(root,'training-data.js'))],['server/rental-teams.mjs',readFileSync(new URL('./rental-teams.mjs',import.meta.url))],['server/battle-adapter.mjs', readFileSync(new URL('./battle-adapter.mjs', import.meta.url))]]);
   const rulesetVersion = hashFiles([['data', Buffer.from(dataVersion)], ['engine', Buffer.from(engineVersion)]]);
@@ -108,7 +109,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     return [lead, ...ids.filter(id => id !== lead)].filter(Boolean);
   }
   function lobbyCatalog() {
-    return { dataVersion, teamSize: 3, rentalTeams:rentals.catalog(), formats:["vs3","vs6"], effectiveness:tables.effectiveness.map(r=>({attack:r.attack_element,defense:r.defense_element,multiplier:Number(r.multiplier)})), elements: tables.elements.map(row => ({ id: row.element_id, name: row.name })),
+    return { dataVersion, teamSize: 3, rentalTeams:rentals.catalog().map(team=>({...team,members:team.members.map(member=>member&&({...member,hazardImmunity:[...shared.hazards.labels(member.elements,elementHazardImmunities)]}))})), formats:["vs3","vs6"], effectiveness:tables.effectiveness.map(r=>({attack:r.attack_element,defense:r.defense_element,multiplier:Number(r.multiplier)})), elements: tables.elements.map(row => ({ id: row.element_id, name: row.name })),
       roster: [...characters.values()].filter(c => !characterIssue(c.character_id)).map(c => ({
         character_id: c.character_id, name: c.name, slot: c.slot, elements: [c.element_1,c.element_2].filter(Boolean), imageSrc: c.imageSrc })) };
   }
@@ -118,7 +119,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     const view = (fighter, own) => {
       const appearance = go.battleAppearance(fighter), opponent = go.activeFighter(battle, own ? other : side);
       const common = { character_id: appearance.character_id, name: fighter.base.name, imageSrc: appearance.imageSrc,
-        evasionPercent:go.evasionRate(fighter,battle.turn),
+        evasionPercent:go.evasionRate(fighter,battle.turn), hazardImmunity:go.hazardImmunityLabels(fighter),
         elements: [...go.currentElements(fighter)], hpPercent: Math.ceil(100 * fighter.hp / fighter.maxHp),
         energySegments: Array.from({length: go.MAX_ENERGY}, (_, i) => i < fighter.energy),
         recoveryModifiers: go.hpRecoveryEffects(fighter,battle.turn).map(entry=>({id:entry.id,name:entry.definition.name,turns:Math.max(0,entry.expires-battle.turn)})),

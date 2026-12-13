@@ -4047,7 +4047,7 @@ function mountGeneOrderBattlePreview() {
       player: team("character_015", "character_001", "character_016", "character_017", "character_018", "character_020"),
       enemy: team("character_009", "character_021", "character_007", "character_019", "character_022", "character_023"),
       skills: state.skills,
-      passives: state.passives, forms: state.forms, elements: state.elements,
+      passives: state.passives, forms: state.forms, elements: state.elements, species: state.speciesMap,
       effectiveness: state.effectiveness,
       effects: state.effects,
       battleEffects: state.battleEffects,
@@ -4529,6 +4529,7 @@ function normalizeEffect(row) {
 function normalizeBattleEffect(row, elementNames) {
   return {
     battle_effect_id: safeText(row.battle_effect_id),
+    hazard_type: safeText(row.hazard_type),
     name: safeText(row.name),
     battle_effect_group: safeText(row.battle_effect_group),
     target_stat: safeText(row.target_stat),
@@ -4675,6 +4676,7 @@ function normalizeSpecies(row) {
   return {
     species_id: safeText(row.species_id),
     name: safeText(row.name),
+    status_immunity: safeText(row.status_immunity),
   };
 }
 
@@ -9539,6 +9541,8 @@ function describeGeneOrderEvent(event, viewer = 'player') {
     "skill-seal-applied": e => e.actor + "に" + e.name + "（" + e.turns + "ターン" + (e.replaced ? "・更新" : "") + "）",
     "skill-seal-failed": e => e.actor + "への" + e.name + "は対象の技がなく不成立。",
     "skill-sealed": e => e.actor + "は" + e.name + "により技を使えなかった。",
+    "hazard-immune": e => e.actor + "は" + e.name + "の効果を受けない！",
+    "species-status-immune": e => e.actor + "は" + e.name + "にならない！",
     "element-status-immune": e => e.actor + "は" + e.name + "にならない！",
     "status-prevented": e => e.actor + "の" + e.name + "が" + e.status + "を予防した！",
     "stage-protected": e => e.actor + "の" + e.name + "が" + statLabels[e.stat] + "の能力変化を防いだ！",

@@ -44,8 +44,8 @@ function passive(f,specs){const row={passive_id:'fixture',name:'検証'};specs.f
 const timed=(f,id,turn=1)=>{const d=effects.get(id);f.timedEffects.set(id,{id,definition:d,createdTurn:turn,starts:turn,expires:turn+d.turn});};
 const snap=b=>JSON.stringify(b,(_,v)=>Object.prototype.toString.call(v)==='[object Map]'?[...v]:Object.prototype.toString.call(v)==='[object Set]'?[...v]:v);
 
-test('five generic definitions add only optional target_stat and stay unassigned to formal skills',()=>{
- assert.equal(read('data/battle_effect.csv').split(/\r?\n/)[0].split(',').at(-1),'target_stat');for(const id of entryIds){const d=defenses.get(id);assert.ok(contract.spec(d));assert.deepEqual([...contract.issues(d,[...effects.values()])],[]);assert.ok(go.isFieldKind(go.battleEffectKind(d)));for(const move of skills.values())assert.ok(!go.moveEffects(move).some(e=>e.id===id));}
+test('five generic definitions retain optional target_stat with hazard metadata and stay unassigned to formal skills',()=>{
+ assert.equal(read('data/battle_effect.csv').split(/\r?\n/)[0].split(',').at(-1),'hazard_type');for(const id of entryIds){const d=defenses.get(id);assert.ok(contract.spec(d));assert.deepEqual([...contract.issues(d,[...effects.values()])],[]);assert.ok(go.isFieldKind(go.battleEffectKind(d)));for(const move of skills.values())assert.ok(!go.moveEffects(move).some(e=>e.id===id));}
 });
 test('installation and residence never trigger entry damage; normal switch triggers once with max-HP rounding',()=>{
  const b=board(),to=b.teams.player[1];to.hp=to.maxHp=205;put(b,'field_entry_damage');assert.equal(active(b).hp,200);cast(b);assert.equal(active(b).hp,200);const out=swap(b);assert.equal(to.hp,184);assert.equal(out.events.filter(e=>e.type==='entry-damage').length,1);cast(b);assert.equal(to.hp,184);

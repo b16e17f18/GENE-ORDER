@@ -143,7 +143,7 @@ test('formal manual UI and server adapter produce the same turn and replacement 
   for(const filename of ['data-validation.js','passive.js','battle-core.js','battle-ai.js','dialogue-manager.js','go-ui.js','app.js'])vm.runInContext(readFileSync(new URL('../'+filename,import.meta.url),'utf8'),context,{filename});
   const ui=vm.runInContext('geneOrderUI',context),server=start(), source=server.battle;
   const bases=[...source.teams.player,...source.teams.enemy].map(f=>f.base);
-  const data={characters:bases,characterMap:new Map(bases.map(c=>[c.character_id,c])),elements:new Map(vm.runInContext('rowsFromCsv',context)(readFileSync(new URL('../data/element.csv',import.meta.url),'utf8')).map(row=>[row.element_id,row])),
+  const data={speciesMap:new Map(vm.runInContext('rowsFromCsv',context)(readFileSync(new URL('../data/species.csv',import.meta.url),'utf8')).map(row=>[row.species_id,row])),characters:bases,characterMap:new Map(bases.map(c=>[c.character_id,c])),elements:new Map(vm.runInContext('rowsFromCsv',context)(readFileSync(new URL('../data/element.csv',import.meta.url),'utf8')).map(row=>[row.element_id,row])),
     ...Object.fromEntries(['skills','effects','battleEffects','powerRules','effectiveness'].map(k=>[k,source[k]])),
     passives:new Map([...source.teams.player,...source.teams.enemy].filter(f=>f.passive).map(f=>[f.passive.passive_id,f.passive])),
     forms:new Map([...source.teams.player,...source.teams.enemy].flatMap(f=>f.formDefs.map(form=>[form.form_id,form])))};
@@ -169,4 +169,9 @@ test('own reserve details use their current form and only opposing evasion becom
  const session=start(),f=session.battle.teams.player[1];f.form={form_id:'fixture_form',base:{...f.base,phy_atk:f.base.phy_atk+100,evasion_percent:37},definition:{persist:true}};
  const view=adapter.initialView(session,'player');assert.equal(view.ownTeam[1].stats.phy_atk,f.form.base.phy_atk);assert.equal(view.ownTeam[1].evasionPercent,37);assert.ok(view.ownTeam[1].skills.length);assert.ok(view.ownTeam[1].grades.phy_atk);
  assert.equal(typeof view.opponent.evasionPercent,'number');for(const field of ['hp','maxHp','energy','stats','skills','passive'])assert.equal(Object.hasOwn(view.opponent,field),false,field);
+});
+
+test('rental details expose only public attribute hazard labels from official metadata',()=>{
+ const catalog=adapter.lobbyCatalog();for(const team of catalog.rentalTeams)for(const member of team.members.filter(Boolean)){assert.deepEqual(member.hazardImmunity,member.elements.includes('wind')?['設置物無効']:[]);}
+ const session=start(),f=session.battle.teams.player[0];f.currentElements=['wind','water'];const self=adapter.initialView(session,'player'),other=adapter.initialView(session,'enemy');assert.deepEqual(self.self.hazardImmunity,['設置物無効']);assert.deepEqual(other.opponent.hazardImmunity,['設置物無効']);for(const field of ['species_id','speciesStatusImmunities','elementHazardImmunities','hp','energy'])assert.equal(Object.hasOwn(other.opponent,field),false,field);
 });

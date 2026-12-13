@@ -79,7 +79,7 @@ test('current copied passive is honored during transformation and the original p
  const b=board(strike,{player:[base(),base({character_id:'reserve'})]}),a=active(b),d=active(b,'enemy');ignore(d,'offense');Object.assign(a,go.transformedFighter(a,d));a.stages.phy_atk=2;d.stages.phy_def=4;const p=go.previewDamage(b,'player',strike);assert.equal(p.defense,270);assert.equal(p.attack,420);go.resolveTurn(b,{player:{type:'switch',index:1},enemy:{type:'wait'}});assert.equal(a.transform,null);assert.equal(a.passive,null);
 });
 test('unconfigured characters and original passive CSV are not assigned the new handler',()=>{
- assert.equal(types.types.size,42);assert.deepEqual([...types.issues],[]);assert.equal(rows('passive').some(row=>[1,2,3].some(n=>row['passive_type'+n]==='ignore_opponent_stat_stage')),false);for(const row of rows('passive')){const existing=passives.get(row.passive_id);if(row.name)assert.ok(existing);}
+ assert.equal(types.types.size,rows('passive_type').length);assert.deepEqual([...types.issues],[]);assert.equal(rows('passive').some(row=>[1,2,3].some(n=>row['passive_type'+n]==='ignore_opponent_stat_stage')),false);for(const row of rows('passive')){const existing=passives.get(row.passive_id);if(row.name)assert.ok(existing);}
 });
 for(const patch of [{target_id1:'attack'},{target_id1:'physical'},{target_id1:'none'},{value1:'0'},{value1:'2'},{value1:'0.5'},{condition1:'status'},{condition1:'self_hp_lte:1/2'}])test('new passive rejects invalid setting '+JSON.stringify(patch),()=>{
  const p=gp.normalize({passive_id:'bad',name:'不正設定',passive_type1:'ignore_opponent_stat_stage',target_id1:'all',value1:'1',condition1:'',...patch},elements,statusIds,types);assert.notEqual(p.status,'implemented');assert.ok(p.issues.length);
