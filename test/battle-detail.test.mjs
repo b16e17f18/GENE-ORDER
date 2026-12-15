@@ -39,9 +39,9 @@ test('battle grade tracks current effective numbers rather than base grade',()=>
  const f=active(make());f.base={...f.base,phy_atk:81};assert.match(ui.battleStatMarkup('phy_atk',go.statValue(f,'phy_atk'),0),/>D<\/span>/);f.stages.phy_atk=2;const up=ui.battleStatMarkup('phy_atk',go.statValue(f,'phy_atk'),2);assert.match(up,/>S<\/span>/);assert.match(up,/▲▲・・・・/);assert.match(up,/>162<\/strong>/);attach(f,'burn');assert.match(ui.battleStatMarkup('phy_atk',go.statValue(f,'phy_atk'),2),/>D<\/span>/);
 });
 test('hidden opponent row omits numeric values in text, titles and attributes, while retaining grade and markers',()=>{
- const html=ui.battleStatMarkup('phy_atk',162,2,true);assert.doesNotMatch(html,/162|detail-stat-value|title=/);assert.match(html,/>S<\/span>/);assert.match(html,/▲▲・・・・/);assert.doesNotMatch(html,/detail-stat-track|detail-stat-fill/);
+ const html=ui.battleStatMarkup('phy_atk',162,2,true);assert.doesNotMatch(html,/162|detail-stat-value|title=/);assert.match(html,/>S<\/span>/);assert.match(html,/▲▲・・・・/);assert.match(html,/detail-stat-track/);assert.match(html,/--base-bar-width:71%/);
 });
-test('unranked recovery has no grade or stage markers, player sees its value',()=>{const html=ui.battleStatMarkup('regen_value',22);assert.match(html,/>22<\/strong>/);assert.doesNotMatch(html,/▲|▼|・|stat-rank-color|detail-stat-track/);});
+test('unranked recovery has no grade or stage markers, player sees its value',()=>{const html=ui.battleStatMarkup('regen_value',22);assert.match(html,/>22<\/strong>/);assert.doesNotMatch(html,/▲|▼|・|stat-rank-color/);assert.match(html,/detail-stat-track/);});
 test('battle rendering leaves data, stages and rank definitions untouched',()=>{const b=make(),before=JSON.stringify(b,(_,v)=>v instanceof Map?[...v]:v),ranks=get('GO_STAT_RANKS');const rankBefore=JSON.stringify(ranks);for(const stat of ['phy_atk','phy_def','sp_atk','sp_def','speed'])ui.battleStatMarkup(stat,go.statValue(active(b),stat),0);assert.equal(JSON.stringify(b,(_,v)=>v instanceof Map?[...v]:v),before);assert.equal(JSON.stringify(ranks),rankBefore);assert.match(get('goCharacterStat')('phy_atk',81),/detail-stat-track/);});
 
 test('stage markup gives every marker its own fixed slot and direction style',()=>{

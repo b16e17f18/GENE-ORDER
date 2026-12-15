@@ -828,3 +828,28 @@ A1とD5の問題は未解消。現在の選択可否はA不可・B可・C可・D
 6. PCとiPhone等でVS3・VS6を各1戦確認する。コピー／入力、3体と先発、相手情報の公開、縦横と詳細、技・回避・交代／補充、勝敗、60秒以内の再読み込み復帰を確認する。BGMは初回タップ後の再生・ON/OFF・復帰・退出時停止、アニメーションはSkipをOFFにした通常再生で確認する。SEは現状未実装として区別する。
 
 今回の変更ファイル：test/battle.test.mjs、test/forms.test.mjs、test/form-extension.test.mjs、test/online-rentals.test.mjs、docs/online-battle.md。main上の未コミット状態で保持し、コミット・Push・マージ・公開更新は行っていない。CSVの作業開始時ハッシュを比較し、こちらからCSVを変更していないことを確認した。検証の後半にユーザーによるcharacter.csv更新を検知し、character_016・character_045の能力編集を保持した（A〜Dのレンタル所属外）。その他のCSVは開始時バイトと一致する。最新CSVでレンタル17件を再実行し、全件成功を確認した。
+
+## 通信準備UI・能力比較バー（2026-12-15）
+
+- 入室前はVS3／VS6の切替と作成／参加を表示。入室後は合言葉・コピー・相手状況を残し、作成／参加フォームと接続先設定を隠す。お知らせは折りたたみ、正常なCSV照合は通常時に隠す。不一致・読み込み失敗・切断等は表示する。
+- レンタルはCSV由来の全チームを矢印で1チームずつ表示。候補は3列で、名前を省略しない。チームの確定は1クリックで行い、VS6は既存のrental_teamの確認応答と新revisionを待ってrental_lockを送る。二重送信やプロトコルの追加はしない。
+- サーバーのownRental.stage、ready、opponentPreviewからチーム選択／相手待ち／3体選出／先発／準備待ちだけを表示。VS3の非公開選出とVS6の6体公開条件、確定後の変更禁止を維持。選出番号・人数・先発／控えを表示し、詳細を閉じても現在チーム／選出を保持する。準備取消、再接続後の工程復元も既存状態を使う。
+- 一覧の内部スクロールを外し、ページの自然な縦スクロールと下部sticky操作を使う。viewport-fit=coverとsafe-area-inset-bottomを考慮する。退出には確認を入れる。
+
+能力表示はdata-validation.jsのgeneOrderStatBarsで表示尺度・整数％への丸め・上昇／下降の区間描画だけを共通化する。名鑑のgraphMax（通常200、回復力50）とGO_STAT_RANK_OFFSETSを共有する。能力計算は追加せず、statValue／effectiveSpeed／battleBaseおよび既存の育成計算結果を使う。通常は正式キャラクターの基礎能力、フォルム中はそのフォルムの育成前の基礎能力を比較基準とする。へんしん中はコピーした外見のキャラクター／フォームを基準にする。
+
+- 基礎区間は既存の能力別色、上昇区間は#BDEFFF、下降区間は#63258C。上限超過は100％でクリップし、能力ランク記号・評価ランク／色を維持する。
+- server/battle-adapter.mjsの投影にstatBars（base／bonus／penalty／currentの0〜100整数）だけを追加。相手にはPA・PD・SA・SD・SPの表示用幅のみ送り、実数・育成配分・技・パッシブ・未登場個体は追加公開しない。バーからの概算を許容する承認仕様に従い、細かい小数幅も送らない。自分は従来の実数とランクを表示する。
+- 通信のイベントフレーム・再接続は既存の投影を通る。オフラインの共通戦闘詳細、レンタル個体詳細も同じ区間描画を使う。戦闘計算・乱数・CSV構造・選出ルールは変更しない。
+
+### 検証結果
+
+- 新規test/online-setup-ui.test.mjsの11件成功。区間・上限・フォーム基準・育成・状態異常解除・公開幅だけの投影・状態非変更・工程別描画を確認。既存battle-detailのグラフ非表示期待2箇所を承認された表示仕様へ更新し、数値秘匿／ランク／能力変化の検証を維持した。
+- 大量対戦2系列を除く回帰テストは2,592件中2,567件成功、25件失敗。24件は変更前HEADのコードと現行CSVでも同じ失敗を再現。正式設定と古い期待値（パッシブ条件、技性能、フィールド期間／汎用定義数等）、既存の多段フィクスチャが原因で、今回修正しない。残る1件はtest/local-launcher.test.mjsのジャンクション作成がEPERMになる実行環境の制約。今回の新規回帰失敗は0件。
+- 回帰のうちコペンの旧評価期待と、交代回復のcondition=allを前提にした通信フィクスチャ（現行はnormal）も既存不一致として区別した。正式CSVの値は補正していない。作業中のユーザーによるskill.csv・battle_effect.csv編集を保持している。
+- tools/check-online-setup.cjsでローカルEdge／Chromeの2クライアントを操作。VS3／VS6を各1戦、通常HPの正式レンタル3対3で入室→選出→先発→補充→勝敗→退出まで完走。準備取消・先発選択中の再読み込み復帰も確認。通常対戦・ランダム対戦の能力バーを実画面で確認した。ブラウザ例外0、1280×900／390×844／844×390で横はみ出し・一覧の内部スクロール0。iPhone Safari実機は未検証。
+- ブラウザ確認は演出Skipを使い、通信の時間制限は変えず注入時計で人間相当の操作間隔を進めた。正式データ・サーバー判定は変更せず、Renderへ接続していない。大量自動対戦は実施していない。
+
+再現コマンド：GO_PLAYWRIGHT_PATHで既存Playwrightを指定し、node tools/check-online-setup.cjs。プレビューと結果は.cache/lobby-refresh/。本体の依存パッケージは変更しない。公開にはユーザー側でGitHub PagesとRenderを同じコミットへ更新する。旧サーバーでもUIは動作するが新しいstatBarsがないため能力バーは表示されない。コミット・Push・デプロイは実施しない。
+
+今回の変更ファイル（15件）：data-validation.js、go-ui.js、go-ui.css、go-theme.css、online.html、online-room.js、online-room.css、online-rental.mjs、online-battle-markup.mjs、server/battle-adapter.mjs、server/rental-teams.mjs、test/battle-detail.test.mjs、test/online-setup-ui.test.mjs（新規）、tools/check-online-setup.cjs（新規）、本書。ユーザー編集のdata/skill.csv・data/battle_effect.csvは、この15件には含めない。

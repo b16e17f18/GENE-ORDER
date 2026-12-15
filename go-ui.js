@@ -178,7 +178,7 @@ const geneOrderUI = (() => {
     return (stage > 0 ? "▲" : "▼").repeat(count) + "・".repeat(6 - count);
   }
 
-  function battleStatMarkup(stat, value, stage, hideValue = false) {
+  function battleStatMarkup(stat, value, stage, hideValue = false, baseValue = value) {
     const grade = goStatRank(stat, value);
     const marks = Number.isInteger(stage) ? stageMarks(stage) : "";
     const slots = [...marks].map(mark => '<span class="go-stage-slot ' +
@@ -188,6 +188,7 @@ const geneOrderUI = (() => {
       '<span class="detail-stat-label">' + escapeHtml(STAT_LABELS[stat]) + '</span>' +
       '<span class="go-battle-stage" aria-label="能力変化 ' + marks + '">' + slots + '</span>' +
       '<span class="detail-stat-grade"' + (grade ? ' style="--stat-rank-color:' + grade.color + '"' : '') + '>' + (grade?.letter ?? '') + '</span>' +
+      geneOrderStatBars.markup(geneOrderStatBars.segments(stat,baseValue,value)) +
       (hideValue ? '' : '<strong class="detail-stat-value">' + escapeHtml(value) + '</strong>') + '</div>';
   }
 
@@ -699,9 +700,9 @@ const geneOrderUI = (() => {
         : '<span class="effect-chip effect-none">なし</span>';
       const stats = BATTLE_INSPECT_GRAPH_STAT_KEYS.map(stat => {
         const value = stat === "speed" ? go.effectiveSpeed(detailBattle, side) : go.statValue(fighter, stat, { opponent });
-        return battleStatMarkup(stat, value, fighter.stages[stat], hidden);
+        return battleStatMarkup(stat, value, fighter.stages[stat], hidden, geneOrderStatBars.baseProfile(fighter,data.characters.find(c=>c.character_id===(fighter.transform?.targetId??fighter.base.character_id)),[...(data.forms?.values()??[])])[stat]);
       });
-      if (!hidden) stats.push(battleStatMarkup("regen_value", go.battleBase(fighter).regen_value));
+      if (!hidden) stats.push(battleStatMarkup("regen_value", go.battleBase(fighter).regen_value, undefined, false, geneOrderStatBars.baseProfile(fighter,data.characters.find(c=>c.character_id===(fighter.transform?.targetId??fighter.base.character_id)),[...(data.forms?.values()??[])]).regen_value));
       const currentPassive = go.battlePassive(fighter);
       const passive = currentPassive ? renderDexPassiveSection({
         passive: { ...currentPassive, text: goStatText(currentPassive.text) },

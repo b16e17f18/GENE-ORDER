@@ -47,7 +47,7 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     parse: parseCsv, rows: rowsFromCsv, lookup: masterIdLookup, validate: validateGeneOrderData,
     character: normalizeCharacter, skill: normalizeSkill, effect: normalizeEffect,
     battleEffect: normalizeBattleEffect, power: normalizePowerRule, form: geneOrderFormData.normalize,
-    passives: geneOrderPassives, statuses: geneOrderStatusIds, hazards: geneOrderHazards, grade: goStatRank, imageCandidates: characterImageCandidates, animation: normalizeGoMoveAnimation })`, context);
+    passives: geneOrderPassives, statuses: geneOrderStatusIds, hazards: geneOrderHazards, grade: goStatRank, bars: geneOrderStatBars, imageCandidates: characterImageCandidates, animation: normalizeGoMoveAnimation })`, context);
   const csvFiles = Object.entries(shared.paths).map(([key, path]) => [key, path, readFileSync(resolve(root, path))]);
   const tables = Object.fromEntries(csvFiles.map(([key, path, bytes]) => {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -118,7 +118,10 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     const go = shared.go, battle = session.battle, other = side === 'player' ? 'enemy' : 'player';
     const view = (fighter, own) => {
       const appearance = go.battleAppearance(fighter), opponent = go.activeFighter(battle, own ? other : side);
-      const common = { character_id: appearance.character_id, name: fighter.base.name, imageSrc: appearance.imageSrc,
+      const baseStats=shared.bars.baseProfile(fighter,characters.get(fighter.transform?.targetId??fighter.base.character_id),[...forms.values()]);
+      const statKeys=['phy_atk','phy_def','sp_atk','sp_def','speed','regen_value'];
+      const current=stat=>stat==='regen_value'?go.battleBase(fighter).regen_value:stat==='speed'?go.effectiveSpeed({...battle,active:{...battle.active,[own?side:other]:battle.teams[own?side:other].indexOf(fighter)}},own?side:other):go.statValue(fighter,stat,{opponent});
+      const common = { statBars:Object.fromEntries(statKeys.filter(stat=>own||stat!=='regen_value').map(stat=>[stat,shared.bars.segments(stat,baseStats[stat],current(stat))])), character_id: appearance.character_id, name: fighter.base.name, imageSrc: appearance.imageSrc,
         evasionPercent:go.evasionRate(fighter,battle.turn), hazardImmunity:go.hazardImmunityLabels(fighter),
         elements: [...go.currentElements(fighter)], hpPercent: Math.ceil(100 * fighter.hp / fighter.maxHp),
         energySegments: Array.from({length: go.MAX_ENERGY}, (_, i) => i < fighter.energy),
@@ -128,11 +131,11 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
         statuses: fighter.statuses.map(s => ({ id:s.definition.effect_id,name: s.definition.name, turns: s.turns })),
         fainted:fighter.fainted, charging:!!fighter.pending, decoy:fighter.decoy?{hpPercent:Math.ceil(100*fighter.decoy.hp/fighter.decoy.maxHp)}:null,
         grades: Object.fromEntries(['phy_atk','phy_def','sp_atk','sp_def','speed'].map(stat => {
-          const grade = shared.grade(stat, go.statValue(fighter, stat, {opponent})); return [stat, {letter:grade.letter,color:grade.color}];
+          const grade = shared.grade(stat, current(stat)); return [stat, {letter:grade.letter,color:grade.color}];
         })) };
       if (!own) return common;
       return { ...common, hp: fighter.hp, maxHp: fighter.maxHp, energy: fighter.energy, maxEnergy: go.MAX_ENERGY, evasionPercent:go.evasionRate(fighter,battle.turn),energyCharge:go.effectiveEnergyCharge(fighter,battle.turn),
-        stats: Object.fromEntries(['phy_atk','phy_def','sp_atk','sp_def','speed','regen_value'].map(stat => [stat,stat === "regen_value" ? go.battleBase(fighter).regen_value : go.statValue(fighter,stat,{opponent})])),
+        stats: Object.fromEntries(['phy_atk','phy_def','sp_atk','sp_def','speed','regen_value'].map(stat => [stat,current(stat)])),
         passive: go.battlePassive(fighter)?.name || '', stages: {...fighter.stages},
         skills: go.battleSkills(fighter).map(id => { const move=battle.skills.get(id); return {id,name:move.name,cost:go.effectiveMoveCost(fighter,move,battle.turn),power:move.power,category:move.category,attack_type:move.attack_type,elements:go.moveElements(move)}; }) };
     };

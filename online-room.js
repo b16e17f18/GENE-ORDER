@@ -13,6 +13,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
   let catalog=null,roomState=null,team=[],lead=null,localVersion=null,battleId=null,battleUI=null;
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const elements=new Map();
+  let displayedTeamId=null,browsingTeams=false,queuedTeamLock=null,rentalScreen=null,leaveToTitle=false;
   const storageKey='go-online-resume-v1';
   let resumeInfo=null,retryTimer=null,reconnectDeadline=null,mountGeneration=0,battleQueue=[],networkPaused=false,expiryTimer=null;
   try{resumeInfo=JSON.parse(sessionStorage.getItem(storageKey)||'null');}catch{}
@@ -52,26 +53,36 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
   }
   function renderSetup() {
     if(!catalog||!inRoom)return;
-    if(roomState?.format&&roomState.format!=='legacy'){
-      const html=rentalSetupMarkup(roomState,catalog,elements);
+    if(roomState?.format&&roomState.format!=='legacy'&&catalog){
+      const html=rentalSetupMarkup(roomState,catalog,elements,{teamId:displayedTeamId,browsing:browsingTeams});
+      const previousScreen=rentalScreen;rentalScreen=html.screen;displayedTeamId=html.displayedTeam;
+      $('online-setup').dataset.step=html.screen;
+      $('online-step-title').textContent=({team:'レンタルチーム選択',selection:'3体の選出',lead:'先発GENE選択',waiting:'相手の確定待ち',ready:'準備完了'})[html.screen];
       $('online-rentals').hidden=false;
       for(const [id,key] of [['online-rental-list','rentals'],['online-roster','roster'],['online-selected','selected'],['online-opponent-preview','preview']])$(id).innerHTML=html[key];
       $('online-rental-stage').textContent=html.stage;
       $('online-selection-count').textContent='選出 '+team.length+' / 3';
       $('online-format-label').textContent=roomState.format.toUpperCase()+' ／ 3対3';
-      $('online-format').value=roomState.format;controls();return;
+      $('online-format').value=roomState.format;controls();if(previousScreen!==html.screen){$('online-step-title').focus({preventScroll:true});window.scrollTo({top:0,behavior:'auto'});}return;
     }
     $('online-rentals').hidden=true;
+    rentalScreen=null;
+    $('online-step-title').textContent='対戦準備';
+    for(const id of ['online-selected','online-roster','online-ready','online-ready-status'])$(id).hidden=false;
+    for(const id of ['online-team-back','online-selection-confirm','online-rental-lock','online-selection-count'])$(id).hidden=true;
     $('online-selected').innerHTML=team.map(id=>{const c=catalog.roster.find(c=>c.character_id===id);return '<div class="selected-slot is-filled"><div class="slot-name">'+esc(c.name)+(id===lead?'（先発）':'')+'</div><div class="setup-actions"><button class="small-button" type="button" data-online-lead="'+id+'" '+(id===lead?'disabled':'')+'>先発にする</button><button class="small-button" type="button" data-online-remove="'+id+'">外す</button></div></div>';}).join('')||'<div class="selected-slot">未編成</div>';
     $('online-roster').innerHTML=catalog.roster.map(c=>{const selected=team.includes(c.character_id);return '<article class="character-card '+(selected?'is-selected':'')+'"><button type="button" class="card-select-button" data-online-pick="'+c.character_id+'" '+(!selected&&team.length>=catalog.teamSize?'disabled':'')+'><div class="card-topline"><span class="card-name">'+esc(c.name)+'</span><span class="go-card-attributes">'+attributes(c.elements,elements)+'</span></div><div class="card-image-frame"><img src="'+esc(c.imageSrc)+'" alt=""></div><div class="card-slot-meta">スロット '+c.slot+'</div></button></article>';}).join('');
     controls();
   }
-  loadLocalDataVersion().then(version=>{localVersion=version;controls();}).catch(error=>{$('online-data-status').textContent=error.message;});
+  loadLocalDataVersion().then(version=>{localVersion=version;controls();}).catch(error=>{$('online-data-status').textContent=error.message;$('online-data-status').hidden=false;});
   const automatic=connectionTarget(location);
   $('online-endpoint').value=automatic.url;
   $('online-connection').textContent=automatic.message;
   function controls() {
     const configured=!!connectionTarget(location,$('online-endpoint').value).url;
+    $('online-entry').hidden=inRoom;
+    $('online-intro').hidden=inRoom;$('online-endpoint-settings').hidden=inRoom;$('online-lobby').dataset.inRoom=String(inRoom);
+    document.querySelectorAll('[data-online-format]').forEach(b=>{b.disabled=inRoom||pending;b.setAttribute('aria-pressed',String(b.dataset.onlineFormat===$('online-format').value));});
     $('online-format').disabled=inRoom||pending;
     $('online-create').disabled = inRoom || pending || !configured;
     $('online-join').disabled = inRoom || pending || !configured;
@@ -84,16 +95,28 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
     const ready=!!roomState?.ready?.[roomState?.you],matching=localVersion&&localVersion===catalog?.dataVersion;
     $('online-ready').textContent=ready?'準備完了を取り消す':'準備完了';
     $('online-ready').disabled=pending||!inRoom||roomState?.phase!=='preparing'||!matching||(!ready&&team.length!==catalog?.teamSize);
+    $('online-data-status').hidden=!localVersion||!catalog||!!matching;
     if(localVersion)$('online-data-status').textContent=!catalog?'正式CSVを読み込みました。入室してください。':matching?'正式CSVの一致を確認しました。':'CSVのバージョンが一致しません。';
     if(roomState)$('online-ready-status').textContent='自分：'+(ready?'準備完了':'編成中')+' ／ 相手：'+(roomState.ready?.[roomState.you==='host'?'guest':'host']?'準備完了':'準備待ち');
     $('online-setup').querySelectorAll('[data-online-pick],[data-online-remove],[data-online-lead]').forEach(button=>{button.disabled=pending||!matching||roomState?.phase!=='preparing'||(button.dataset.onlinePick?!team.includes(button.dataset.onlinePick)&&team.length>=catalog?.teamSize:button.dataset.onlineLead===lead);});
-    if(roomState?.format&&roomState.format!=='legacy'){
-      const m=rentalSetupModel(roomState,catalog),blocked=pending||!matching||roomState.phase!=='preparing'||Object.keys(roomState.reconnectDeadlines??{}).length>0;
-      $('online-rental-lock').hidden=roomState.format!=='vs6'||m.own.teamLocked;
-      $('online-rental-lock').disabled=blocked||!m.rental||m.own.teamLocked;
-      $('online-selection-confirm').hidden=!!m.own.selectionLocked;
+    if(roomState?.format&&roomState.format!=='legacy'&&catalog){
+      const m=rentalSetupModel(roomState,catalog),blocked=pending||networkPaused||!socket||!matching||roomState.phase!=='preparing'||Object.keys(roomState.reconnectDeadlines??{}).length>0;
+      const display=catalog.rentalTeams.find(t=>t.id===displayedTeamId);
+      $('online-rental-lock').hidden=rentalScreen!=='team';
+      $('online-rental-lock').disabled=blocked||!display?.formats.includes(roomState.format);
+      $('online-selection-confirm').hidden=rentalScreen!=='selection';
       $('online-selection-confirm').disabled=blocked||!m.canConfirm;
       $('online-ready').disabled=blocked||(!ready&&!m.canReady);
+      $('online-ready').hidden=!['lead','ready'].includes(rentalScreen);
+      $('online-team-back').hidden=roomState.format!=='vs3'||rentalScreen!=='selection'||m.own.selectionLocked;
+      $('online-team-back').disabled=blocked;
+      $('online-rental-list').hidden=rentalScreen!=='team';
+      $('online-roster').hidden=rentalScreen!=='selection';
+      $('online-selected').hidden=rentalScreen!=='lead';
+      $('online-selection-count').hidden=rentalScreen!=='selection';
+      $('online-ready-status').hidden=!['waiting','ready'].includes(rentalScreen);
+      if(rentalScreen==='waiting')$('online-ready-status').textContent='自分：'+(roomState.format==='vs6'?'チーム':'選出')+'確定済み ／ 相手：選択中';
+      $('online-setup').querySelectorAll('[data-rental-page]').forEach(b=>{const i=catalog.rentalTeams.findIndex(t=>t.id===displayedTeamId);b.disabled=blocked||i+Number(b.dataset.rentalPage)<0||i+Number(b.dataset.rentalPage)>=catalog.rentalTeams.length;});
       $('online-setup').querySelectorAll('[data-rental-team],[data-online-pick],[data-online-remove],[data-online-lead]').forEach(b=>{
         if(b.dataset.rentalTeam){const t=catalog.rentalTeams.find(t=>t.id===b.dataset.rentalTeam);b.disabled=blocked||m.own.teamLocked||!t?.formats.includes(roomState.format);}
         else if(b.dataset.onlineLead)b.disabled=blocked||!m.canLead||b.dataset.onlineLead===lead;
@@ -107,7 +130,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
     while ($('online-notices').children.length > 12) $('online-notices').firstElementChild.remove();
   }
   function finish() { pending = false; clearTimeout(responseTimer); controls(); }
-  function resetRoom() { battleMusic.leave();clearResume();mountGeneration++;  battleUI?.dispose();battleUI=null;inRoom = false;roomState=null;team=[];lead=null;battleId=null;$('online-battle').replaceChildren();$('online-battle').hidden=true;$('online-lobby').hidden=false; $('online-code').textContent = ''; $('online-self').textContent = ''; $('online-peer').textContent = ''; }
+  function resetRoom() { battleMusic.leave();clearResume();mountGeneration++;  battleUI?.dispose();battleUI=null;inRoom = false;displayedTeamId=null;browsingTeams=false;queuedTeamLock=null;rentalScreen=null;roomState=null;team=[];lead=null;battleId=null;$('online-battle').replaceChildren();$('online-battle').hidden=true;$('online-lobby').hidden=false; $('online-code').textContent = ''; $('online-self').textContent = ''; $('online-peer').textContent = ''; }
   async function connect() {
     if (connecting) return connecting;
     const target=connectionTarget(location,$('online-endpoint').value);if(!target.url)throw Error(target.message);
@@ -123,7 +146,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
         if(socket!==ws)return;socket=null;
         if(event.reason==='Connection replaced'){clearResume();battleUI?.pause('別の接続で復帰したため、この接続を停止しました。');finish();return;}
         const wasInRoom=inRoom;
-        if(resumeInfo?.active){networkPaused=true;pending=false;clearTimeout(responseTimer);retryResume();return;}
+        if(resumeInfo?.active){networkPaused=true;pending=false;clearTimeout(responseTimer);retryResume();controls();return;}
         resetRoom();finish();$('online-connection').textContent='切断されました';if(wasInRoom)notice('接続が切れたため部屋から退出しました。');
       };
       ws.onmessage = event => {
@@ -142,9 +165,9 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
           clearTimeout(retryTimer);retryTimer=null;reconnectDeadline=null;clearTimeout(expiryTimer);expiryTimer=null;networkPaused=!!data.paused;
           void mountBattle(data).catch(error=>{$('online-error').textContent=error.message;finish();});
         }
-        if (data.type === 'error') { if(['INVALID_TOKEN','RECONNECT_EXPIRED'].includes(data.code)){clearResume();resetRoom();} const text=errors[data.code] || data.code; $('online-error').textContent=text;battleUI?.error(text);finish(); }
+        if (data.type === 'error') { queuedTeamLock=null;leaveToTitle=false; if(['INVALID_TOKEN','RECONNECT_EXPIRED'].includes(data.code)){clearResume();resetRoom();} const text=errors[data.code] || data.code; $('online-error').textContent=text;battleUI?.error(text);finish(); }
         if(data.type==='room_expired'){const result={win:'勝利',lose:'敗北',draw:'引き分け'}[data.result];resetRoom();notice('終了済みルームの保存期間が終了しました。'+(result?'対戦結果：'+result+'。':''));finish();}
-        if (data.type === 'left') { resetRoom(); notice('部屋を退出しました。'); finish(); }
+        if (data.type === 'left') { resetRoom(); notice('部屋を退出しました。'); finish();if(leaveToTitle)location.href='./index.html'; }
         if (data.type === 'room') {
           if (typeof data.code !== 'string' || !/^[A-HJ-NP-Z2-9]{4}$/.test(data.code) || !['host','guest'].includes(data.you) || typeof data.members?.host !== 'boolean' || typeof data.members?.guest !== 'boolean') return;
           const first = !inRoom; inRoom = true;roomState=data;if(data.event==='peer_reconnected'&&data.phase==='preparing'){clearTimeout(retryTimer);retryTimer=null;clearTimeout(expiryTimer);expiryTimer=null;reconnectDeadline=null;networkPaused=false;if(resumeInfo){resumeInfo.expiresAt=null;saveResume();}$('online-connection').textContent='再接続しました';}team=[...(data.ownTeam?.ids||[])];lead=data.ownTeam?.lead||null;
@@ -158,6 +181,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
           if(data.phase==='ended'){clearResume();battleUI?.stop();}
           if(data.phase==='ended'&&$('online-battle-message'))$('online-battle-message').textContent=data.reason==='reconnect_timeout'?'再接続の猶予時間が終了しました。':'相手が退出したため、この対戦は停止しました。';
           renderSetup();finish();
+          if(queuedTeamLock&&data.ownRental?.teamId===queuedTeamLock.id&&data.ownRental.revision>queuedTeamLock.revision){queuedTeamLock=null;void command('rental_lock',setupMeta());}
         }
       };
       return ws;
@@ -174,18 +198,21 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
       const ws = await connect();
       ws.send(JSON.stringify({type,requestId:'r'+(++sequence),...(type === 'join' ? {code} : {}),...extra}));
       responseTimer = setTimeout(() => { $('online-error').textContent = '応答がありません。再接続してください。'; socket?.close(); finish(); },CONNECTION_TIMING.responseTimeoutMs);
-    } catch(error) { $('online-error').textContent = error.message; finish(); }
+    } catch(error) { queuedTeamLock=null;leaveToTitle=false;$('online-error').textContent = error.message; finish(); }
   }
   $('online-endpoint').oninput=()=>{controls();if(!inRoom)$('online-connection').textContent=connectionTarget(location,$('online-endpoint').value).message;};
   $('online-copy-code').onclick=async()=>{try{await navigator.clipboard.writeText($('online-code').textContent);notice('合言葉をコピーしました。');}catch{notice('コピーできませんでした。表示された4文字を選択してコピーしてください。');}};
+  document.querySelectorAll('[data-online-format]').forEach(b=>b.onclick=()=>{$('online-format').value=b.dataset.onlineFormat;controls();});
   $('online-create').onclick = () => command('create',{format:$('online-format').value});
   $('online-join-form').onsubmit = event => { event.preventDefault(); command('join'); };
-  $('online-leave').onclick = () => command('leave');
+  $('online-leave').onclick = () => {if(confirm('部屋から退出しますか？'))command('leave');};
+  document.querySelector('#online-lobby a[href="./index.html"]').onclick=event=>{if(!inRoom)return;event.preventDefault();if(!pending&&confirm('部屋から退出してタイトルへ戻りますか？')){leaveToTitle=true;command('leave');}};
   const setupMeta=()=>({dataVersion:localVersion,setupRevision:roomState?.ownRental?.revision});
-  $('online-rental-lock').onclick=()=>command('rental_lock',setupMeta());
+  $('online-rental-lock').onclick=()=>{if(pending)return;browsingTeams=false;if(roomState.format==='vs6'&&roomState.ownRental.teamId===displayedTeamId)return command('rental_lock',setupMeta());if(roomState.format==='vs6')queuedTeamLock={id:displayedTeamId,revision:roomState.ownRental.revision};command('rental_team',{teamId:displayedTeamId,...setupMeta()});};
+  $('online-team-back').onclick=()=>{browsingTeams=true;renderSetup();};
   $('online-selection-confirm').onclick=()=>command('rental_confirm',setupMeta());
   $('online-ready').onclick=()=>{if(!roomState.ready[roomState.you])battleMusic.prime();command('ready',{ready:!roomState.ready[roomState.you],dataVersion:localVersion,...(roomState.format!=='legacy'?{setupRevision:roomState.ownRental.revision}:{})});};
-  $('online-setup').onclick=event=>{const button=event.target.closest('button');if(!button||button.disabled||pending)return;if(button.dataset.rentalInspect){const c=catalog.rentalTeams.flatMap(t=>t.members).find(c=>c?.individual_id===button.dataset.rentalInspect);if(c){$('online-rental-details').innerHTML=rentalInspectMarkup(c,elements);$('online-rental-details').showModal();}return;}
+  $('online-setup').onclick=event=>{const button=event.target.closest('button');if(!button||button.disabled||pending)return;if(button.dataset.rentalPage){const i=catalog.rentalTeams.findIndex(t=>t.id===displayedTeamId);displayedTeamId=catalog.rentalTeams[i+Number(button.dataset.rentalPage)]?.id??displayedTeamId;renderSetup();return;}if(button.dataset.rentalInspect){const c=catalog.rentalTeams.flatMap(t=>t.members).find(c=>c?.individual_id===button.dataset.rentalInspect);if(c){$('online-rental-details').innerHTML=rentalInspectMarkup(c,elements);$('online-rental-details').showModal();}return;}
     if(button.dataset.rentalTeam)return command('rental_team',{teamId:button.dataset.rentalTeam,...setupMeta()});
     const pick=button.dataset.onlinePick,remove=button.dataset.onlineRemove,chosenLead=button.dataset.onlineLead;let next=[...team];if(pick)next=next.includes(pick)?next.filter(id=>id!==pick):[...next,pick];if(remove)next=next.filter(id=>id!==remove);const nextLead=chosenLead||(next.includes(lead)?lead:next[0]||null);if(roomState.format!=='legacy'){if(chosenLead)command('rental_lead',{lead:chosenLead,...setupMeta()});else if(pick||remove)command('rental_selection',{ids:next,...setupMeta()});return;}if(pick||remove||chosenLead)command('team',{team:next,lead:nextLead,dataVersion:localVersion});};
   $('online-rental-details').onclick=event=>{if(event.target.closest('[data-rental-detail-close]'))$('online-rental-details').close();};

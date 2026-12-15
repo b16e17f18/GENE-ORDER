@@ -393,3 +393,5 @@ body:has([data-go-theme="sf"][data-go-layout="legacy"]:not(.is-hidden):not([hidd
   background: var(--go-color-disabled);
   border-color: var(--go-color-disabled-border);
 }
+
+[data-go-theme="sf"] { --go-stat-increase:#BDEFFF; --go-stat-decrease:#63258C; }

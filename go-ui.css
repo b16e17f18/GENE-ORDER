@@ -463,3 +463,11 @@
 #go-app .go-resistance-list { display: flex; flex-wrap: wrap; gap: 8px; }
 #go-app .go-resistance-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--go-color-border); background: var(--go-color-panel); }
 #go-app .go-resistance-empty { color: var(--go-color-text-muted); }
+
+/* Comparison bars share the encyclopedia scale and ability-specific fill colors. */
+#go-app .go-battle-stat .go-stat-comparison { grid-column:1/-1; grid-row:2; width:100%; min-width:0; height:14px; }
+#go-app .go-stat-comparison .detail-stat-fill { min-width:0; }
+#go-app .detail-stat-bonus-fill { background:var(--go-stat-increase,#BDEFFF); }
+#go-app .detail-stat-penalty-fill { background:var(--go-stat-decrease,#63258C); }
+#go-app .battle-inspect-stats .go-battle-stat { grid-template-columns:5em 6em var(--go-stat-grade-width) minmax(3ch,1fr); width:100%; max-width:100%; }
+#go-app .battle-inspect-stats .go-stat-hidden { grid-template-columns:5em 6em var(--go-stat-grade-width); }

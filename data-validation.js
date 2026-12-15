@@ -794,3 +794,21 @@ function goStatRank(stat, currentValue) {
   const score = currentValue - GO_STAT_RANK_OFFSETS[stat];
   return GO_STAT_RANKS.find(({ max }) => score <= max);
 }
+
+// Presentation geometry only. Values are supplied by the existing training/battle engine.
+const geneOrderStatBars = globalThis.geneOrderStatBars = (() => {
+  const percent = (stat, value) => Math.round(Math.max(0, Math.min(1, (Number(value) - (GO_STAT_RANK_OFFSETS[stat] ?? 0)) / (stat === 'regen_value' ? 50 : 200))) * 100) || 0;
+  function segments(stat, base, current) {
+    const b=percent(stat,base), c=percent(stat,current);
+    return {base:Math.min(b,c),bonus:Math.max(0,c-b),penalty:Math.max(0,b-c),current:c};
+  }
+  function markup(bar) {
+    if (!bar || !['base','bonus','penalty','current'].every(k=>Number.isInteger(bar[k])&&bar[k]>=0&&bar[k]<=100) || bar.base+bar.bonus>100 || bar.current+bar.penalty>100) return '';
+    return '<div class="detail-stat-track go-stat-comparison" aria-hidden="true" style="--base-bar-width:'+bar.base+'%;--bonus-bar-width:'+bar.bonus+'%;--penalty-bar-left:'+bar.current+'%;--penalty-bar-width:'+bar.penalty+'%"><span class="detail-stat-fill"></span>'+(bar.bonus?'<span class="detail-stat-bonus-fill"></span>':'')+(bar.penalty?'<span class="detail-stat-penalty-fill"></span>':'')+'</div>';
+  }
+  function baseProfile(fighter, original, forms=[]) {
+    if(fighter.transform){const copied=forms.find(form=>form.character_id===fighter.transform.targetId&&form.image_id===fighter.transform.appearance?.image);return original?{...original,...copied?.overrides}:fighter.transform.base;}
+    return {...(original??fighter.base),...fighter.form?.definition?.overrides};
+  }
+  return Object.freeze({percent,segments,markup,baseProfile});
+})();
