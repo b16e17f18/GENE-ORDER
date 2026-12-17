@@ -1,4 +1,4 @@
-individual_id,character_id,skill1,skill2,skill3,skill4,hp,pa,pd,sa,sd,sp,order_id,equipment_id
+individual_id,character_id,skill1,skill2,skill3,skill4,hp,pa,pd,sa,sd,sp,assist_id,equipment_id
 個体ID,キャラクターID,技1のID,技2のID,技3のID,技4のID,HP強化ポイント,PA強化ポイント,PD強化ポイント,SA強化ポイント,SD強化ポイント,SP強化ポイント,遺伝子補助ID,装備ID
 A2,character_013,skill_015,skill_038,skill_022,skill_039,32,1,0,0,0,32,order_018,
 A1,character_008,skill_013,skill_015,skill_028,skill_056,0,32,0,1,0,32,order_018,

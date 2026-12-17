@@ -249,6 +249,7 @@ const geneOrderUI = (() => {
         </header>
         <nav class="go-start-menu" aria-label="メインメニュー">
           <div class="go-start-primary-menu">
+            <button class="go-theme-button go-start-button go-start-primary" data-go-page="story" type="button"><span>ストーリーモード</span></button>
             <button class="go-theme-button go-start-button go-start-primary" id="battleModeButton" type="button"><span>バトルモード</span></button>
             <button class="go-theme-button go-start-button go-start-primary" type="button" data-go-random-battle><span>ランダムバトル（3対3）</span></button>
             <a class="go-theme-button go-start-button go-start-primary" id="onlineRoomButton" href="./online.html"><span>通信対戦</span></a>
@@ -315,7 +316,8 @@ const geneOrderUI = (() => {
     }
     skillDialog.setAttribute("aria-label", "技の詳細");
     skillDialog.innerHTML = '<div class="detail-header"><strong>技の詳細</strong><form method="dialog"><button class="small-button" autofocus>閉じる</button></form></div><div class="go-skill-dialog-content"></div>';
-    shell.append(title, setup, arena, dex, chartDialog, skillDialog);
+    const story = geneOrderStory.create();
+    shell.append(title, story.view, setup, arena, dex, chartDialog, skillDialog);
     root.append(shell);
     const $ = (id) => shell.querySelector("#" + id);
     const debugBack = document.createElement("button");
@@ -393,7 +395,7 @@ const geneOrderUI = (() => {
     function setPage(next) {
       debug.hidden = next !== "debug";
       shell.classList.toggle("is-hidden", next === "debug");
-      for (const [name, view] of [["title", title], ["setup", setup], ["battle", arena]]) view.classList.toggle("is-hidden", name !== next);
+      for (const [name, view] of [["title", title], ["story", story.view], ["setup", setup], ["battle", arena]]) view.classList.toggle("is-hidden", name !== next);
     }
 
     function showPage(next) {
@@ -411,6 +413,7 @@ const geneOrderUI = (() => {
       stopBgm();
       $("battleAnimationLayer").replaceChildren();
       setPage(next);
+      if (next === "story") story.start();
       if (next === "setup") renderSetup();
     }
 

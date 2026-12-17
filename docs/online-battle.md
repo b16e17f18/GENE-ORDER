@@ -721,8 +721,8 @@ Edgeの390×844タッチ／844×390、ChromeのPC幅で回避の確認表示が2
 
 ### データと計算の流用
 
-- server/rental-teams.mjsが既存CSVの日本語2行目を区別して読み込む。character・skill等は従来の正規化を使用し、individual・team・gene_order・learnsetを追加で参照する。CSV構造は変更しない。
-- pointAllocation・orderPair・learnedSkills・calculateStatsは既存training-data.jsを共有する。各能力は基礎能力＋遺伝子操作ポイント、HP以外は遺伝子補助の倍率を適用して切り捨てる既存計算をそのまま使用する。
+- server/rental-teams.mjsが既存CSVの日本語2行目を区別して読み込む。character・skill等は従来の正規化を使用し、individual・team・gene_assist・learnsetを追加で参照する。individual.assist_id で gene_assist.assist_id を参照し、表示名は assistName として送信する。
+- pointAllocation・assistPair・learnedSkills・calculateStatsは既存training-data.jsを共有する。各能力は基礎能力＋ジーンオーダーポイント、HP以外は遺伝子補助の倍率を適用して切り捨てる既存計算をそのまま使用する。
 - 同ファイルのbattleProfileで個体別技と育成能力を戦闘用に合成する。能力フォルムはフォームの基礎能力に同じポイント・補助を一度だけ適用した値を用意し、既存form_changeの上書き時に参照する。通常時の育成能力を再度加算しない。最大HP差分・属性・技上書き・状態異常・ランク・EN等は既存フォルム処理に従う。
 - 装備CSVや個体の装備欄を戦闘効果へ反映しない。元のマスター・育成データを書き換えない。
 - 技・回避・交代・補充・勝敗、公開情報フィルター、演出・通信復元は既存エンジン／アダプター／BattleFlowを共通利用する。新しいダメージ計算や3対3専用エンジンは作らない。
@@ -734,7 +734,7 @@ Edgeの390×844タッチ／844×390、ChromeのPC幅で回避の確認表示が2
 - 準備パケットは本人のownTeam／ownRentalと、公開条件成立後のopponentPreviewだけを送信する。対戦相手のteamId・individual_id・先発・非公開選出・実数能力・設定技は準備パケットに含めない。レンタルの全候補は双方が選択可能な公開マスタであり、どの候補を相手が選んだかという状態とは区別する。
 - 戦闘開始後は従来の投影を使用し、場の公開情報のみ相手に送る。控えの選出ID・HP／EN実数・能力実数・秘密シード・育成計算用の内部値を追加送信しない。
 - 再接続は既存256bitトークン・60秒猶予を準備中にも拡張する。席・チーム・選出・先発・確定状態・本人のrevisionを保持する。切断席は合言葉だけでは奪えず、復帰後は旧接続を拒否する。切断中は準備操作を止め、復帰時に本人用状態を再送する。退出時は新しい確定状態も初期化する。
-- CSVバージョンは従来12ファイルにindividual・team・gene_order・learnsetを加えた16ファイルの実バイトを共通順序でSHA-256化する。サーバーは起動時点のスナップショットを使用する。クライアントとサーバーを同じ版へ更新し、CSV更新時はサーバーを再起動する。
+- CSVバージョンは従来12ファイルにindividual・team・gene_assist・learnsetを加えた16ファイルの実バイトを共通順序でSHA-256化する。サーバーは起動時点のスナップショットを使用する。クライアントとサーバーを同じ版へ更新し、CSV更新時はサーバーを再起動する。
 
 ### CSV検証結果
 
@@ -745,7 +745,7 @@ Edgeの390×844タッチ／844×390、ChromeのPC幅で回避の確認表示が2
 
 上記の直接原因2件とチームへの影響2件をrentalDiagnosticsとして取得できる。現在のteam_B・team_CはVS3・VS6双方で利用できる。24個体・4チーム・21補助・180習得技を確認し、その他の存在しない個体／キャラクター／技／補助IDや配分違反は今回のレンタル検証では検出していない。
 
-individual・team・gene_order・learnset・character・formは開始時のバイトと一致する。作業中にユーザーが変更したskill.csv・power_rule.csvを保持し、こちらから正式CSVや素材を変更していない。
+当時の individual・team・gene_order（現 gene_assist）・learnset・character・formは開始時のバイトと一致する。作業中にユーザーが変更したskill.csv・power_rule.csvを保持し、こちらから正式CSVや素材を変更していない。
 
 ### 検証
 

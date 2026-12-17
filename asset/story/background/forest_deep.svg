@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#74b6ba"/><stop offset="1" stop-color="#ffedac"/>
+    </linearGradient>
+    <g id="tree">
+      <path d="M-28 0L-10 -342H14L32 0Z" fill="#433e37"/>
+      <path d="M0 -600L-106 -344H-68L-151 -180H-85L-180 -86H180L85 -180H151L68 -344H106Z" fill="currentColor"/>
+    </g>
+    <g id="bush">
+      <ellipse rx="105" ry="84"/><circle cx="-76" cy="14" r="56"/><circle cx="67" cy="9" r="73"/>
+    </g>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <circle cx="880" cy="205" r="93" fill="#fff4c8"/>
+  <path fill="#75a89c" d="M0 430L560 186L860 380L1200 207L1600 322V675H0Z"/>
+  <path fill="#49847a" d="M0 300L790 505L1370 269L1600 344V706H0Z"/>
+  <g color="#26655f">
+    <use href="#tree" x="380" y="640"/><use href="#tree" x="562" y="751"/>
+    <use href="#tree" x="1110" y="694"/><use href="#tree" x="1340" y="586"/>
+  </g>
+  <path fill="#53875b" d="M0 535Q750 609 1600 515V900H0Z"/>
+  <path fill="#66b7ba" d="M820 553Q439 637 702 714T440 900H1060Q1198 802 916 717T912 553Z"/>
+  <g color="#164943" transform="scale(1.6)">
+    <use href="#tree" x="79" y="450"/><use href="#tree" x="950" y="433"/>
+  </g>
+  <g fill="#1b5243">
+    <use href="#bush" x="88" y="730"/><use href="#bush" x="312" y="766"/>
+    <use href="#bush" x="492" y="848"/><use href="#bush" x="1490" y="783"/>
+  </g>
+  <g fill="#13504b">
+    <path d="M218 0H390L324 585L427 696H147L261 570ZM1210 0H1394L1351 568L1450 714H1150L1265 524Z"/>
+    <ellipse cx="600" cy="0" rx="571" ry="151"/><ellipse cx="1262" cy="55" rx="340" ry="201"/>
+  </g>
+  <path stroke="#baf8e3" stroke-width="7" d="M724 661H855M790 770H949M616 860H872"/>
+  <g fill="#365761"><ellipse cx="1040" cy="733" rx="120" ry="57"/><ellipse cx="1207" cy="801" rx="97" ry="45"/></g>
+  <path fill="#103933" d="M0 810L89 755L100 838L174 791L211 858L491 900H0ZM1600 753L1475 854L1411 803L1370 868L1103 900H1600Z"/>
+</svg>

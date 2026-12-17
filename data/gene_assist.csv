@@ -1,4 +1,4 @@
-order_id,name,pa,pd,sa,sd,sp
+assist_id,name,pa,pd,sa,sd,sp
 遺伝子補助ID,遺伝子補助名,物理攻撃倍率,物理防御倍率,特殊攻撃倍率,特殊防御倍率,素早さ倍率
 order_000,調和,1,1,1,1,1
 order_001,狂戦,1.1,0.9,1,1,1

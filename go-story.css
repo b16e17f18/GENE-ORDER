@@ -1,0 +1,75 @@
+#go-app > .app-shell:has(> .go-story:not(.is-hidden)) {
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+}
+#go-app .go-story {
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--go-color-background);
+  color: var(--go-color-text);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.go-story :is(header, footer) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px clamp(6px, 2vw, 32px);
+  background: var(--go-color-ambient-primary);
+}
+.go-story h1 {
+  margin: 0;
+  text-align: center;
+  font-size: clamp(.88rem, 2vw, 1.3rem);
+  outline: none;
+}
+#go-app .go-story .go-theme-button {
+  flex: none;
+  padding: 6px 12px;
+  min-height: 44px;
+  font-size: .88rem;
+}
+.go-story footer { flex-wrap: wrap; font-size: clamp(.82rem, 1.6vw, 1rem); }
+.go-story p { margin: 0; overflow-wrap: anywhere; }
+.go-story label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  color: var(--go-color-text-muted);
+  cursor: pointer;
+}
+.go-story input { width: 18px; height: 18px; accent-color: var(--go-color-accent); }
+.go-story-viewport {
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+.go-story-stage {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--scene-ratio, 1.777778));
+}
+.go-story-stage img { display: block; width: 100%; height: auto; }
+#go-app .go-story-hotspot {
+  all: unset;
+  position: absolute;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#go-app .go-story .show-areas .go-story-hotspot,
+#go-app .go-story-hotspot:focus-visible {
+  outline: 2px dashed #ffed93;
+  outline-offset: -2px;
+  background: rgb(255 199 42 / 25%);
+}
+
+@media (orientation: portrait) {
+  #go-app .go-story {
+    align-content: center;
+    grid-template-rows: auto minmax(0, 56.25vw) auto;
+    background: radial-gradient(ellipse at center, var(--go-color-ambient-primary), transparent 80%), var(--go-color-background);
+  }
+}

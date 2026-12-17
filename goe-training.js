@@ -1,8 +1,8 @@
 const goeTraining = (() => {
   const rules = geneOrderTraining;
-  const labels = { gene_order: '遺伝子補助', learnset: '習得技', equipment: '装備品', individual: '個体', team: 'チーム' };
+  const labels = { gene_assist: '遺伝子補助', learnset: '習得技', equipment: '装備品', individual: '個体', team: 'チーム' };
   const descriptions = {
-    gene_order: ['遺伝子補助ID', '遺伝子補助名', '物理攻撃倍率', '物理防御倍率', '特殊攻撃倍率', '特殊防御倍率', '素早さ倍率'],
+    gene_assist: ['遺伝子補助ID', '遺伝子補助名', '物理攻撃倍率', '物理防御倍率', '特殊攻撃倍率', '特殊防御倍率', '素早さ倍率'],
     learnset: ['キャラクターID', 'キャラクター名（確認用）', '習得段階', '技ID'],
     equipment: ['装備ID', '装備品名', '装備可能種族', '効果説明', '発動タイミング', '効果タイプ', '効果量', '発動条件', '発動後に消滅するか', '装備品画像ID'],
     individual: ['個体ID', 'キャラクターID', ...rules.skillSlots.map((_, i) => '技' + (i + 1) + 'のID'), ...rules.stats.map(stat => stat.toUpperCase() + '強化ポイント'), '遺伝子補助ID', '装備ID'],
@@ -60,9 +60,9 @@ const goeTraining = (() => {
       if (seen.has(id)) add(idField, 'ID重複');
       seen.add(id);
       switch (types) {
-        case 'gene_order': {
+        case 'gene_assist': {
           if (!row.name?.trim()) add('name', '名称を入力してください');
-          const pair = rules.orderPair(row);
+          const pair = rules.assistPair(row);
           if (!pair) add('pa–sp', '異なる能力に1.1と0.9を一つずつ設定するか、全て1.0にしてください');
           else {
             const pairKey = pair.up + '/' + pair.down;
@@ -78,9 +78,9 @@ const goeTraining = (() => {
           break;
         case 'individual': {
           reference(add, 'character_id', 'character', row.character_id, true);
-          reference(add, 'order_id', 'gene_order', row.order_id);
-          if (find('gene_order', row.order_id) && !rules.orderPair(find('gene_order', row.order_id))) {
-            add('order_id', '参照先の補正倍率が不正です');
+          reference(add, 'assist_id', 'gene_assist', row.assist_id);
+          if (find('gene_assist', row.assist_id) && !rules.assistPair(find('gene_assist', row.assist_id))) {
+            add('assist_id', '参照先の補正倍率が不正です');
           }
           const equipmentIssue = equipmentError(row);
           if (equipmentIssue) add('equipment_id', equipmentIssue);
@@ -125,10 +125,10 @@ const goeTraining = (() => {
       for (const individual of db.individual.rows) {
         if (individual.equipment_id === row.equipment_id) matched.push('個体 ' + individual.individual_id);
       }
-    } else if (key === 'gene_order' || key === 'learnset' || key === 'character' || key === 'skill') {
+    } else if (key === 'gene_assist' || key === 'learnset' || key === 'character' || key === 'skill') {
       for (const individual of db.individual.rows) {
         const skillUsed = rules.skillSlots.some(slot => individual[slot] === row.skill_id);
-        if ((key === 'gene_order' && individual.order_id === row.order_id)
+        if ((key === 'gene_assist' && individual.assist_id === row.assist_id)
           || (key === 'character' && individual.character_id === row.character_id)
           || (key === 'skill' && skillUsed)
           || (key === 'learnset' && individual.character_id === row.character_id && skillUsed)) {
@@ -153,12 +153,12 @@ const goeTraining = (() => {
   }
 
   function defaults(key) {
-    if (key === 'gene_order') return rules.orderMultipliers('', '');
+    if (key === 'gene_assist') return rules.assistMultipliers('', '');
     if (key === 'learnset') return { character_id: characterFilter, phase: '1', character_name: find('character', characterFilter)?.name ?? '' };
     if (key === 'equipment') return { consumable: 'FALSE' };
     if (key === 'individual') {
       return { ...Object.fromEntries(rules.stats.map(stat => [stat, '0'])),
-        order_id: db.gene_order.rows.find(row => rules.orderPair(row)?.up === '')?.order_id ?? '' };
+        assist_id: db.gene_assist.rows.find(row => rules.assistPair(row)?.up === '')?.assist_id ?? '' };
     }
     return {};
   }
@@ -177,17 +177,17 @@ const goeTraining = (() => {
   function stageRows(key, data, row, index) {
     const rows = data.rows.slice();
     let swapped = null;
-    if (key === 'gene_order' && index >= 0) {
-      const oldPair = rules.orderPair(rows[index]);
-      const newPair = rules.orderPair(row);
+    if (key === 'gene_assist' && index >= 0) {
+      const oldPair = rules.assistPair(rows[index]);
+      const newPair = rules.assistPair(row);
       if (oldPair && newPair && (oldPair.up !== newPair.up || oldPair.down !== newPair.down)) {
         const otherIndex = rows.findIndex((other, i) => {
-          const pair = rules.orderPair(other);
+          const pair = rules.assistPair(other);
           return i !== index && pair?.up === newPair.up && pair.down === newPair.down;
         });
         if (otherIndex >= 0) {
           swapped = rows[otherIndex];
-          rows[otherIndex] = { ...swapped, ...rules.orderMultipliers(oldPair.up, oldPair.down) };
+          rows[otherIndex] = { ...swapped, ...rules.assistMultipliers(oldPair.up, oldPair.down) };
         }
       }
     }
@@ -379,14 +379,14 @@ const goeTraining = (() => {
     equipmentImage(preview, draft.image_id, draft.name);
   }
 
-  function renderOrder(grid) {
-    const id = input(grid, '遺伝子補助ID', 'order_id');
+  function renderAssist(grid) {
+    const id = input(grid, '遺伝子補助ID', 'assist_id');
     id.readOnly = selected >= 0;
     input(grid, '名称', 'name');
     const choices = rules.boostedStats.map(stat => [stat, stat.toUpperCase()]);
-    let { up, down } = rules.orderPair(draft) ?? { up: '', down: '' };
+    let { up, down } = rules.assistPair(draft) ?? { up: '', down: '' };
     const set = (edit = true) => {
-      const multipliers = rules.orderMultipliers(up, down);
+      const multipliers = rules.assistMultipliers(up, down);
       if (edit) Object.assign(draft, multipliers ?? Object.fromEntries(rules.boostedStats.map(stat => [stat, ''])));
       status.textContent = multipliers ? rules.boostedStats.map(stat => stat.toUpperCase() + ' ×' + Number(multipliers[stat]).toFixed(1)).join(' / ')
         : '異なる能力を両方選ぶか、両方を「なし」にしてください。';
@@ -398,7 +398,7 @@ const goeTraining = (() => {
       up = down = upControl.value = downControl.value = '';
       set();
     });
-    if (rules.orderPair(draft)) set(false);
+    if (rules.assistPair(draft)) set(false);
     else status.textContent = 'CSVの補正倍率が不正です。強化能力と低下能力を選び直してください。';
   }
 
@@ -454,7 +454,7 @@ const goeTraining = (() => {
 
   function statTable(container, row, compare) {
     const character = find('character', row.character_id);
-    const trained = rules.calculateStats(character, row, find('gene_order', row.order_id));
+    const trained = rules.calculateStats(character, row, find('gene_assist', row.assist_id));
     if (!trained) return;
     const table = el('table');
     const header = el('tr');
@@ -490,8 +490,8 @@ const goeTraining = (() => {
     for (const [i, slot] of rules.skillSlots.entries()) {
       select(grid, '技 ' + (i + 1), moves, draft[slot], value => { draft[slot] = value; }, '未設定');
     }
-    select(grid, '遺伝子補助', db.gene_order.rows.map(row => [row.order_id, row.name + ' · ' + row.order_id]),
-      draft.order_id, value => { draft.order_id = value; refresh(); });
+    select(grid, '遺伝子補助', db.gene_assist.rows.map(row => [row.assist_id, row.name + ' · ' + row.assist_id]),
+      draft.assist_id, value => { draft.assist_id = value; refresh(); });
     const speciesId = characterSpecies(draft.character_id);
     const equipmentOptions = db.equipment.rows.filter(row => geneOrderEquipment.canEquip(row, speciesId))
       .map(row => [row.equipment_id, row.name + ' · ' + row.equipment_id]);
@@ -512,6 +512,7 @@ const goeTraining = (() => {
       equipmentDetails(equipmentSummary, draft.equipment_id);
     }
     refreshEquipment();
+    grid.append(el('strong', 'ジーンオーダー（能力強化ポイント配分）'));
     const points = box(grid, 'wide fields training-points');
     const controls = new Map();
     for (const stat of rules.stats) {
@@ -561,8 +562,8 @@ const goeTraining = (() => {
       container.append(image);
     }
     container.append(el('strong', character?.name || individual.character_id));
-    const order = find('gene_order', individual.order_id);
-    container.append(el('p', '遺伝子補助 · ' + (order?.name || individual.order_id)));
+    const assist = find('gene_assist', individual.assist_id);
+    container.append(el('p', '遺伝子補助 · ' + (assist?.name || individual.assist_id)));
     equipmentDetails(box(container, 'equipment-details'), individual.equipment_id);
     statTable(container, individual, false);
     const list = el('ul');
@@ -603,7 +604,7 @@ const goeTraining = (() => {
     }
   }
 
-  const renderers = { gene_order: renderOrder, learnset: renderLearnset, equipment: renderEquipment, individual: renderIndividual, team: renderTeam };
+  const renderers = { gene_assist: renderAssist, learnset: renderLearnset, equipment: renderEquipment, individual: renderIndividual, team: renderTeam };
   function render(key) {
     $('stats').textContent = '';
     renderers[key](box($('form'), 'fields training-fields'));

@@ -1,0 +1,32 @@
+{
+  "start": "special_office",
+  "scenes": [
+    {
+      "id": "special_office",
+      "name": "特命調査室",
+      "background": "./asset/story/background/special_office.svg",
+      "hint": "右の扉から森林管理区画へ出発する",
+      "hotspots": [
+        { "id": "door", "label": "森林管理区画へ", "x": 0.72, "y": 0.16, "width": 0.2, "height": 0.62, "to": "forest_entrance" }
+      ]
+    },
+    {
+      "id": "forest_entrance",
+      "name": "森林管理区画・入口",
+      "background": "./asset/story/background/forest_entrance.svg",
+      "hint": "右手の黄色い花が咲く藪を調べる",
+      "back": "special_office",
+      "hotspots": [
+        { "id": "bush", "label": "藪を抜けて奥地へ", "x": 0.62, "y": 0.51, "width": 0.32, "height": 0.36, "to": "forest_deep" }
+      ]
+    },
+    {
+      "id": "forest_deep",
+      "name": "森林管理区画・奥地",
+      "background": "./asset/story/background/forest_deep.svg",
+      "hint": "奥地に到着。「戻る」で入口へ",
+      "back": "forest_entrance",
+      "hotspots": []
+    }
+  ]
+}

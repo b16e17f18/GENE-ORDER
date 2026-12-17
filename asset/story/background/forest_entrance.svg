@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#a2dce3"/><stop offset="1" stop-color="#ffedac"/>
+    </linearGradient>
+    <g id="tree">
+      <path d="M-28 0L-10 -342H14L32 0Z" fill="#433e37"/>
+      <path d="M0 -600L-106 -344H-68L-151 -180H-85L-180 -86H180L85 -180H151L68 -344H106Z" fill="currentColor"/>
+    </g>
+    <g id="bush">
+      <ellipse rx="105" ry="84"/><circle cx="-76" cy="14" r="56"/><circle cx="67" cy="9" r="73"/>
+    </g>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <circle cx="880" cy="205" r="93" fill="#fff4c8"/>
+  <path fill="#75a89c" d="M0 430L560 186L860 380L1200 207L1600 322V675H0Z"/>
+  <path fill="#49847a" d="M0 300L790 505L1370 269L1600 344V706H0Z"/>
+  <g color="#26655f">
+    <use href="#tree" x="380" y="640"/><use href="#tree" x="562" y="751"/>
+    <use href="#tree" x="1110" y="694"/><use href="#tree" x="1340" y="586"/>
+  </g>
+  <path fill="#53875b" d="M0 535Q750 609 1600 515V900H0Z"/>
+  <path fill="#d4bf8a" d="M820 553Q439 637 702 714T440 900H1060Q1198 802 916 717T912 553Z"/>
+  <g color="#164943" transform="scale(1.6)">
+    <use href="#tree" x="79" y="450"/><use href="#tree" x="950" y="433"/>
+  </g>
+  <g fill="#1b5243">
+    <use href="#bush" x="88" y="730"/><use href="#bush" x="312" y="766"/>
+    <use href="#bush" x="492" y="848"/><use href="#bush" x="1490" y="783"/>
+  </g>
+  <path stroke="#493d32" stroke-width="38" d="M372 410V725"/>
+  <path fill="#28404a" stroke="#b1c5ab" stroke-width="8" d="M202 411H511L580 474L511 537H202Z"/>
+  <path fill="none" stroke="#ffdf77" stroke-width="17" d="M296 474H458L418 434M458 474L418 514"/>
+  <g fill="#295436">
+    <use href="#bush" x="1130" y="679"/><use href="#bush" x="1261" y="604"/><use href="#bush" x="1363" y="701"/>
+  </g>
+  <g fill="#679537">
+    <use href="#bush" x="1254" y="545"/><use href="#bush" x="1129" y="625"/><use href="#bush" x="1360" y="614"/>
+  </g>
+  <g fill="#ffdf5f">
+    <circle cx="1197" cy="545" r="20"/><circle cx="1288" cy="511" r="17"/>
+    <circle cx="1117" cy="619" r="19"/><circle cx="1250" cy="639" r="18"/><circle cx="1384" cy="590" r="22"/>
+  </g>
+  <path fill="#103933" d="M0 810L89 755L100 838L174 791L211 858L491 900H0ZM1600 753L1475 854L1411 803L1370 868L1103 900H1600Z"/>
+</svg>

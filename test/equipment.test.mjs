@@ -14,7 +14,7 @@ function fixture() {
   }
   vm.runInContext(editor, context);
   const run = code => vm.runInContext(code, context);
-  context.files = Object.fromEntries(['equipment', 'individual', 'species', 'element', 'character', 'skill', 'gene_order', 'learnset', 'team']
+  context.files = Object.fromEntries(['equipment', 'individual', 'species', 'element', 'character', 'skill', 'gene_assist', 'learnset', 'team']
     .map(key => [key, read('data/' + key + '.csv')]));
   run("for (const [key, raw] of Object.entries(files)) db[key]={...parse(raw,key),source:key+'.csv'}");
   run('openRow = index => { selected=index; draft={...db[tab].rows[index]}; }');

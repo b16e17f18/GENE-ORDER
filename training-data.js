@@ -15,9 +15,19 @@ const geneOrderTraining = (() => {
     return Number.isSafeInteger(number) && number >= min && number <= max ? number : null;
   }
 
-  function orderPair(order) {
-    if (!order) return null;
-    const values = boostedStats.map(stat => tenths.get(String(order[stat])));
+  // Import only. IDs are opaque, including historical order_### values.
+  function normalizeAssistHeader(key, headers) {
+    if (!headers || !['gene_assist', 'individual'].includes(key)) return false;
+    const index = headers.indexOf('order_id');
+    if (index < 0) return false;
+    if (headers.includes('assist_id')) throw Error('遺伝子補助IDの列が重複しています');
+    headers[index] = 'assist_id';
+    return true;
+  }
+
+  function assistPair(assist) {
+    if (!assist) return null;
+    const values = boostedStats.map(stat => tenths.get(String(assist[stat])));
     if (values.some(value => value === undefined)) return null;
     const up = values.flatMap((value, i) => value === 11 ? [boostedStats[i]] : []);
     const down = values.flatMap((value, i) => value === 9 ? [boostedStats[i]] : []);
@@ -26,12 +36,13 @@ const geneOrderTraining = (() => {
     return null;
   }
 
-  function orderMultipliers(up, down) {
+  function assistMultipliers(up, down) {
     const neutral = up === '' && down === '';
     if (!neutral && (!boostedStats.includes(up) || !boostedStats.includes(down) || up === down)) return null;
     return Object.fromEntries(boostedStats.map(stat => [stat, stat === up ? '1.1' : stat === down ? '0.9' : '1']));
   }
 
+  // Gene Order: additive points before the Gene Assist multiplier.
   function pointAllocation(row) {
     const points = stats.map(stat => integer(row[stat], 0, pointLimit));
     const total = points.every(point => point !== null) ? points.reduce((sum, point) => sum + point, 0) : null;
@@ -39,8 +50,8 @@ const geneOrderTraining = (() => {
   }
 
   // The result uses the existing character stat keys and can be passed to GO's rank function.
-  function calculateStats(character, individual, order) {
-    if (!character || !orderPair(order)) return null;
+  function calculateStats(character, individual, assist) {
+    if (!character || !assistPair(assist)) return null;
     const { points, valid } = pointAllocation(individual);
     if (!valid) return null;
     const values = stats.map(stat => integer(character[statFields[stat]], 0));
@@ -48,19 +59,19 @@ const geneOrderTraining = (() => {
     const result = {};
     for (const [i, stat] of stats.entries()) {
       const base = BigInt(values[i]) + BigInt(points[i]);
-      const trained = stat === 'hp' ? base : base * BigInt(tenths.get(String(order[stat]))) / 10n;
+      const trained = stat === 'hp' ? base : base * BigInt(tenths.get(String(assist[stat]))) / 10n;
       if (trained > BigInt(Number.MAX_SAFE_INTEGER)) return null;
       result[statFields[stat]] = Number(trained);
     }
     return result;
   }
 
-  function battleProfile(character, individual, order, forms = []) {
-    const calculated = calculateStats(character, individual, order);
+  function battleProfile(character, individual, assist, forms = []) {
+    const calculated = calculateStats(character, individual, assist);
     if (!calculated) return null;
     const formStatOverrides = {};
     for (const form of forms) if (form.character_id === character.character_id && form.trigger_type === 'passive') {
-      const values = calculateStats({ ...character, ...form.overrides }, individual, order);
+      const values = calculateStats({ ...character, ...form.overrides }, individual, assist);
       if (!values) return null;
       formStatOverrides[form.form_id] = values;
     }
@@ -77,7 +88,7 @@ const geneOrderTraining = (() => {
 
   return Object.freeze({
     statFields, stats, boostedStats, skillSlots, teamSlots, pointLimit, totalLimit,
-    integer, orderPair, orderMultipliers, pointAllocation, calculateStats, battleProfile, learnedSkills,
+    integer, normalizeAssistHeader, assistPair, assistMultipliers, pointAllocation, calculateStats, battleProfile, learnedSkills,
   });
 })();
 

@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import training from '../training-data.js';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
-const types = ['gene_order', 'learnset', 'individual', 'team'];
+const types = ['gene_assist', 'learnset', 'individual', 'team'];
 const editor = read('GO_Editor.html').match(/<script>([\s\S]*?)<\/script>/)[1].split("$('load').onclick")[0];
 
 function fixture() {
@@ -46,20 +46,32 @@ test('training CSVs retain their Japanese second rows, edited values and empty f
   assert.equal(run("parse(serialize({...db.team,dirty:true,rows:[{team_id:'test',description}]}),'team').rows[0].description"), description);
 });
 
-test('the 21 official orders contain each valid combination once and can exchange pairs', () => {
+test('GOE imports old assist files and exports canonical headers with stable references', () => {
+  const { context, run } = fixture();
+  assert.equal(run("fileKey('gene_order (1).csv')"), 'gene_assist');
+  for (const key of ['gene_assist', 'individual']) {
+    context.key = key;
+    context.legacy = context.files[key].replace('assist_id', 'order_id');
+    assert.equal(run('serialize(parse(legacy,key))'), context.files[key]);
+    assert.equal(run('validate(parse(legacy,key),key).length'), 0);
+    assert.throws(() => run("parse(legacy.replace('order_id','order_id,assist_id'),key)"), /重複/);
+  }
+});
+
+test('the 21 official assists contain each valid combination once and can exchange pairs', () => {
   const { run } = fixture();
-  const orders = JSON.parse(run('JSON.stringify(db.gene_order.rows)'));
-  const pairs = orders.map(training.orderPair);
-  assert.equal(orders.length, 21);
+  const assists = JSON.parse(run('JSON.stringify(db.gene_assist.rows)'));
+  const pairs = assists.map(training.assistPair);
+  assert.equal(assists.length, 21);
   assert.equal(new Set(pairs.map(JSON.stringify)).size, 21);
   assert.deepEqual(pairs.filter(pair => !pair.up), [{ up: '', down: '' }]);
-  assert.equal(training.orderMultipliers('pa', 'pa'), null);
-  assert.equal(training.orderMultipliers('hp', 'sa'), null);
-  assert.equal(training.orderPair({ ...orders[1], pa: '1.2' }), null);
-  assert.equal(training.orderPair({ ...orders[1], pd: '1' }), null);
-  assert.equal(run("validate({rows:[...db.gene_order.rows,{...db.gene_order.rows[0],order_id:'new'}]},'gene_order').length"), 1);
-  assert.equal(run("goeTraining.stageRows('gene_order',db.gene_order,{...db.gene_order.rows[1],...geneOrderTraining.orderMultipliers('sa','sp')},1).swapped.order_id"),
-    orders.find((_, i) => pairs[i].up === 'sa' && pairs[i].down === 'sp').order_id);
+  assert.equal(training.assistMultipliers('pa', 'pa'), null);
+  assert.equal(training.assistMultipliers('hp', 'sa'), null);
+  assert.equal(training.assistPair({ ...assists[1], pa: '1.2' }), null);
+  assert.equal(training.assistPair({ ...assists[1], pd: '1' }), null);
+  assert.equal(run("validate({rows:[...db.gene_assist.rows,{...db.gene_assist.rows[0],assist_id:'new'}]},'gene_assist').length"), 1);
+  assert.equal(run("goeTraining.stageRows('gene_assist',db.gene_assist,{...db.gene_assist.rows[1],...geneOrderTraining.assistMultipliers('sa','sp')},1).swapped.assist_id"),
+    assists.find((_, i) => pairs[i].up === 'sa' && pairs[i].down === 'sp').assist_id);
 });
 
 test('learnset preserves independently edited official selections and cumulative positive phases', () => {
@@ -81,17 +93,17 @@ test('learnset preserves independently edited official selections and cumulative
 test('point limits, neutral HP and exact rounding use the shared game stat keys', () => {
   const base = { hp: 100, phy_atk: 90, phy_def: 157, sp_atk: 80, sp_def: 81, speed: 100 };
   const points = { hp: '1', pa: '0', pd: '13', sa: '32', sd: '19', sp: '0' };
-  const order = training.orderMultipliers('pa', 'pd');
-  assert.deepEqual(training.calculateStats(base, points, order), {
+  const assist = training.assistMultipliers('pa', 'pd');
+  assert.deepEqual(training.calculateStats(base, points, assist), {
     hp: 101, phy_atk: 99, phy_def: 153, sp_atk: 112, sp_def: 100, speed: 100,
   });
-  assert.deepEqual(training.calculateStats(base, { ...points, hp: '0' }, training.orderMultipliers('', '')), {
+  assert.deepEqual(training.calculateStats(base, { ...points, hp: '0' }, training.assistMultipliers('', '')), {
     hp: 100, phy_atk: 90, phy_def: 170, sp_atk: 112, sp_def: 100, speed: 100,
   });
   for (const value of ['33', '-1', '1.2', '1.0', 'bad', 'Infinity', '0x1', '1e1', '', ' ']) {
-    assert.equal(training.calculateStats(base, { ...points, pa: value }, order), null, value);
+    assert.equal(training.calculateStats(base, { ...points, pa: value }, assist), null, value);
   }
-  assert.equal(training.calculateStats(base, { ...points, hp: '2' }, order), null);
+  assert.equal(training.calculateStats(base, { ...points, hp: '2' }, assist), null);
   const { run } = fixture();
   assert.equal(run("goStatRank('hp',216).letter"), 'S');
   assert.equal(run("goStatRank('phy_atk',161).letter"), 'S');
@@ -109,8 +121,8 @@ test('editor saves and validates individuals and teams, with reference-safe upda
   assert.match(message.textContent, /習得技ではありません/);
   run("draft={...db.individual.rows[1],character_id:'unknown'};saveTrainingRow()");
   assert.match(message.textContent, /character.csv/);
-  run("draft={...db.individual.rows[1],order_id:'unknown'};saveTrainingRow()");
-  assert.match(message.textContent, /gene_order.csv/);
+  run("draft={...db.individual.rows[1],assist_id:'unknown'};saveTrainingRow()");
+  assert.match(message.textContent, /gene_assist.csv/);
   run("tab='team';selected=-1;draft={team_id:'t1',name:'テスト',description:'検証',individual2:'unit_1'};saveTrainingRow()");
   assert.equal(run('db.team.rows.length'), 1);
   for (let size = 1; size <= 6; size++) {

@@ -1,4 +1,4 @@
-import {createRentalCatalog} from '../server/rental-teams.mjs';
+import {createRentalCatalog,readRentalTable} from '../server/rental-teams.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -15,14 +15,21 @@ const idsA=['B1','B2','B3'],idsB=['B4','B5','B6'];
 const messageOf=packets=>JSON.stringify(packets.filter(p=>p.type==='room'));
 
 test('rental data uses shared training stats and individual skills, reports invalid records without rewriting CSV',()=>{
- const c=adapter.rentals.member('B1'),p=adapter.rentals.profile('B1');assert.equal(c.individual_id,'B1');assert.deepEqual(c.skills.map(s=>s.id),p.skillIds);assert.equal(c.hp,p.hp);assert.ok(p.formStatOverrides);for(const t of adapter.rentals.catalog()){assert.equal(t.formats.length>0,t.errors.length===0);if(t.errors.length)assert.throws(()=>adapter.rentals.team(t.id,'vs3'));}assert.deepEqual(adapter.rentals.catalog().find(t=>t.id==='team_B').formats,['vs3','vs6']);
+ const c=adapter.rentals.member('B1'),p=adapter.rentals.profile('B1');assert.equal(c.individual_id,'B1');assert.deepEqual(c.skills.map(s=>s.id),p.skillIds);assert.equal(c.hp,p.hp);assert.ok(c.assistName);assert.ok(rentalInspectMarkup(c,elements).includes(c.assistName));assert.ok(p.formStatOverrides);for(const t of adapter.rentals.catalog()){assert.equal(t.formats.length>0,t.errors.length===0);if(t.errors.length)assert.throws(()=>adapter.rentals.team(t.id,'vs3'));}assert.deepEqual(adapter.rentals.catalog().find(t=>t.id==='team_B').formats,['vs3','vs6']);
  for(const [ids,lead]of [[['B1','B1','B2'],'B1'],[['B1','B2'],'B1'],[['B1','B2','C1'],'B1'],[idsA,'B6']])assert.throws(()=>adapter.rentals.selection('team_B',ids,lead,{format:'vs3'}));assert.throws(()=>adapter.rentals.team('bad','vs6'));
 });
-test('client hashes the training CSV bytes in the same order as the server',async()=>{assert.equal(await csvDataVersion(path=>readFileSync(new URL('../'+path,import.meta.url))),adapter.dataVersion);for(const name of ['individual','team','gene_order','learnset'])assert.ok(CSV_PATHS.includes('./data/'+name+'.csv'));});
+test('client hashes the training CSV bytes in the same order as the server',async()=>{assert.equal(await csvDataVersion(path=>readFileSync(new URL('../'+path,import.meta.url))),adapter.dataVersion);assert.ok(!CSV_PATHS.includes('./data/gene_order.csv'));for(const name of ['individual','team','gene_assist','learnset'])assert.ok(CSV_PATHS.includes('./data/'+name+'.csv'));});
+test('rental import accepts legacy assist headers without changing IDs or powers',()=>{
+ for(const key of ['gene_assist','individual']){
+  const csv=readFileSync(new URL('../data/'+key+'.csv',import.meta.url),'utf8');
+  const parse=text=>text.trim().split(/\r?\n/).map(row=>row.split(','));
+  assert.deepEqual(readRentalTable(csv.replace('assist_id','order_id'),key,parse),readRentalTable(csv,key,parse));
+ }
+});
 test('form stats are trained from form bases exactly once and retain individual moves',()=>{
  const session=adapter.createBattle({player:['character_040',...adapter.eligibleCharacterIds().filter(id=>id!=='character_040').slice(0,2)],enemy:adapter.eligibleCharacterIds().slice(3,6),seed:532}),f=session.battle.teams.player[0],base=f.base;
- const points={individual_id:'fixture_form',hp:'1',pa:'32',pd:'0',sa:'0',sd:'0',sp:'32',...Object.fromEntries(training.skillSlots.map((k,i)=>[k,base.skillIds[i]??'']))},order=training.orderMultipliers('pa','sp'),trained=training.battleProfile(base,points,order,f.formDefs),definition=f.formDefs.find(d=>d.form_id==='copen_true');
- assert.deepEqual(trained.formStatOverrides.copen_true,training.calculateStats({...base,...definition.overrides},points,order));
+ const points={individual_id:'fixture_form',hp:'1',pa:'32',pd:'0',sa:'0',sd:'0',sp:'32',...Object.fromEntries(training.skillSlots.map((k,i)=>[k,base.skillIds[i]??'']))},assist=training.assistMultipliers('pa','sp'),trained=training.battleProfile(base,points,assist,f.formDefs),definition=f.formDefs.find(d=>d.form_id==='copen_true');
+ assert.deepEqual(trained.formStatOverrides.copen_true,training.calculateStats({...base,...definition.overrides},points,assist));
  f.base=trained;f.maxHp=trained.hp;f.hp=Math.floor(f.maxHp/2)+1;f.statuses=[{definition:session.battle.effects.get('poison'),turns:3}];
  session.resolveTurn({player:{type:'move',moveId:'skill_000'},enemy:{type:'move',moveId:'skill_000'}});assert.equal(f.form.form_id,'copen_true');assert.equal(f.form.base.phy_atk,trained.formStatOverrides.copen_true.phy_atk);assert.equal(f.maxHp,trained.formStatOverrides.copen_true.hp);assert.deepEqual([...base.skillIds],trained.skillIds);assert.equal(f.base.equipment_id,undefined);
 });
@@ -103,11 +110,11 @@ test('rental operations reject foreign fields and mismatched data versions witho
 
 function catalogFixture(patch=()=>{}){
  const character={character_id:'fixture',name:'Fixture',hp:100,phy_atk:100,phy_def:100,sp_atk:100,sp_def:100,speed:100,energy_charge:1,regen_value:10,element_1:'fire',element_2:null,skillIds:['move']};
- const tables={gene_order:[{order_id:'neutral',name:'調和',...training.orderMultipliers('','')}],learnset:[{character_id:'fixture',skill_id:'move',phase:'1'}],individual:Array.from({length:6},(_,i)=>({individual_id:'i'+i,character_id:'fixture',order_id:'neutral',skill1:'move',...Object.fromEntries(training.stats.map(k=>[k,'0']))})),team:[{team_id:'fixture_team',name:'Fixture',description:'',...Object.fromEntries(training.teamSlots.map((k,i)=>[k,'i'+i]))}]};patch(tables);
+ const tables={gene_assist:[{assist_id:'neutral',name:'調和',...training.assistMultipliers('','')}],learnset:[{character_id:'fixture',skill_id:'move',phase:'1'}],individual:Array.from({length:6},(_,i)=>({individual_id:'i'+i,character_id:'fixture',assist_id:'neutral',skill1:'move',...Object.fromEntries(training.stats.map(k=>[k,'0']))})),team:[{team_id:'fixture_team',name:'Fixture',description:'',...Object.fromEntries(training.teamSlots.map((k,i)=>[k,'i'+i]))}]};patch(tables);
  return createRentalCatalog(tables,{characters:new Map([['fixture',character]]),skills:new Map([['move',{name:'Move',power:10,cost:1,category:'attack',attack_type:'physical',element:'fire'}]]),forms:new Map(),passives:new Map(),characterIssue:()=>'',moveIssue:()=>false,grade:()=>({letter:'D',color:'#ffffff'})});
 }
 for(const [name,patch,field]of [
- ['unknown character',t=>t.individual[0].character_id='missing','character_id'],['unknown skill',t=>t.individual[0].skill1='missing','skill1'],['duplicate skills',t=>t.individual[0].skill2='move','skill2'],['invalid allocation',t=>t.individual[0].pa='33','points'],['invalid order',t=>t.individual[0].order_id='missing','order_id'],['unknown team member',t=>t.team[0].individual1='missing','members'],['duplicate member',t=>t.team[0].individual2='i0','members'],
+ ['unknown character',t=>t.individual[0].character_id='missing','character_id'],['unknown skill',t=>t.individual[0].skill1='missing','skill1'],['duplicate skills',t=>t.individual[0].skill2='move','skill2'],['invalid allocation',t=>t.individual[0].pa='33','points'],['invalid assist',t=>t.individual[0].assist_id='missing','assist_id'],['unknown team member',t=>t.team[0].individual1='missing','members'],['duplicate member',t=>t.team[0].individual2='i0','members'],
 ])test('rental validation rejects '+name,()=>{const result=catalogFixture(patch);assert.ok(result.issues.some(issue=>issue.field===field));assert.equal(result.catalog()[0].formats.length,0);});
 test('VS3 allows 3 through 6 members; VS6 requires 6, and different individuals of one character remain distinct',()=>{
  for(const count of [3,4,5,6]){const result=catalogFixture(t=>{for(let i=count;i<6;i++)t.team[0][training.teamSlots[i]]='';});assert.deepEqual(result.catalog()[0].formats,count===6?['vs3','vs6']:['vs3']);assert.deepEqual(result.selection('fixture_team',['i0','i1','i2'],'i1',{format:'vs3'}),['i1','i0','i2']);if(count!==6)assert.throws(()=>result.team('fixture_team','vs6'));}
