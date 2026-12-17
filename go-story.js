@@ -2,7 +2,30 @@
 const geneOrderStory = (() => {
   const nonempty = value => typeof value === "string" && value.trim().length > 0;
 
-  function validate(data) {
+  const anchors = { "bottom-center": "-50%, -100%", center: "-50%, -50%", "top-left": "0, 0" };
+  const defaults = {
+    anchor: "bottom-center", imageMode: "static", layer: 1,
+    visible: true, flipX: false, opacity: 1, clickable: false
+  };
+  const unit = value => Number.isFinite(value) && value >= 0 && value <= 1;
+
+  function validateObject(obj, characterMap) {
+    if (!nonempty(obj.id) || !nonempty(obj.type) || !Object.hasOwn(anchors, obj.anchor) ||
+        !unit(obj.x) || !unit(obj.y) || !unit(obj.width) || obj.width === 0 || !unit(obj.opacity) ||
+        !Number.isSafeInteger(obj.layer) || obj.layer < 0 || !["static", "gif"].includes(obj.imageMode) ||
+        ![obj.visible, obj.flipX, obj.clickable].every(value => typeof value === "boolean")) {
+      throw new Error("オブジェクトの設定が不正です：" + obj.id);
+    }
+    if (obj.type === "gene" && (!nonempty(obj.characterId) || (characterMap && !characterMap.has(obj.characterId)))) {
+      throw new Error("GENEが存在しません：" + obj.characterId);
+    }
+    if ((obj.type !== "gene" || obj.image != null) &&
+        (!nonempty(obj.image) || !obj.image.startsWith("./asset/") || obj.image.includes(".."))) {
+      throw new Error("画像パスが不正です：" + obj.id);
+    }
+  }
+
+  function validate(data, characterMap) {
     if (!Array.isArray(data?.scenes)) throw new Error("場所一覧がありません。");
     const scenes = new Map();
     for (const scene of data.scenes) {
@@ -16,6 +39,14 @@ const geneOrderStory = (() => {
     for (const scene of scenes.values()) {
       if (scene.back !== undefined && !scenes.has(scene.back)) throw new Error(scene.id + " の戻り先が不正です。");
       const ids = new Set();
+      if (scene.objects !== undefined && !Array.isArray(scene.objects)) {
+        throw new Error(scene.id + " の配置一覧が不正です。");
+      }
+      for (const object of scene.objects ?? []) {
+        validateObject({ ...defaults, ...object }, characterMap);
+        if (ids.has(object.id)) throw new Error("オブジェクトIDが重複しています：" + object.id);
+        ids.add(object.id);
+      }
       for (const spot of scene.hotspots) {
         if (!nonempty(spot?.id) || ids.has(spot.id) || !nonempty(spot.label) || !scenes.has(spot.to)) {
           throw new Error(scene.id + " の範囲ID、名称または移動先が不正です。");
@@ -31,7 +62,7 @@ const geneOrderStory = (() => {
     return scenes;
   }
 
-  function create() {
+  function create(characterMap) {
     const view = document.createElement("section");
     view.className = "go-story is-hidden";
     view.dataset.goTheme = "sf";
@@ -55,7 +86,63 @@ const geneOrderStory = (() => {
     const status = view.querySelector("p");
     let scenes, current, revision = 0;
 
+    // Local to this scene. A null image restores the character's resolved artwork.
+    const objects = new Map();
+    function updateObject(id, changes, duration = 0) {
+      const entry = objects.get(id);
+      if (!entry || !Number.isFinite(duration) || duration < 0) throw new Error("操作対象または移動時間が不正です：" + id);
+      const { node, image } = entry;
+      const obj = { ...entry.state, ...changes, id };
+      validateObject(obj, characterMap);
+      const character = characterMap.get(obj.characterId);
+      const src = obj.image ?? (obj.imageMode === "gif" && character?.battleImageSrc || character?.imageSrc);
+      if (!src) throw new Error("画像がありません：" + id);
+      entry.state = obj;
+      node.setAttribute("aria-label", obj.label || character?.name || id);
+      // Establish the previous position before a simultaneous reveal and move.
+      if (duration && obj.visible && node.hidden) {
+        node.hidden = false;
+        node.getBoundingClientRect();
+      }
+      node.hidden = !obj.visible;
+      node.disabled = !obj.clickable || obj.opacity === 0;
+      Object.assign(node.style, {
+        left: obj.x * 100 + "%", top: obj.y * 100 + "%", width: obj.width * 100 + "%",
+        transform: "translate(" + anchors[obj.anchor] + ")", zIndex: obj.layer,
+        transitionDuration: duration + "ms"
+      });
+      image.style.transform = obj.flipX ? "scaleX(-1)" : "";
+      image.style.opacity = obj.opacity;
+      if (image.getAttribute("src") !== src) image.src = src;
+    }
+
+    function placeObject(object) {
+      const node = document.createElement("button");
+      node.type = "button";
+      node.className = "go-story-object";
+      node.dataset.objectId = object.id;
+      const image = new Image();
+      image.alt = "";
+      image.draggable = false;
+      image.onerror = () => {
+        if (stage.contains(node)) status.textContent = "画像を表示できません：" + object.id;
+      };
+      node.append(image);
+      node.addEventListener("click", () => {
+        status.textContent = node.getAttribute("aria-label");
+      });
+      objects.set(object.id, { node, image, state: { ...defaults, ...object } });
+      try {
+        updateObject(object.id, {});
+        stage.append(node);
+      } catch (error) {
+        objects.delete(object.id);
+        status.textContent = error.message;
+      }
+    }
+
     function move(id) {
+      objects.clear();
       current = scenes.get(id);
       title.textContent = current.name;
       title.focus({ preventScroll: true });
@@ -84,6 +171,7 @@ const geneOrderStory = (() => {
           button.addEventListener("click", () => move(spot.to));
           stage.append(button);
         }
+        for (const object of current.objects ?? []) placeObject(object);
       };
       image.src = current.background;
     }
@@ -92,6 +180,7 @@ const geneOrderStory = (() => {
     debug.addEventListener("change", () => stage.classList.toggle("show-areas", debug.checked));
 
     async function start() {
+      objects.clear();
       const request = ++revision;
       stage.replaceChildren();
       debug.checked = false;
@@ -104,13 +193,13 @@ const geneOrderStory = (() => {
         if (!response.ok) throw new Error("HTTP " + response.status);
         const data = await response.json();
         if (request !== revision || view.classList.contains("is-hidden")) return;
-        scenes = validate(data);
+        scenes = validate(data, characterMap);
         move(data.start);
       } catch (error) {
         if (request === revision) status.textContent = "探索データを読み込めません：" + error.message;
       }
     }
-    return { view, start };
+    return { view, start, updateObject };
   }
 
   return { create, validate };

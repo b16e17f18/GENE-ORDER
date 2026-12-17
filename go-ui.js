@@ -316,7 +316,7 @@ const geneOrderUI = (() => {
     }
     skillDialog.setAttribute("aria-label", "技の詳細");
     skillDialog.innerHTML = '<div class="detail-header"><strong>技の詳細</strong><form method="dialog"><button class="small-button" autofocus>閉じる</button></form></div><div class="go-skill-dialog-content"></div>';
-    const story = geneOrderStory.create();
+    const story = geneOrderStory.create(data.characterMap);
     shell.append(title, story.view, setup, arena, dex, chartDialog, skillDialog);
     root.append(shell);
     const $ = (id) => shell.querySelector("#" + id);

@@ -47,7 +47,7 @@ passive_045,棘甲殻,contact_damage_reflect,physical,0.2,,,,,,,物理ダメー�
 passive_046,ルミネスウィープ,ignore_opponent_stat_stage,all,1,,,,,,,ダメージ計算時、相手の能力ランクを無視する。,,,,,,
 passive_047,バイオエンジンⅥ,starting_en,none,5,none,none,0,conditional_damage_multiplier,all,0.75,初期ENが5で戦闘開始する。毒状態にならない。体力最大の時、被ダメージを3/4にする。,,,,,,self_hp_eq:1/1
 passive_048,恵みの水,element_absorb,water,0.25,,,,,,,水属性攻撃技を無効にし、最大HPの1/4を回復する。,,,,,,
-passive_049,永久凍土の花,element_immunity,except:fire|wind,1,,,,,,,火属性と風属性以外の攻撃技を無効にする。,,,,,,
+passive_049,永久凍土の花,element_immunity,except:fire|wind|none,1,,,,,,,火属性と風属性と無属性以外の攻撃技を無効にする。,,,,,,
 passive_050,インパルスエンジンⅨ,on_damage_en_restore,en,2,debuff_immunity,pa,1,debuff_immunity,pd,1,ダメージを受けた時、ENが2回復する。毒状態にならない。相手によってPAとPDを下げられない。,,,,,,
 passive_051,冷血,on_damage_en_restore,en,1,,,,,,,ダメージを受けた時、ENが1回復する。,,,,,,
 passive_052,灯の角,on_ko_stat_stage,sa,1,,,,,,,相手を戦闘不能にした時、SAが1段階上がる。,,,,,,

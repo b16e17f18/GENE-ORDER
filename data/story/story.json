@@ -24,9 +24,26 @@
       "id": "forest_deep",
       "name": "森林管理区画・奥地",
       "background": "./asset/story/background/forest_deep.svg",
-      "hint": "奥地に到着。「戻る」で入口へ",
+      "hint": "GENEを選択して名前を確認",
       "back": "forest_entrance",
-      "hotspots": []
+      "hotspots": [],
+      "objects": [
+        {
+          "id": "snake", "type": "gene", "characterId": "character_019", "imageMode": "gif",
+          "x": 0.275, "y": 0.81, "width": 0.196, "anchor": "bottom-center", "layer": 2,
+          "visible": true, "flipX": false, "opacity": 1, "clickable": true
+        },
+        {
+          "id": "swallow", "type": "gene", "characterId": "character_004", "imageMode": "gif",
+          "x": 0.55, "y": 0.47, "width": 0.16, "anchor": "bottom-center", "layer": 1,
+          "visible": true, "flipX": true, "opacity": 1, "clickable": true
+        },
+        {
+          "id": "quantum", "type": "gene", "characterId": "character_043", "imageMode": "static",
+          "x": 0.713, "y": 0.875, "width": 0.18, "anchor": "bottom-center", "layer": 3,
+          "visible": true, "flipX": false, "opacity": 1, "clickable": true
+        }
+      ]
     }
   ]
 }

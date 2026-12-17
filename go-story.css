@@ -53,6 +53,7 @@
   width: min(100cqw, 100cqh * var(--scene-ratio, 1.777778));
 }
 .go-story-stage img { display: block; width: 100%; height: auto; }
+#go-app .go-story-object,
 #go-app .go-story-hotspot {
   all: unset;
   position: absolute;
@@ -72,4 +73,33 @@
     grid-template-rows: auto minmax(0, 56.25vw) auto;
     background: radial-gradient(ellipse at center, var(--go-color-ambient-primary), transparent 80%), var(--go-color-background);
   }
+}
+
+/* Objects and navigation share the background's exact content rectangle. */
+.go-story-stage { overflow: clip; isolation: isolate; }
+#go-app .go-story-object {
+  display: block;
+  transition-property: left, top;
+  transition-timing-function: linear;
+  line-height: 0;
+}
+#go-app .go-story-object[hidden] { display: none; }
+#go-app .go-story-object:disabled { pointer-events: none; opacity: 1; }
+#go-app .go-story-object img { pointer-events: none; user-select: none; }
+#go-app .show-areas .go-story-object,
+#go-app .go-story-object:focus-visible {
+  outline: 2px dashed #66fff1;
+  outline-offset: -2px;
+  background: rgb(0 207 194 / 15%);
+}
+#go-app .show-areas .go-story-object:disabled { outline-color: #eee; }
+#go-app .show-areas .go-story-object::after {
+  content: attr(data-object-id);
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: white;
+  background: #06272f;
+  font: 12px/1.5 monospace;
+  padding-inline: 4px;
 }
