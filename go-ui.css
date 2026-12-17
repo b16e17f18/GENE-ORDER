@@ -313,13 +313,25 @@
     color: #fff;
     font-size: .76rem;
   }
+  /* Overlap controls in a grid, so the message contributes its full content height. */
+  #go-app .battle-view .battle-action-area { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; }
+  #go-app .battle-view .battle-action-area > :is(.move-grid,.switch-grid,.exchange-panel,.battle-inspect-panel) { grid-area:1 / 1; }
   #go-app .battle-view .battle-action-area > .battle-log.is-visible {
-    position: absolute;
-    inset: 0;
-    padding: 14px;
-    font-size: 1rem;
-    line-height: 1.6;
-    overflow-y: auto;
+    position: relative;
+    inset: auto;
+    grid-area: 1 / 1;
+    display: block;
+    align-self: stretch;
+    width: 100%;
+    height: auto;
+    min-height: 4.6em;
+    max-height: none;
+    padding: 10px 12px;
+    font-size: clamp(.85rem, 3.8vw, 1rem);
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow: visible;
   }
   #go-app .battle-view .switch-grid { grid-template-columns: minmax(0, 1fr); }
   #go-app .battle-view .switch-button { min-height: 64px; }

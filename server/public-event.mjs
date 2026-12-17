@@ -1,6 +1,6 @@
 // Presentation-only projection: no damage, status, or turn rules live here.
 const STATS={phy_atk:'物理攻撃',phy_def:'物理防御',sp_atk:'特殊攻撃',sp_def:'特殊防御',speed:'敏捷'};
-export function publicEvent(event, side, {passiveName,animation}={}) {
+export function publicEvent(event, side, {passiveName,animation,move}={}) {
   const e=event,a=e.actor||'',name=e.name||'',who=e.side==='shared'?'共通フィールド':e.side===side?'自分側':'相手側';
   if(e.type==='team-support'){
     if(e.reserve&&e.side!==side)return null;
@@ -58,5 +58,7 @@ export function publicEvent(event, side, {passiveName,animation}={}) {
     'dodge-attempt':()=>'', 'defense-expired':()=>'',
   };
   return {type:e.type,side:e.side==='shared'?'shared':e.side===side?'self':'opponent',text:descriptions[e.type]?.()??(name?a+'の'+name+'が発動した。':''),
-    ...(['move','charge'].includes(e.type)?{move:e.move,...(animation?{animation}:{})}:{})};
+    ...(['move','charge'].includes(e.type)?{move:e.move,
+      ...(move?{animationTarget:((move.category==='attack'||move.target==='enemy')?(e.side==='player'?'enemy':'player'):e.side)===side?'self':'opponent'}:{}),
+      ...(animation&&!['evaded','passive-immune','blocked','position-miss'].includes(e.reason)?{animation}:{})}:{})};
 }

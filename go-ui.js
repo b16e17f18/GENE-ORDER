@@ -393,6 +393,7 @@ const geneOrderUI = (() => {
     }
 
     function setPage(next) {
+      if (next !== "story") story.stop();
       debug.hidden = next !== "debug";
       shell.classList.toggle("is-hidden", next === "debug");
       for (const [name, view] of [["title", title], ["story", story.view], ["setup", setup], ["battle", arena]]) view.classList.toggle("is-hidden", name !== next);

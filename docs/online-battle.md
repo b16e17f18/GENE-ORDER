@@ -853,3 +853,43 @@ A1とD5の問題は未解消。現在の選択可否はA不可・B可・C可・D
 再現コマンド：GO_PLAYWRIGHT_PATHで既存Playwrightを指定し、node tools/check-online-setup.cjs。プレビューと結果は.cache/lobby-refresh/。本体の依存パッケージは変更しない。公開にはユーザー側でGitHub PagesとRenderを同じコミットへ更新する。旧サーバーでもUIは動作するが新しいstatBarsがないため能力バーは表示されない。コミット・Push・デプロイは実施しない。
 
 今回の変更ファイル（15件）：data-validation.js、go-ui.js、go-ui.css、go-theme.css、online.html、online-room.js、online-room.css、online-rental.mjs、online-battle-markup.mjs、server/battle-adapter.mjs、server/rental-teams.mjs、test/battle-detail.test.mjs、test/online-setup-ui.test.mjs（新規）、tools/check-online-setup.cjs（新規）、本書。ユーザー編集のdata/skill.csv・data/battle_effect.csvは、この15件には含めない。
+
+## 通信テキスト・演出対象・VS6公開条件の修正（2026-12-18）
+
+### 確定した仕様と原因
+
+- ユーザー確認により、初期選択をVS6（6体見せ合い）に変更し、VS3（事前非公開）は従来の別形式として残す。VS3の選出後3体公開はこの承認に従い維持する。両形式を同じルールへ変更しない。
+- メッセージ：縦画面でbattle-logがabsolute／inset:0になり、演出中に高さ38pxの操作欄に拘束されていた。flex中央寄せと上下14pxのpaddingの組み合わせで、複数行の文字が上下へはみ出し、overflow-y:autoで枠内スクロールになっていた。以前のテーマ統一・横はみ出し検査では、この高さと文字矩形を捉えられていなかった。
+- 演出：エンジンの効果適用は正式CSVに従っていたが、moveイベントのtarget表示名は常に対面側を指すため演出対象に使えない。サーバー投影が正式技のtargetを伝えておらず、クライアントが常に使用者の相手側を選んでいた。さらに個体画像でなく親Sprite全体を座標基準にしていたため、相手対象技にも中心ずれがあった。
+- 見せ合い：VS6のサーバーは既に双方チーム確定後の候補6体のみを送信し、選出3体・順序・先発を送らない。クライアントだけがlead工程で6体一覧を隠していた。VS3が初期値だったため、期待するVS6と違う部屋を作成する可能性もあった。
+
+### 修正
+
+- go-ui.cssの縦画面だけ、操作欄とログを同じgridセルに置き、ログを通常フローのrelative配置へ変更。文章自体が行の高さを確保し、幅100％・可変文字サイズ・pre-wrap／overflow-wrapで折り返す。高さ上限・内部スクロールを設けない。PC・横画面の既存規則は維持する。
+- server/battle-adapter.mjsから正規化済み技定義をpublicEventへ渡し、オフラインと同じ「attackまたはtarget=enemyなら相手、それ以外は自分」の演出規則を使う。投影にanimationTarget=self／opponentを追加し、受信者視点へ変換する。生の技定義・個体ID・未公開技等は追加送信しない。
+- クライアントはanimationTargetを参照し、個体画像の中心と演出レイヤーの座標から描画位置を決定する。回避・無効・届かない攻撃にはオフライン同様にシートを付けない。旧サーバー等で演出対象情報がない場合、誤った個体へ描画せずシートを省略する。演出Skip・速度・素材・戦闘判定を変更しない。
+- VS6は選出中と先発選択中に候補6体を表示し続ける。初期のselect値・selected属性・切替ボタン・日本語表示をVS6へ統一。VS3に参加したゲストにはサーバー指定のVS3を反映する。確定／秘匿／再接続のサーバー処理は変更しない。
+- online.htmlとindex.htmlの共通CSS参照、および通信モジュールの依存参照に20261218の更新識別子を付与する。index.htmlの既存ストーリー編集を保持したまま、今回のCSS参照だけを変更する。
+
+### 公開版の読み取り調査
+
+2026-12-18 00:36 JSTごろ、Pagesのonline.html・go-ui.css・styles.css・online-battle-view.mjs・online-rental.mjs・online-room.jsをno-storeで取得。6ファイルとも作業開始時HEADのGit保存バイトと一致した。ローカルCRLFとの差は配信版の陳腐化と扱わない。配信Cache-Controlはmax-age=600、今回の取得Ageは0。対象コードでも今回の不具合が再現するため、①②をキャッシュや版ずれだけで説明できない。Service Workerの登録は対象クライアントにない。
+
+Render healthはHTTP200／status=ok／protocol=1。検証用VS6ルームを1つ作成し、catalog取得後はleaveの応答を確認して退出した。合言葉・再接続トークンは保存／出力していない。Pagesの16CSVとRenderのdataVersionはともに27c7626d10672ef31bc9d4c31b9d11b8ed7716b84e67b97d5a8c9b1012976c66で一致。現在のhealth／catalogはサーバーのコミットSHAを公開しないため、Renderの実行コミット自体は未特定。既存サービスの設定・デプロイは変更していない。
+
+### 再現・検証
+
+- 修正前のローカルEdge＋Chrome、演出Skip OFFで5種類（回避・自己強化・自己回復・相手への変化技・物理攻撃）を双方から実行。各クライアント10演出中、自己対象6件が反対側、相手対象2件が画像中心からずれ、計8件で中心不一致だった。修正後は両クライアント合計20演出すべて中心誤差2px未満、JavaScript例外0。正式技の性能／素材は変更しておらず、検証用個体の技構成だけをメモリー上で用意した。
+- 実戦イベント23メッセージ×5幅（320／390／430／1280／844横）で115件比較。修正前の縦3幅はすべて枠高38pxで、全69件に内部スクロール、うち320pxの10件・390pxの5件に文字矩形の上下はみ出しを検出。修正後は幅と文章に応じて約63〜77pxへ高さが変化し、見切れ・内部スクロール・横はみ出し0。PC・横は枠高124pxを維持した。
+- ナイトローダーのアイスリフレクションとインパルスエンジンⅨの実エンジンイベントを追加し、旧CSS／修正CSS／実オフライン画面で計120件を計測。修正後とオフラインの80件は上下見切れ・内部スクロール0。通常名だけでなく長い正式名を含むことを確認した。
+- VS6の選出中／先発画面は双方とも6体。先発選択中の再読み込みでも6体を維持。既存のWebSocketテストで、双方のチーム確定前の非公開、選出・先発の秘匿、準備中／戦闘中の再接続、控えの非公開を確認。
+- tools/check-online-setup.cjsでVS3／VS6を各1戦、Edge＋Chromeの実ブラウザ操作で入室から補充・勝敗・退出まで完走。PC／縦／横、準備取消、復帰、通常・ランダムの共有表示も確認。
+- 関連自動テスト211件中210件成功・1件失敗。新規test/online-fixes.test.mjsの19件はすべて成功。残るall withdrawal healing…は修正前アダプター／投影でも再現し、現行passive_001／007の交代回復condition空欄（normal扱い）に対しテストがallを期待する既存不一致。CSVや期待値を今回変更しない。全回帰・2,505戦は未実施。iPhone Safari実機は未検証。
+
+記録：.cache/communication-fixes/のbefore-browser.json／after-browser.json（対象座標・文字矩形・枠高）、before-text-*.png／after-text-*.png、long-text-results.json、public-inspection.json／render-inspection.json、regression.log。再現：GO_PLAYWRIGHT_PATHを指定してnode tools/check-online-fixes.cjs（--baselineは変更前の環境用）。
+
+### 公開への反映
+
+ユーザー側で今回の変更をレビューしてコミット・Pushし、PagesとRenderを同じコミットへ更新する。既存のストーリー編集とindex.htmlが同時に変更されているため、公開対象の差分を確認する。Render再起動で進行中の対戦は失われるため、対戦していない時間帯に反映する。health正常・Pagesビルド完了後にページを再読み込みし、VS6が選択されていること、双方6体確定後の公開、先発画面の候補6体、Skip OFFの回避・自己回復の位置、320〜430pxでの全文表示を確認する。新しいクライアントだけでは旧Renderに演出対象がないため、②の反映にはRender更新が必須。
+
+今回の変更はgo-ui.css、index.html、online.html、online-room.js、online-rental.mjs、online-battle-view.mjs、server/battle-adapter.mjs、server/public-event.mjs、test/online-fixes.test.mjs（新規）、tools/check-online-fixes.cjs（新規）、README.md、本書。main上の未コミット状態。CSVと既存ストーリー編集を保持し、コミット・Push・デプロイは行わない。

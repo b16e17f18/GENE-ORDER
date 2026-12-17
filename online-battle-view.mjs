@@ -95,10 +95,11 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
   });
   async function wait(ms) {const start=performance.now();while(!disposed&&!stopped&&!paused&&!$('#online-fast').checked&&performance.now()-start<ms)await new Promise(r=>setTimeout(r,16));}
   async function animate(event) {
-    const source=$('#'+(event.side==='self'?'player':'enemy')+'Sprite .sprite-image-wrap'),target=$('#'+(event.side==='self'?'enemy':'player')+'Sprite');
-    source.classList.add('online-attacking');
+    const source=$('#'+(event.side==='self'?'player':'enemy')+'Sprite .sprite-image-wrap');
+    const target=['self','opponent'].includes(event.animationTarget)?$('#'+(event.animationTarget==='self'?'player':'enemy')+'Sprite'):null;
+    if(target&&event.animationTarget!==event.side)source.classList.add('online-attacking');
     const layer=$('#battleAnimationLayer'),a=event.animation;
-    if(a){const sprite=document.createElement('div');sprite.className='online-sheet';sprite.style.width=a.width+'px';sprite.style.height=a.height+'px';sprite.style.backgroundImage='url("'+a.path+'")';sprite.style.backgroundSize=(a.columns*a.width)+'px '+(a.rows*a.height)+'px';const r=target.getBoundingClientRect(),field=$('.battle-field').getBoundingClientRect();sprite.style.left=r.left-field.left+r.width/2+'px';sprite.style.top=r.top-field.top+r.height/2+'px';layer.append(sprite);for(let repeat=0;repeat<a.repeatCount;repeat++)for(const n of a.order){if(disposed||stopped||paused||$('#online-fast').checked)break;sprite.style.backgroundPosition=-(n%a.columns*a.width)+'px '+(-Math.floor(n/a.columns)*a.height)+'px';await wait(1000/a.fps);}sprite.remove();}
+    if(a&&target){const sprite=document.createElement('div');sprite.className='online-sheet';sprite.style.width=a.width+'px';sprite.style.height=a.height+'px';sprite.style.backgroundImage='url("'+a.path+'")';sprite.style.backgroundSize=(a.columns*a.width)+'px '+(a.rows*a.height)+'px';const r=(target.querySelector('.sprite-image')??target).getBoundingClientRect(),field=layer.getBoundingClientRect();sprite.style.left=r.left-field.left+r.width/2+'px';sprite.style.top=r.top-field.top+r.height/2+'px';layer.append(sprite);for(let repeat=0;repeat<a.repeatCount;repeat++)for(const n of a.order){if(disposed||stopped||paused||$('#online-fast').checked)break;sprite.style.backgroundPosition=-(n%a.columns*a.width)+'px '+(-Math.floor(n/a.columns)*a.height)+'px';await wait(1000/a.fps);}sprite.remove();}
     else await wait(TIMING.lunge);
     source.classList.remove('online-attacking');
   }

@@ -193,7 +193,8 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
   }
   function projectResult(session,result,side) {
     return {turn:result.turn,state:initialView(session,side),events:result.events.flatMap((e,index)=>{
-      const event=publicEvent(e,side,{passiveName:passives.get(e.passive)?.name,animation:animations.get(session.battle.skills.get(e.moveId)?.animation_id)});
+      const move=session.battle.skills.get(e.moveId);
+      const event=publicEvent(e,side,{passiveName:passives.get(e.passive)?.name,animation:animations.get(move?.animation_id),move});
       return event?[{...event,state:result.frames?.[index]?.[side]??initialView(session,side)}]:[];
     })};
   }

@@ -1,9 +1,9 @@
-import {rentalSetupModel,rentalSetupMarkup,rentalInspectMarkup} from './online-rental.mjs';
+import {rentalSetupModel,rentalSetupMarkup,rentalInspectMarkup} from './online-rental.mjs?fix=20261218';
 import {connectionTarget} from './online-config.mjs';
 import {openOnlineSocket,CONNECTION_TIMING} from './online-connect.mjs';
 import {createOnlineBattleMusic} from './online-bgm.mjs';
 import {loadLocalDataVersion} from './online-data.mjs';
-import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-view.mjs?phase=5a';
+import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-view.mjs?phase=5a&fix=20261218';
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
@@ -76,6 +76,7 @@ import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-v
   }
   loadLocalDataVersion().then(version=>{localVersion=version;controls();}).catch(error=>{$('online-data-status').textContent=error.message;$('online-data-status').hidden=false;});
   const automatic=connectionTarget(location);
+  $('online-format').value='vs6';
   $('online-endpoint').value=automatic.url;
   $('online-connection').textContent=automatic.message;
   function controls() {

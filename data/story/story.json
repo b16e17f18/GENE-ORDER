@@ -7,8 +7,24 @@
       "background": "./asset/story/background/special_office.svg",
       "hint": "右の扉から森林管理区画へ出発する",
       "hotspots": [
-        { "id": "door", "label": "森林管理区画へ", "x": 0.72, "y": 0.16, "width": 0.2, "height": 0.62, "to": "forest_entrance" }
-      ]
+        {
+          "id": "door",
+          "label": "森林管理区画へ",
+          "x": 0.72,
+          "y": 0.16,
+          "width": 0.2,
+          "height": 0.62,
+          "to": "forest_entrance",
+          "enabledIf": {
+            "flag": "received_mission"
+          }
+        }
+      ],
+      "onEnter": "briefing",
+      "completeIf": {
+        "flag": "forest_event_done"
+      },
+      "completeHint": "調査完了。右の扉から森林を再訪できます"
     },
     {
       "id": "forest_entrance",
@@ -17,31 +33,365 @@
       "hint": "右手の黄色い花が咲く藪を調べる",
       "back": "special_office",
       "hotspots": [
-        { "id": "bush", "label": "藪を抜けて奥地へ", "x": 0.62, "y": 0.51, "width": 0.32, "height": 0.36, "to": "forest_deep" }
-      ]
+        {
+          "id": "bush",
+          "label": "藪を抜けて奥地へ",
+          "x": 0.62,
+          "y": 0.51,
+          "width": 0.32,
+          "height": 0.36,
+          "event": "pass_bush"
+        }
+      ],
+      "backIf": {
+        "flag": "forest_event_done"
+      },
+      "completeIf": {
+        "flag": "forest_event_done"
+      },
+      "completeHint": "「戻る」で特命調査室へ。藪から奥地へ再訪できます"
     },
     {
       "id": "forest_deep",
       "name": "森林管理区画・奥地",
       "background": "./asset/story/background/forest_deep.svg",
-      "hint": "GENEを選択して名前を確認",
+      "hint": "蛇・燕・足跡を調べる",
       "back": "forest_entrance",
-      "hotspots": [],
+      "hotspots": [
+        {
+          "id": "tracks",
+          "label": "足跡を調べる",
+          "marker": "🐾",
+          "x": 0.415,
+          "y": 0.76,
+          "width": 0.135,
+          "height": 0.21,
+          "event": "inspect_tracks",
+          "visibleIf": {
+            "flag": "received_mission"
+          }
+        }
+      ],
       "objects": [
         {
-          "id": "snake", "type": "gene", "characterId": "character_019", "imageMode": "gif",
-          "x": 0.275, "y": 0.81, "width": 0.196, "anchor": "bottom-center", "layer": 2,
-          "visible": true, "flipX": false, "opacity": 1, "clickable": true
+          "id": "snake",
+          "type": "gene",
+          "characterId": "character_019",
+          "imageMode": "gif",
+          "x": 0.275,
+          "y": 0.81,
+          "width": 0.196,
+          "anchor": "bottom-center",
+          "layer": 2,
+          "visible": true,
+          "flipX": false,
+          "opacity": 1,
+          "clickable": true,
+          "event": "inspect_snake"
         },
         {
-          "id": "swallow", "type": "gene", "characterId": "character_004", "imageMode": "gif",
-          "x": 0.55, "y": 0.47, "width": 0.16, "anchor": "bottom-center", "layer": 1,
-          "visible": true, "flipX": true, "opacity": 1, "clickable": true
+          "id": "swallow",
+          "type": "gene",
+          "characterId": "character_004",
+          "imageMode": "gif",
+          "x": 0.55,
+          "y": 0.47,
+          "width": 0.16,
+          "anchor": "bottom-center",
+          "layer": 1,
+          "visible": true,
+          "flipX": true,
+          "opacity": 1,
+          "clickable": true,
+          "event": "inspect_swallow"
         },
         {
-          "id": "quantum", "type": "gene", "characterId": "character_043", "imageMode": "static",
-          "x": 0.713, "y": 0.875, "width": 0.18, "anchor": "bottom-center", "layer": 3,
-          "visible": true, "flipX": false, "opacity": 1, "clickable": true
+          "id": "quantum",
+          "type": "gene",
+          "characterId": "character_043",
+          "imageMode": "static",
+          "x": 0.713,
+          "y": 0.875,
+          "width": 0.18,
+          "anchor": "bottom-center",
+          "layer": 3,
+          "visible": true,
+          "flipX": false,
+          "opacity": 1,
+          "clickable": true,
+          "event": "inspect_quantum",
+          "enabledIf": {
+            "any": [
+              {
+                "flag": "received_mission"
+              },
+              {
+                "flag": "forest_event_done"
+              }
+            ]
+          }
+        }
+      ],
+      "completeIf": {
+        "flag": "forest_event_done"
+      },
+      "completeHint": "調査完了。「戻る」で入口へ"
+    }
+  ],
+  "flags": [
+    "received_mission",
+    "checked_snake",
+    "checked_swallow",
+    "checked_footprints",
+    "checked_quantum",
+    "forest_event_done"
+  ],
+  "dialogues": [
+    {
+      "id": "mission",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "今日は俺と森林管理区画を回ろう。入口の黄色い花が目印だ。"
+        },
+        {
+          "speaker": "デイビッド",
+          "text": "奥地でアルカトリオとジャイロスクリン、それに川辺の足跡を調べてくれ。"
+        },
+        {
+          "speaker": "デイビッド",
+          "text": "調べる順番は任せるよ。時間があればクアンタムも見ておこう。"
+        }
+      ],
+      "onEnd": "accept"
+    },
+    {
+      "id": "snake_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "アルカトリオだ。川岸でとぐろを巻いている。少し離れて観察しよう。"
+        }
+      ]
+    },
+    {
+      "id": "bird_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "ジャイロスクリンが上空を旋回している。何かを探しているのかな。"
+        }
+      ]
+    },
+    {
+      "id": "tracks_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "水際の泥に足跡が残っている。まだ新しいぞ。"
+        }
+      ]
+    },
+    {
+      "id": "color_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "クアンタムの体色が青く変わった。水辺での様子も記録しておこう。"
+        }
+      ]
+    },
+    {
+      "id": "departure",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "見たか？　ジャイロスクリンが木の向こうへ飛んでいった。"
+        },
+        {
+          "speaker": "デイビッド",
+          "text": "これで三つとも確認できたな。入口を通って特命調査室へ戻ろう。"
+        }
+      ]
+    }
+  ],
+  "events": [
+    {
+      "id": "briefing",
+      "scene": "special_office",
+      "once": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "mission"
+        }
+      ]
+    },
+    {
+      "id": "accept",
+      "scene": "special_office",
+      "once": true,
+      "actions": [
+        {
+          "type": "setFlag",
+          "flag": "received_mission",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "pass_bush",
+      "scene": "forest_entrance",
+      "once": false,
+      "when": {
+        "flag": "received_mission"
+      },
+      "actions": [
+        {
+          "type": "changeScene",
+          "to": "forest_deep"
+        }
+      ]
+    },
+    {
+      "id": "inspect_snake",
+      "scene": "forest_deep",
+      "once": true,
+      "required": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "snake_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_snake",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "inspect_swallow",
+      "scene": "forest_deep",
+      "once": true,
+      "required": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "bird_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_swallow",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "inspect_tracks",
+      "scene": "forest_deep",
+      "once": true,
+      "required": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "tracks_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_footprints",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "inspect_quantum",
+      "scene": "forest_deep",
+      "once": true,
+      "required": false,
+      "actions": [
+        {
+          "type": "changeImage",
+          "target": "quantum",
+          "image": "./asset/character/character_043_water.png"
+        },
+        {
+          "type": "dialogue",
+          "id": "color_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_quantum",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "departure_event",
+      "scene": "forest_deep",
+      "once": true,
+      "auto": true,
+      "when": {
+        "all": [
+          {
+            "scene": "forest_deep"
+          },
+          {
+            "flag": "checked_snake"
+          },
+          {
+            "flag": "checked_swallow"
+          },
+          {
+            "flag": "checked_footprints"
+          },
+          {
+            "not": {
+              "flag": "forest_event_done"
+            }
+          },
+          {
+            "not": {
+              "done": "report"
+            }
+          }
+        ]
+      },
+      "onEnd": "report",
+      "actions": [
+        {
+          "type": "moveObject",
+          "target": "swallow",
+          "x": 0.91,
+          "y": 0,
+          "ms": 1250
+        },
+        {
+          "type": "hideObject",
+          "target": "swallow"
+        },
+        {
+          "type": "wait",
+          "ms": 300
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "scene": "forest_deep",
+      "once": true,
+      "when": {
+        "done": "departure_event"
+      },
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "departure"
+        },
+        {
+          "type": "setFlag",
+          "flag": "forest_event_done",
+          "value": true
         }
       ]
     }
