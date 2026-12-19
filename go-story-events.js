@@ -15,10 +15,13 @@ const geneOrderStoryEvents = (() => {
     return map;
   }
 
-  function compile(data, scenes, validatePatch) {
+  function compile(data, scenes, validatePatch, characterMap = null, skillMap = null, canLearnSkill = null) {
     const events = index(data.events, "イベント");
     const dialogues = index(data.dialogues, "会話");
+    const battles = index(data.battles ?? [], "戦闘");
     const flags = new Set();
+    const grantIds = new Set();
+    const growthGrantIds = new Set();
     check(Array.isArray(data.flags), "flags");
     for (const name of data.flags) {
       check(text(name) && !flags.has(name), "フラグ " + name);
@@ -42,6 +45,15 @@ const geneOrderStoryEvents = (() => {
       check(Array.isArray(d.lines) && d.lines.length && d.lines.every(l => text(l?.speaker) && text(l.text)), d.id);
       link(d.onEnd);
     }
+    for (const battle of battles.values()) {
+      check(scenes.has(battle.scene) && text(battle.npcName) && typeof battle.mustWin === "boolean" &&
+        record(battle.resultEvents) && ["player", "enemy", "draw"].every(result => text(battle.resultEvents[result])), "戦闘 " + battle.id);
+      if (battle.playerSelection !== undefined) check(record(battle.playerSelection) && battle.playerSelection.source === "owned" &&
+        Number.isSafeInteger(battle.playerSelection.slotLimit) && battle.playerSelection.slotLimit > 0 &&
+        typeof battle.playerSelection.revealEnemyRoster === "boolean" && typeof battle.playerSelection.allowCancel === "boolean" &&
+        (!battle.teams || !battle.teams.player || Array.isArray(battle.teams.player) && battle.teams.player.length === 0), "戦闘編成 " + battle.id);
+      for (const result of ["player", "enemy", "draw"]) link(battle.resultEvents[result], battle.scene);
+    }
     for (const scene of scenes.values()) {
       link(scene.onEnter, scene.id);
       condition(scene.backIf, scene.id);
@@ -54,7 +66,10 @@ const geneOrderStoryEvents = (() => {
     }
 
     const fields = {
-      dialogue: ["id"], changeScene: ["to"], setFlag: ["flag", "value"], wait: ["ms"],
+      dialogue: ["id"], battle: ["id"], grantGene: ["characterId", "grantId"], grantResearch: ["amount", "grantId"],
+      grantOrderPoints: ["individualIds", "amount", "grantId"], changeScene: ["to"], setFlag: ["flag", "value"], wait: ["ms"],
+      unlockSkill: ["characterId", "skillId"], unlockGeneAssist: [],
+      environment: ["effect", "active", "intensity", "durationMs", "fadeMs", "wait"],
       moveObject: ["target", "x", "y", "ms"], changeImage: ["target", "image", "imageMode"],
       updateObject: ["target", "changes"], showObject: ["target"], hideObject: ["target"], resetObject: ["target"]
     };
@@ -71,9 +86,32 @@ const geneOrderStoryEvents = (() => {
           Object.keys(a).every(k => k === "type" || fields[a.type].includes(k)), where);
         switch (a.type) {
           case "dialogue": check(dialogues.has(a.id), where + " " + a.id); break;
+          case "battle": check(battles.has(a.id) && battles.get(a.id).scene === e.scene, where + " " + a.id); break;
+          case "grantGene":
+            check(text(a.characterId) && text(a.grantId) && !grantIds.has(a.grantId) && (!characterMap || characterMap.has(a.characterId)), where);
+            grantIds.add(a.grantId); break;
+          case "grantResearch":
+            check(Number.isSafeInteger(a.amount) && a.amount > 0 && text(a.grantId) && !grantIds.has(a.grantId), where);
+            grantIds.add(a.grantId); growthGrantIds.add(a.grantId); break;
+          case "grantOrderPoints":
+            check(Array.isArray(a.individualIds) && a.individualIds.length > 0 && a.individualIds.length <= 6 &&
+              new Set(a.individualIds).size === a.individualIds.length && a.individualIds.every(text) &&
+              Number.isSafeInteger(a.amount) && a.amount > 0 && a.amount <= 5 && text(a.grantId) && !grantIds.has(a.grantId), where);
+            grantIds.add(a.grantId); growthGrantIds.add(a.grantId); break;
+          case "unlockSkill":
+            check(text(a.characterId) && text(a.skillId) && characterMap?.has(a.characterId) && skillMap?.has(a.skillId) &&
+              (!canLearnSkill || canLearnSkill(a.characterId, a.skillId)), where); break;
+          case "unlockGeneAssist": break;
           case "changeScene": scene = scenes.get(a.to); check(scene, where + " " + a.to); break;
           case "setFlag": check(flags.has(a.flag) && typeof a.value === "boolean", where); break;
           case "wait": check(duration(a.ms), where); break;
+          case "environment":
+            check(geneOrderStoryEnvironment.names.has(a.effect) &&
+              (a.active === undefined || typeof a.active === "boolean") &&
+              (a.wait === undefined || typeof a.wait === "boolean") &&
+              (a.intensity === undefined || Number.isFinite(a.intensity) && a.intensity >= 0 && a.intensity <= 1) &&
+              (a.durationMs === undefined || duration(a.durationMs) && a.durationMs <= 10000) &&
+              (a.fadeMs === undefined || duration(a.fadeMs) && a.fadeMs <= 5000), where); break;
           default: {
             const object = scene.objects?.find(o => o.id === a.target);
             check(object, where + " " + a.target);
@@ -86,7 +124,7 @@ const geneOrderStoryEvents = (() => {
         }
       }
     }
-    return { scenes, events, dialogues };
+    return { scenes, events, dialogues, battles, flags, growthGrantIds };
   }
 
   function patch(a) {
@@ -100,9 +138,12 @@ const geneOrderStoryEvents = (() => {
     }
   }
 
-  function create({ scenes, events, dialogues }, ui, signal) {
-    const flags = new Set(), completed = new Set(), active = new Set();
-    let scene, busy = false;
+  function create({ scenes, events, dialogues, battles, flags: knownFlags = new Set(), growthGrantIds = new Set() }, ui, signal) {
+    const flags = new Set(), completed = new Set(), active = new Set(), processedGrants = new Set();
+    const processedGrowthGrants = new Set();
+    const flagNames = new Set(knownFlags);
+    const grantIds = new Set([...events.values()].flatMap(event => event.actions.filter(action => action.type === "grantGene").map(action => action.grantId)));
+    let scene, busy = false, pendingQueue = [], execution = null, battleState = null, lastOwnedTeamIds = [];
     function matches(expr) {
       if (!expr) return true;
       if ("all" in expr) return expr.all.every(matches);
@@ -121,13 +162,132 @@ const geneOrderStoryEvents = (() => {
       ui.refresh(busy, goals.filter(e => completed.has(e.id)).length, goals.length);
     }
 
+    function snapshot() {
+      return {
+        sceneId: scene?.id ?? null,
+        flags: [...flags],
+        completedEvents: [...completed],
+        activeAutoEvents: [...active],
+        pendingEvents: [...pendingQueue],
+        processedGrants: [...processedGrants],
+        processedGrowthGrants: [...processedGrowthGrants],
+        execution: execution ? { ...execution } : null,
+        battle: battleState ? JSON.parse(JSON.stringify(battleState)) : null,
+        lastOwnedTeamIds: [...lastOwnedTeamIds]
+      };
+    }
+
+    function restore(state) {
+      check(record(state) && scenes.has(state.sceneId), "保存場所");
+      for (const [name, values, known] of [
+        ["flags", state.flags, flagNames],
+        ["completedEvents", state.completedEvents, events],
+        ["activeAutoEvents", state.activeAutoEvents, events],
+        ["pendingEvents", state.pendingEvents, events]
+      ]) {
+        check(Array.isArray(values) && new Set(values).size === values.length && values.every(id => known.has(id)), "保存" + name);
+      }
+      check(state.processedGrants === undefined || Array.isArray(state.processedGrants) && new Set(state.processedGrants).size === state.processedGrants.length && state.processedGrants.every(id => grantIds.has(id)), "保存processedGrants");
+      check(state.processedGrowthGrants === undefined || Array.isArray(state.processedGrowthGrants) &&
+        new Set(state.processedGrowthGrants).size === state.processedGrowthGrants.length && state.processedGrowthGrants.every(id => growthGrantIds.has(id)), "保存processedGrowthGrants");
+      check(state.activeAutoEvents.every(id => events.get(id).auto), "保存activeAutoEvents");
+      check(state.execution === null || record(state.execution) && events.has(state.execution.eventId) &&
+        Number.isInteger(state.execution.nextAction) && state.execution.nextAction >= 0 &&
+        state.execution.nextAction <= events.get(state.execution.eventId).actions.length, "保存execution");
+      if (state.battle !== null) {
+        check(record(state.battle) && battles.has(state.battle.battleId) &&
+          ["awaiting-result", "result-pending", "complete"].includes(state.battle.status), "保存battle");
+        const battle = battles.get(state.battle.battleId);
+        if (state.battle.status === "awaiting-result") {
+          const action = state.execution && events.get(state.execution.eventId).actions[state.execution.nextAction];
+          check(action?.type === "battle" && action.id === battle.id &&
+            state.battle.result === undefined && state.battle.resultEventId === undefined, "保存battle.awaiting-result");
+          check(Array.isArray(state.battle.rewardTargets) && new Set(state.battle.rewardTargets).size === state.battle.rewardTargets.length &&
+            state.battle.rewardTargets.every(id => typeof id === "string" && id), "保存battle.rewardTargets");
+          if (battle.playerSelection?.source === "owned") {
+            check(Array.isArray(state.battle.selectedIndividualIds) && state.battle.selectedIndividualIds.length > 0 &&
+              new Set(state.battle.selectedIndividualIds).size === state.battle.selectedIndividualIds.length &&
+              state.battle.selectedIndividualIds.every(id => typeof id === "string" && id) &&
+              state.battle.rewardTargets.length === state.battle.selectedIndividualIds.length &&
+              state.battle.rewardTargets.every((id, index) => id === state.battle.selectedIndividualIds[index]), "保存battle.ownedSelection");
+          }
+        } else {
+          check(["player", "enemy", "draw"].includes(state.battle.result) &&
+            state.battle.resultEventId === battle.resultEvents[state.battle.result] && events.has(state.battle.resultEventId), "保存battle.result");
+          if (state.battle.reward !== undefined) {
+            check(record(state.battle.reward) && ["none", "pending", "claimed"].includes(state.battle.reward.status) &&
+              Array.isArray(state.battle.reward.candidates) && new Set(state.battle.reward.candidates).size === state.battle.reward.candidates.length &&
+              state.battle.reward.candidates.every(id => typeof id === "string" && id) &&
+              Array.isArray(state.battle.reward.individualIds) && new Set(state.battle.reward.individualIds).size === state.battle.reward.individualIds.length &&
+              state.battle.reward.individualIds.every(id => state.battle.rewardTargets?.includes(id)) &&
+              Number.isSafeInteger(state.battle.reward.research) && state.battle.reward.research >= 0 &&
+              Number.isSafeInteger(state.battle.reward.individualOrder) && state.battle.reward.individualOrder >= 0 &&
+              (state.battle.reward.status !== "none" || state.battle.reward.candidates.length === 0 && state.battle.reward.research === 0 && state.battle.reward.individualIds.length === 0), "保存battle.reward");
+            const expected = rewardCandidates(battle);
+            check(state.battle.reward.candidates.length === (state.battle.result === "player" ? expected.length : 0) &&
+              state.battle.reward.candidates.every((id, index) => id === expected[index]), "保存battle.reward.candidates");
+            check(!["pending", "claimed"].includes(state.battle.reward.status) || state.battle.result === "player" &&
+              (state.battle.reward.candidates.length > 0 || state.battle.reward.research > 0 || state.battle.reward.individualIds.length > 0),
+              "保存battle.reward.status");
+            check(state.battle.reward.research === (state.battle.result === "player" ? battle.rewards?.research ?? 0 : 0) &&
+              state.battle.reward.individualOrder === (state.battle.result === "player" ? battle.rewards?.individualOrder ?? 0 : 0) &&
+              state.battle.reward.individualIds.length === (state.battle.result === "player" && state.battle.reward.individualOrder > 0 ? state.battle.rewardTargets.length : 0),
+              "保存battle.growthReward");
+            check(state.battle.reward.status !== "pending" || state.battle.reward.candidates.length > 0 || state.battle.reward.research > 0 ||
+              state.battle.reward.individualIds.length > 0, "保存battle.pendingReward");
+          }
+          if (state.battle.status === "result-pending") {
+            check(state.pendingEvents.includes(state.battle.resultEventId), "保存battle.result-pending");
+          } else {
+            check(state.completedEvents.includes(state.battle.resultEventId), "保存battle.complete");
+          }
+        }
+      }
+      scene = scenes.get(state.sceneId);
+      flags.clear(); state.flags.forEach(value => flags.add(value));
+      completed.clear(); state.completedEvents.forEach(value => completed.add(value));
+      active.clear(); state.activeAutoEvents.forEach(value => active.add(value));
+      processedGrants.clear(); (state.processedGrants ?? []).forEach(value => processedGrants.add(value));
+      processedGrowthGrants.clear(); (state.processedGrowthGrants ?? []).forEach(value => processedGrowthGrants.add(value));
+      pendingQueue = [...state.pendingEvents];
+      execution = state.execution ? { ...state.execution } : null;
+      battleState = state.battle ? { ...state.battle } : null;
+      lastOwnedTeamIds = state.lastOwnedTeamIds === undefined ? [] : [...state.lastOwnedTeamIds];
+      check(Array.isArray(lastOwnedTeamIds) && new Set(lastOwnedTeamIds).size === lastOwnedTeamIds.length &&
+        lastOwnedTeamIds.every(id => typeof id === "string" && id), "保存lastOwnedTeamIds");
+    }
+
+    function rewardCandidates(battle) {
+      const reward = battle.licenseReward;
+      if (!reward || reward.mode === "none") return [];
+      const lineup = battle.teams.enemy.map(member => typeof member === "string" ? member : member.characterId);
+      const source = reward.mode === "specific" ? reward.include : lineup;
+      return [...new Set(source)].filter(id => !reward.exclude?.includes(id) && (reward.mode !== "opponent-lineup" || !reward.include || reward.include.includes(id)));
+    }
+
+    async function offerPendingReward() {
+      const reward = battleState?.reward;
+      if (reward?.status !== "pending") return;
+      const confirmReward = ui.confirmBattleReward ?? ui.claimLicense;
+      if (typeof ui.chooseLicense !== "function" || typeof confirmReward !== "function") throw new Error("戦闘報酬を開けません。");
+      await ui.chooseLicense({ battleId: battleState.battleId, candidates: [...reward.candidates], reward: { ...reward },
+        confirm: async characterId => {
+        if ((reward.candidates.length ? !reward.candidates.includes(characterId) : characterId !== null) || reward.status !== "pending") return false;
+        reward.status = "claimed";
+        const ok = await confirmReward(battleState.battleId, characterId, snapshot());
+        if (!ok) reward.status = "pending";
+        return ok;
+      } });
+    }
+
     // One input owns the whole chain. Automatic events fire on a rising edge.
-    async function run({ to, event }) {
+    async function run({ to, event, resume = false } = {}) {
       if (busy || signal.aborted || (event && !available(event))) return;
       busy = true;
-      const visited = new Set(), pending = [];
+      const visited = new Set();
+      if (!resume) { pendingQueue = []; execution = null; }
       function schedule(id) {
-        if (id && !visited.has(id) && !pending.includes(id)) pending.push(id);
+        if (id && !visited.has(id) && !pendingQueue.includes(id)) pendingQueue.push(id);
       }
       function scan() {
         for (const e of events.values()) {
@@ -149,21 +309,127 @@ const geneOrderStoryEvents = (() => {
       }
       try {
         refresh();
-        if (to) await enter(to);
+        if (resume) {
+          if (!scene) throw new Error("再開地点がありません。");
+          await ui.enter(scene);
+        } else if (to) await enter(to);
         schedule(event);
-        while (pending.length) {
+        if (to || resume) await ui.checkpoint?.(snapshot());
+        if (resume) await offerPendingReward();
+        while (execution || pendingQueue.length) {
           signal.throwIfAborted();
-          const id = pending.shift();
-          if (!available(id)) continue;
-          visited.add(id);
-          const e = events.get(id);
-          for (const a of e.actions) {
+          if (!execution) {
+            const id = pendingQueue.shift();
+            if (!available(id)) continue;
+            visited.add(id);
+            execution = { eventId: id, nextAction: 0 };
+          }
+          const e = events.get(execution.eventId);
+          while (execution.nextAction < e.actions.length) {
             signal.throwIfAborted();
+            const a = e.actions[execution.nextAction];
+            let actionAdvanced = false;
             switch (a.type) {
               case "dialogue": {
                 const d = dialogues.get(a.id);
                 await ui.dialogue(d.lines);
                 schedule(d.onEnd);
+                break;
+              }
+              case "battle": {
+                const battle = battles.get(a.id);
+                let battleSpec = battle;
+                let rewardTargets = [];
+                if (battle.playerSelection?.source === "owned") {
+                  const savedIds = battleState?.battleId === battle.id && battleState.status === "awaiting-result"
+                    ? battleState.selectedIndividualIds : lastOwnedTeamIds;
+                  const selection = await ui.selectPlayerTeam?.(battle, savedIds ?? []);
+                  if (selection === null) {
+                    const cancelled = new Error("戦闘準備をキャンセルしました。");
+                    cancelled.code = "STORY_BATTLE_SELECTION_CANCELLED";
+                    throw cancelled;
+                  }
+                  check(record(selection) && Array.isArray(selection.individualIds) && Array.isArray(selection.members) &&
+                    selection.individualIds.length > 0 && selection.individualIds.length === selection.members.length &&
+                    new Set(selection.individualIds).size === selection.individualIds.length &&
+                    selection.individualIds.every(id => typeof id === "string" && id), "戦闘編成選択");
+                  rewardTargets = [...selection.individualIds];
+                  battleSpec = { ...battle, teams: { ...(battle.teams ?? {}), player: selection.members } };
+                  battleState = { battleId: battle.id, status: "awaiting-result", rewardTargets: [...rewardTargets],
+                    selectedIndividualIds: [...selection.individualIds], deployedIndividualIds: [...selection.individualIds] };
+                  const previousTeam = lastOwnedTeamIds;
+                  lastOwnedTeamIds = [...selection.individualIds];
+                  if (await ui.checkpoint?.(snapshot()) === false) {
+                    battleState = null; lastOwnedTeamIds = previousTeam;
+                    throw new Error("戦闘開始前のセーブに失敗しました。");
+                  }
+                } else {
+                  const configuredRoster = battle.rewardRoster ?? battle.teams?.player ?? [];
+                  rewardTargets = battle.rewards?.individualOrder
+                    ? (ui.rewardTargets ? await ui.rewardTargets(battle, configuredRoster) : configuredRoster.map(member => typeof member === "string" ? null : member.individualId).filter(Boolean))
+                    : [];
+                  check(Array.isArray(rewardTargets) && new Set(rewardTargets).size === rewardTargets.length && rewardTargets.length <= 6 &&
+                    rewardTargets.every(id => typeof id === "string" && id), "戦闘報酬対象個体");
+                  battleState = { battleId: battle.id, status: "awaiting-result", rewardTargets: [...rewardTargets] };
+                  if (await ui.checkpoint?.(snapshot()) === false) throw new Error("戦闘開始前のセーブに失敗しました。");
+                }
+                const result = await ui.battle(battleSpec);
+                check(["player", "enemy", "draw"].includes(result), "戦闘結果 " + result);
+                battleState = { ...battleState, battleId: battle.id, status: "result-pending", result,
+                  resultEventId: battle.resultEvents[result], reward: {
+                    status: result === "player" && (rewardCandidates(battle).length || battle.rewards?.research || battle.rewards?.individualOrder && battleState.rewardTargets.length) ? "pending" : "none",
+                    candidates: result === "player" ? rewardCandidates(battle) : [],
+                    research: result === "player" ? battle.rewards?.research ?? 0 : 0,
+                    individualOrder: result === "player" ? battle.rewards?.individualOrder ?? 0 : 0,
+                    individualIds: result === "player" && battle.rewards?.individualOrder ? [...battleState.rewardTargets] : []
+                  } };
+                execution.nextAction++;
+                actionAdvanced = true;
+                schedule(battle.resultEvents[result]);
+                if (battleState.reward.status === "pending") {
+                  if (await ui.checkpoint?.(snapshot()) === false) throw new Error("報酬選択前のセーブに失敗しました。");
+                  await offerPendingReward();
+                }
+                break;
+              }
+              case "grantGene": {
+                if (!processedGrants.has(a.grantId)) {
+                  processedGrants.add(a.grantId);
+                  execution.nextAction++;
+                  actionAdvanced = true;
+                  const committed = await ui.grantGene?.(a.characterId, a.grantId, snapshot());
+                  if (!committed) {
+                    processedGrants.delete(a.grantId);
+                    execution.nextAction--;
+                    throw new Error("GENEを保存できませんでした。");
+                  }
+                }
+                break;
+              }
+              case "grantResearch":
+              case "grantOrderPoints": {
+                if (!processedGrowthGrants.has(a.grantId)) {
+                  processedGrowthGrants.add(a.grantId);
+                  execution.nextAction++;
+                  actionAdvanced = true;
+                  const committed = await ui.grantGrowth?.(a, snapshot());
+                  if (!committed) {
+                    processedGrowthGrants.delete(a.grantId);
+                    execution.nextAction--;
+                    throw new Error("成長報酬を保存できませんでした。");
+                  }
+                }
+                break;
+              }
+              case "unlockSkill":
+              case "unlockGeneAssist": {
+                execution.nextAction++;
+                actionAdvanced = true;
+                const committed = await ui.unlockTraining?.(a, snapshot());
+                if (!committed) {
+                  execution.nextAction--;
+                  throw new Error("技術の解禁を保存できませんでした。");
+                }
                 break;
               }
               case "setFlag":
@@ -173,26 +439,55 @@ const geneOrderStoryEvents = (() => {
                 break;
               case "changeScene": await enter(a.to); break;
               case "wait": await ui.wait(a.ms); break;
+              case "environment": await ui.environment(a, signal); break;
               default: await ui.object(a.target, patch(a), a.ms ?? 0, a.type === "resetObject");
             }
             signal.throwIfAborted();
+            if (!actionAdvanced) execution.nextAction++;
             refresh();
+            if (a.type === "changeScene") await ui.checkpoint?.(snapshot());
           }
+          const id = e.id;
           completed.add(id);
+          execution = null;
+          if (battleState?.status === "result-pending" && battleState.resultEventId === id) battleState.status = "complete";
           schedule(e.onEnd);
           scan();
+          await ui.checkpoint?.(snapshot());
         }
       } catch (error) {
         if (!signal.aborted) {
-          for (const id of [...pending, ...visited]) if (!completed.has(id)) active.delete(id);
-          ui.error(error);
+          if (error?.code === "STORY_BATTLE_SELECTION_CANCELLED") {
+            if (execution) active.delete(execution.eventId);
+            battleState = null;
+            pendingQueue = [];
+          } else {
+            for (const id of [...pendingQueue, ...visited]) if (!completed.has(id)) active.delete(id);
+            pendingQueue = [];
+            ui.error(error);
+          }
+          execution = null;
         }
       } finally {
         busy = false;
         if (!signal.aborted) refresh();
       }
     }
-    return { run, matches, available, get busy() { return busy; } };
+    async function updateBattleSelection(individualIds) {
+      if (!busy || battleState?.status !== "awaiting-result" || !Array.isArray(individualIds) || !individualIds.length ||
+          new Set(individualIds).size !== individualIds.length || individualIds.some(id => typeof id !== "string" || !id)) return false;
+      const priorBattle = JSON.parse(JSON.stringify(battleState));
+      const priorTeam = [...lastOwnedTeamIds];
+      battleState.selectedIndividualIds = [...individualIds];
+      battleState.deployedIndividualIds = [...individualIds];
+      battleState.rewardTargets = [...individualIds];
+      lastOwnedTeamIds = [...individualIds];
+      if (await ui.checkpoint?.(snapshot()) === false) {
+        battleState = priorBattle; lastOwnedTeamIds = priorTeam; return false;
+      }
+      return true;
+    }
+    return { run, restore, snapshot, matches, available, updateBattleSelection, get busy() { return busy; } };
   }
   return { compile, create };
 })();

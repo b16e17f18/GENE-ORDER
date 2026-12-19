@@ -1,10 +1,24 @@
 {
   "start": "special_office",
+  "growth": {
+    "maxRankPoints": 40,
+    "maxIndividualPoints": 25,
+    "maxTotalPoints": 65,
+    "maxPerStat": 32,
+    "ranks": [
+      {"id": "rank_01", "label": "試作段階1", "researchRequired": 0, "orderPoints": 0, "geneOrderUnlocked": false},
+      {"id": "rank_02", "label": "試作段階2", "researchRequired": 5, "orderPoints": 10, "geneOrderUnlocked": true},
+      {"id": "rank_03", "label": "試作段階3", "researchRequired": 10, "orderPoints": 20, "geneOrderUnlocked": true},
+      {"id": "rank_04", "label": "試作段階4", "researchRequired": 15, "orderPoints": 30, "geneOrderUnlocked": true},
+      {"id": "rank_05", "label": "試作段階5", "researchRequired": 20, "orderPoints": 40, "geneOrderUnlocked": true}
+    ]
+  },
   "scenes": [
     {
       "id": "special_office",
       "name": "特命調査室",
       "background": "./asset/story/background/special_office.svg",
+      "facilities": {"geneOrder": true, "skillChange": true, "geneAssist": false},
       "hint": "右の扉から森林管理区画へ出発する",
       "hotspots": [
         {
@@ -18,6 +32,19 @@
           "enabledIf": {
             "flag": "received_mission"
           }
+        },
+        {
+          "id": "project_terminal",
+          "label": "報告して模擬戦へ",
+          "x": 0.38,
+          "y": 0.68,
+          "width": 0.18,
+          "height": 0.24,
+          "event": "report_project",
+          "visibleIf": {"all": [
+            {"flag": "forest_event_done"},
+            {"not": {"done": "report_project"}}
+          ]}
         }
       ],
       "onEnter": "briefing",
@@ -30,6 +57,7 @@
       "id": "forest_entrance",
       "name": "森林管理区画・入口",
       "background": "./asset/story/background/forest_entrance.svg",
+      "facilities": {"geneOrder": false, "skillChange": false, "geneAssist": false},
       "hint": "右手の黄色い花が咲く藪を調べる",
       "back": "special_office",
       "hotspots": [
@@ -55,6 +83,7 @@
       "id": "forest_deep",
       "name": "森林管理区画・奥地",
       "background": "./asset/story/background/forest_deep.svg",
+      "facilities": {"geneOrder": false, "skillChange": false, "geneAssist": false},
       "hint": "蛇・燕・足跡を調べる",
       "back": "forest_entrance",
       "hotspots": [
@@ -144,7 +173,8 @@
     "checked_swallow",
     "checked_footprints",
     "checked_quantum",
-    "forest_event_done"
+    "forest_event_done",
+    "project_battle_done"
   ],
   "dialogues": [
     {
@@ -210,9 +240,60 @@
         },
         {
           "speaker": "デイビッド",
-          "text": "これで三つとも確認できたな。入口を通って特命調査室へ戻ろう。"
+          "text": "報告書に追記するか。入口を通って特命調査室へ戻ろう。"
         }
       ]
+    },
+    {
+      "id": "project_intro",
+      "lines": [
+        {"speaker": "デイビッド", "text": "調査報告を確認した。記録されたジーンを相手に、既存の訓練戦闘で動きを確かめよう。"}
+      ]
+    },
+    {
+      "id": "project_win",
+      "lines": [
+        {"speaker": "デイビッド", "text": "勝利だ。戦闘結果を報告書に記録しておこう。"}
+      ],
+      "onEnd": "finish_project_battle"
+    },
+    {
+      "id": "project_loss",
+      "lines": [
+        {"speaker": "デイビッド", "text": "今回は敗北だ。編成と体力は初期状態から再戦できる。端末からもう一度挑戦しよう。"}
+      ],
+      "onEnd": "finish_project_battle"
+    },
+    {
+      "id": "project_draw",
+      "lines": [
+        {"speaker": "デイビッド", "text": "引き分けだった。記録を残した。必要なら端末から再戦できる。"}
+      ],
+      "onEnd": "finish_project_battle"
+    }
+  ],
+  "battles": [
+    {
+      "id": "forest_report_trial",
+      "scene": "special_office",
+      "npcName": "管理区画訓練班",
+      "teams": {
+        "player": [
+          {"characterId": "character_001", "skills": ["skill_001", "skill_002", "skill_005", "skill_006"]},
+          {"characterId": "character_004", "skills": ["skill_013", "skill_014", "skill_015", "skill_016"]}
+        ],
+        "enemy": [
+          {"characterId": "character_019", "skills": ["skill_024", "skill_052", "skill_053", "skill_088"]}
+        ]
+      },
+      "mustWin": false,
+      "licenseReward": {"mode": "opponent-lineup"},
+      "rewards": {"research": 5},
+      "resultEvents": {
+        "player": "project_result_win",
+        "enemy": "project_result_loss",
+        "draw": "project_result_draw"
+      }
     }
   ],
   "events": [
@@ -316,6 +397,14 @@
           "image": "./asset/character/character_043_water.png"
         },
         {
+          "type": "environment",
+          "effect": "fog",
+          "active": true,
+          "intensity": 0.28,
+          "durationMs": 2600,
+          "fadeMs": 700
+        },
+        {
           "type": "dialogue",
           "id": "color_note"
         },
@@ -373,6 +462,13 @@
         {
           "type": "wait",
           "ms": 300
+        },
+        {
+          "type": "environment",
+          "effect": "rain",
+          "active": true,
+          "intensity": 0.55,
+          "fadeMs": 1700
         }
       ]
     },
@@ -394,6 +490,40 @@
           "value": true
         }
       ]
+    },
+    {
+      "id": "report_project",
+      "scene": "special_office",
+      "once": true,
+      "when": {"flag": "forest_event_done"},
+      "actions": [
+        {"type": "dialogue", "id": "project_intro"},
+        {"type": "battle", "id": "forest_report_trial"}
+      ]
+    },
+    {
+      "id": "project_result_win",
+      "scene": "special_office",
+      "once": false,
+      "actions": [{"type": "dialogue", "id": "project_win"}]
+    },
+    {
+      "id": "project_result_loss",
+      "scene": "special_office",
+      "once": false,
+      "actions": [{"type": "dialogue", "id": "project_loss"}]
+    },
+    {
+      "id": "project_result_draw",
+      "scene": "special_office",
+      "once": false,
+      "actions": [{"type": "dialogue", "id": "project_draw"}]
+    },
+    {
+      "id": "finish_project_battle",
+      "scene": "special_office",
+      "once": false,
+      "actions": [{"type": "setFlag", "flag": "project_battle_done", "value": true}]
     }
   ]
 }

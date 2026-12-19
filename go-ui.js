@@ -78,6 +78,32 @@ const geneOrderUI = (() => {
     });
   }
 
+  function storyTeam(members, side, settings, data, limit) {
+    if (!Array.isArray(members) || !members.length || limit !== null && members.length > limit) throw new Error(limit === null
+      ? "各チームに1体以上選んでください。" : `各チームは1〜${limit}体を選んでください。`);
+    const identities = members.map(member => member.individualId ?? member.characterId);
+    if (new Set(identities).size !== identities.length || members.some((member, index) =>
+      members.some((other, otherIndex) => otherIndex !== index && other.characterId === member.characterId) && !member.individualId)) {
+      throw new Error("同種GENEの複数編成には別々の個体IDが必要です。");
+    }
+    return members.map((member, index) => {
+      const base = data.characterMap.get(member.characterId);
+      if (!base) throw new Error("ストーリー戦闘のGENEが存在しません：" + member.characterId);
+      const skills = member.skills ?? settings.skillIds?.[side]?.[base.character_id] ?? base.skillIds;
+      if (!Array.isArray(skills) || !skills.length || skills.length > 4 || new Set(skills).size !== skills.length ||
+          skills.some((id) => !data.skills.has(id))) throw new Error("ストーリー戦闘の技指定が不正です：" + base.character_id);
+      const storyIndividualId = member.individualId ?? `story:${side}:${index}:${member.characterId}`;
+      const combatProfile = member.combatProfile;
+      if (combatProfile && (combatProfile.character_id !== member.characterId || combatProfile.individual_id !== storyIndividualId ||
+          ![combatProfile.hp, combatProfile.phy_atk, combatProfile.phy_def, combatProfile.sp_atk, combatProfile.sp_def, combatProfile.speed]
+            .every(value => Number.isSafeInteger(value) && value > 0))) throw new Error("所有個体の戦闘プロフィールが不正です。");
+      const customized = { ...(combatProfile ?? base), individual_id: storyIndividualId, story_individual_id: storyIndividualId, skillIds: [...skills] };
+      const issue = fighterIssue(customized, data);
+      if (issue) throw new Error(issue);
+      return customized;
+    });
+  }
+
   function usableRandomRoster(data) {
     return [...new Map(data.characters.filter((base) => base.character_id && base.name &&
       Number.isSafeInteger(base.slot) && base.slot > 0 && !fighterIssue(base, data))
@@ -134,13 +160,13 @@ const geneOrderUI = (() => {
       fields: Object.fromEntries([...SIDES, "shared"].map((side) => [side, new Map([...(battle.fields[side] ?? [])].map(([id, entry]) => [id, { ...entry }]))])) };
   }
 
-  function createMatch(data, settings, { limit = TEAM_LIMIT, random, aiRoll = aiRandom } = {}) {
+  function createMatch(data, settings, { limit = TEAM_LIMIT, storyPlayerLimit = limit, random, aiRoll = aiRandom } = {}) {
     const { team, lead, mode } = settings;
     if (!Object.hasOwn(MODES, mode)) throw new Error("対戦モードが不明です。");
     const go = geneOrderBattle;
     const battle = go.createBattle({
-      player: orderedTeam(team.player, lead.player, data, limit),
-      enemy: orderedTeam(team.enemy, lead.enemy, data, limit),
+      player: settings.storyMembers ? storyTeam(settings.storyMembers.player, "player", settings, data, storyPlayerLimit) : orderedTeam(team.player, lead.player, data, limit),
+      enemy: settings.storyMembers ? storyTeam(settings.storyMembers.enemy, "enemy", settings, data, limit) : orderedTeam(team.enemy, lead.enemy, data, limit),
       skills: data.skills, effects: data.effects, battleEffects: data.battleEffects, elements: data.elements, species: data.speciesMap,
       powerRules: data.powerRules, passives: data.passives, forms:data.forms, effectiveness: data.effectiveness,
       manualSwitches: true, random, captureFrame,
@@ -316,8 +342,31 @@ const geneOrderUI = (() => {
     }
     skillDialog.setAttribute("aria-label", "技の詳細");
     skillDialog.innerHTML = '<div class="detail-header"><strong>技の詳細</strong><form method="dialog"><button class="small-button" autofocus>閉じる</button></form></div><div class="go-skill-dialog-content"></div>';
-    const story = geneOrderStory.create(data.characterMap);
-    shell.append(title, story.view, setup, arena, dex, chartDialog, skillDialog);
+    const storySave = geneOrderStorySave.create();
+    const story = geneOrderStory.create(data.characterMap, data.skills, startStoryBattle, storySave);
+    const storyTestEnabled = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname) &&
+      new URLSearchParams(location.search).get("goStoryTest") === "s9d";
+    const storyTestSave = storyTestEnabled
+      ? geneOrderStorySave.create(null, "gene-order.story.dev-s9d-autosave") : null;
+    const storyTest = storyTestEnabled
+      ? geneOrderStory.create(data.characterMap, data.skills, startStoryBattle, storyTestSave,
+        { dataUrl: "./data/story/dev/s9d-integration.json" }) : null;
+    let activeStory = story;
+    let activeStorySave = storySave;
+    const storySaveChoice = document.createElement("dialog");
+    storySaveChoice.className = "detail-panel go-story-save-choice";
+    storySaveChoice.dataset.goTheme = "sf";
+    storySaveChoice.dataset.goAtmosphere = "showcase";
+    storySaveChoice.innerHTML = `<div class="detail-header"><strong>ストーリーモード</strong>
+      <form method="dialog"><button class="small-button" type="submit">戻る</button></form></div>
+      <p class="command-note" data-save-status role="status"></p>
+      <div class="setup-actions">
+        <button class="primary-button" type="button" data-story-new>はじめから</button>
+        <button class="primary-button" type="button" data-story-continue disabled>つづきから</button>
+        ${storyTestEnabled ? '<button class="small-button" type="button" data-story-test>開発検証 S9-D</button>' : ""}
+        <button class="small-button" type="button" data-story-back>戻る</button>
+      </div>`;
+    shell.append(title, story.view, ...(storyTest ? [storyTest.view] : []), setup, arena, dex, chartDialog, skillDialog, storySaveChoice);
     root.append(shell);
     const $ = (id) => shell.querySelector("#" + id);
     const debugBack = document.createElement("button");
@@ -359,10 +408,12 @@ const geneOrderUI = (() => {
     }
 
     let match;
+    let activeStoryBattle = null;
     let randomBattle = false;
     let randomOpponent = false;
     let lastMatchSettings = null;
     let currentBattleBgm = "";
+    let continueState = null;
     let phase = "choice";
     let turnSide = "player";
     let selected = {};
@@ -373,6 +424,10 @@ const geneOrderUI = (() => {
     let epoch = 0;
     let motion;
     let finishWait;
+    const storyBattleHeading = document.createElement("p");
+    storyBattleHeading.className = "go-story-battle-heading";
+    storyBattleHeading.setAttribute("aria-live", "polite");
+    arena.prepend(storyBattleHeading);
     arena.style.setProperty("--go-hp-transition-ms", PLAYBACK_TIMING.hpGauge + "ms");
 
     function skipping() {
@@ -393,10 +448,17 @@ const geneOrderUI = (() => {
     }
 
     function setPage(next) {
-      if (next !== "story") story.stop();
+      if (next !== "story") {
+        if (next === "battle" && activeStoryBattle) activeStory.suspend();
+        else activeStory.stop();
+      }
       debug.hidden = next !== "debug";
       shell.classList.toggle("is-hidden", next === "debug");
-      for (const [name, view] of [["title", title], ["story", story.view], ["setup", setup], ["battle", arena]]) view.classList.toggle("is-hidden", name !== next);
+      title.classList.toggle("is-hidden", next !== "title");
+      story.view.classList.toggle("is-hidden", next !== "story" || activeStory !== story);
+      if (storyTest) storyTest.view.classList.toggle("is-hidden", next !== "story" || activeStory !== storyTest);
+      setup.classList.toggle("is-hidden", next !== "setup");
+      arena.classList.toggle("is-hidden", next !== "battle");
     }
 
     function showPage(next) {
@@ -414,8 +476,154 @@ const geneOrderUI = (() => {
       stopBgm();
       $("battleAnimationLayer").replaceChildren();
       setPage(next);
-      if (next === "story") story.start();
+      if (next === "story") activeStory.start();
       if (next === "setup") renderSetup();
+    }
+
+    async function openStorySaveChoice(testScenario = false) {
+      activeStory = testScenario && storyTest ? storyTest : story;
+      activeStorySave = testScenario && storyTest ? storyTestSave : storySave;
+      const continueButton = storySaveChoice.querySelector("[data-story-continue]");
+      const status = storySaveChoice.querySelector("[data-save-status]");
+      continueButton.disabled = true;
+      continueState = null;
+      status.textContent = "";
+      if (!storySaveChoice.open) storySaveChoice.showModal();
+      const stored = activeStorySave.read();
+      if (stored.status === "empty") status.textContent = "セーブデータはありません。";
+      else if (stored.status === "valid") {
+        status.textContent = "セーブデータを確認しています…";
+        const checked = await activeStory.inspectSave(stored.state);
+        if (storySaveChoice.open && checked.ok) {
+          continueState = stored.state;
+          continueButton.disabled = false;
+          status.textContent = "続きから再開できます。";
+        } else if (storySaveChoice.open) status.textContent = checked.error;
+      } else status.textContent = stored.error || "セーブデータを読み込めません。";
+    }
+
+    storySaveChoice.querySelector("[data-story-new]").addEventListener("click", () => {
+      const stored = activeStorySave.read();
+      if (stored.status !== "empty") {
+        const message = stored.status === "valid"
+          ? "既存のストーリーセーブを上書きして、はじめから開始しますか？"
+          : "セーブデータを読み込めません。既存データを上書きして、はじめから開始しますか？";
+        if (!window.confirm(message)) return;
+      }
+      continueState = null;
+      storySaveChoice.close();
+      setPage("story");
+      void activeStory.start();
+    });
+    storySaveChoice.querySelector("[data-story-continue]").addEventListener("click", () => {
+      if (!continueState) return;
+      const state = continueState;
+      continueState = null;
+      storySaveChoice.close();
+      setPage("story");
+      void activeStory.start(state);
+    });
+    storySaveChoice.querySelector("[data-story-back]").addEventListener("click", () => storySaveChoice.close());
+    storySaveChoice.querySelector("[data-story-test]")?.addEventListener("click", () => void openStorySaveChoice(true));
+
+    function storyBattleSettings(spec) {
+      const id = member => typeof member === "string" ? member : member.characterId;
+      const skillIds = Object.fromEntries(["player", "enemy"].map(side => [side,
+        Object.fromEntries(spec.teams[side].filter(member => typeof member !== "string" && member.skills)
+          .map(member => [member.characterId, [...member.skills]]))]));
+      return {
+        mode: "enemy",
+        team: { player: spec.teams.player.map(id), enemy: spec.teams.enemy.map(id) },
+        lead: { player: id(spec.teams.player[0]), enemy: id(spec.teams.enemy[0]) },
+        skillIds,
+        storyOwnedSlotSelection: spec.playerSelection?.source === "owned",
+        storyMembers: Object.fromEntries(["player", "enemy"].map(side => [side, spec.teams[side].map(member =>
+          typeof member === "string" ? { characterId: member } : { ...member })]))
+      };
+    }
+
+    function startStoryBattle(spec, signal) {
+      if (activeStoryBattle) return Promise.reject(new Error("ストーリー戦闘はすでに実行中です。"));
+      const previous = {
+        mode: settings.mode,
+        team: { player: [...settings.team.player], enemy: [...settings.team.enemy] },
+        lead: { ...settings.lead },
+        hadSkillIds: Object.hasOwn(settings, "skillIds"),
+        skillIds: settings.skillIds,
+        hadStoryMembers: Object.hasOwn(settings, "storyMembers"),
+        storyMembers: settings.storyMembers,
+        hadStoryOwnedSlotSelection: Object.hasOwn(settings, "storyOwnedSlotSelection"),
+        storyOwnedSlotSelection: settings.storyOwnedSlotSelection
+      };
+      return new Promise((resolve, reject) => {
+        const context = { spec, resolve, reject, signal, previous, settled: false,
+          selectionIds: spec.playerSelection?.source === "owned" ? spec.teams.player.map(member => member.individualId) : [] };
+        activeStoryBattle = context;
+        Object.assign(settings, storyBattleSettings(spec));
+        storyBattleHeading.textContent = "NPC戦闘　" + spec.npcName;
+        function restoreSettings() {
+          settings.mode = previous.mode;
+          settings.team = previous.team;
+          settings.lead = previous.lead;
+          if (previous.hadSkillIds) settings.skillIds = previous.skillIds;
+          else delete settings.skillIds;
+          if (previous.hadStoryMembers) settings.storyMembers = previous.storyMembers;
+          else delete settings.storyMembers;
+          if (previous.hadStoryOwnedSlotSelection) settings.storyOwnedSlotSelection = previous.storyOwnedSlotSelection;
+          else delete settings.storyOwnedSlotSelection;
+        }
+        context.restoreSettings = restoreSettings;
+        const abort = () => {
+          if (activeStoryBattle !== context || context.settled) return;
+          context.settled = true;
+          activeStoryBattle = null;
+          storyBattleHeading.textContent = "";
+          restoreSettings();
+          reject(signal.reason ?? new DOMException("戦闘が中断されました。", "AbortError"));
+        };
+        context.abort = abort;
+        signal.addEventListener("abort", abort, { once: true });
+        if (!start()) {
+          signal.removeEventListener("abort", abort);
+          activeStoryBattle = null;
+          context.settled = true;
+          restoreSettings();
+          reject(new Error($("go-team-notice").textContent || "NPC戦闘を開始できません。"));
+        }
+      });
+    }
+
+    async function retryStoryBattle() {
+      if (!activeStoryBattle || phase !== "finished") return;
+      try {
+        if (activeStoryBattle.spec.playerSelection?.source === "owned") {
+          const selected = await activeStory.reselectBattleTeam(activeStoryBattle.spec, activeStoryBattle.selectionIds ?? []);
+          if (!selected) return;
+          activeStoryBattle.selectionIds = [...selected.individualIds];
+          activeStoryBattle.spec = { ...activeStoryBattle.spec, teams: { ...activeStoryBattle.spec.teams, player: selected.members } };
+          Object.assign(settings, storyBattleSettings(activeStoryBattle.spec));
+        }
+      } catch (error) {
+        storyBattleHeading.textContent = "編成を保存できませんでした。" + error.message;
+        return;
+      }
+      storyBattleHeading.textContent = "NPC戦闘　" + activeStoryBattle.spec.npcName;
+      start();
+    }
+
+    function continueStoryBattle() {
+      const context = activeStoryBattle;
+      if (!context || context.settled || phase !== "finished") return;
+      const result = match.battle.winner;
+      context.settled = true;
+      activeStoryBattle = null;
+      storyBattleHeading.textContent = "";
+      context.signal.removeEventListener("abort", context.abort);
+      context.restoreSettings();
+      stopBgm();
+      activeStory.resume();
+      setPage("story");
+      context.resolve(result);
     }
 
     const typeBadge = (id) => {
@@ -761,6 +969,15 @@ const geneOrderUI = (() => {
       $("go-battle-chart").disabled = blocking || forced;
       if (phase === "finished") {
         const label = battle.winner === "draw" ? "引き分け" : battle.winner === "player" ? "勝利" : "敗北";
+        if (activeStoryBattle) {
+          const retry = activeStoryBattle.spec.mustWin && battle.winner !== "player";
+          $("enemyInfoPanel").innerHTML = `<div class="battle-inspect-header"><strong class="detail-title">${label}</strong></div>
+            <p class="command-note">${retry ? "勝利が必要です。編成と能力を初期状態に戻して再挑戦できます。" : "戦闘結果をストーリーへ反映します。"}</p>
+            <div class="setup-actions">${retry
+              ? '<button class="primary-button" type="button" data-go-story-retry>再挑戦</button>'
+              : '<button class="primary-button" type="button" data-go-story-continue>探索へ戻る</button>'}</div>`;
+          return;
+        }
         $("enemyInfoPanel").innerHTML = `<div class="battle-inspect-header"><strong class="detail-title">${label}</strong></div>
           <div class="setup-actions"><button class="primary-button" type="button" data-go-replay>${randomBattle || randomOpponent ? "同じ編成で再戦" : "再戦"}</button>
             ${randomBattle ? '<button class="primary-button" type="button" data-go-random-battle>再抽選して対戦</button>' : ""}
@@ -853,31 +1070,33 @@ const geneOrderUI = (() => {
       try {
         const next = replay ? lastMatchSettings : settings.mode === "random-enemy"
           ? randomOpponentSettings(data, settings.team.player, aiRandom, settings.lead.player) : settings;
-        match = createMatch(data, next, { limit });
+        match = createMatch(data, next, { limit, storyPlayerLimit: settings.storyOwnedSlotSelection ? null : limit });
         lastMatchSettings = { mode: next.mode, team: { player: [...next.team.player], enemy: [...next.team.enemy] }, lead: { ...next.lead } };
         if (!replay) randomOpponent = settings.mode === "random-enemy";
-      } catch (error) {
-        $("go-team-notice").textContent = error.message;
-        return;
-      }
-      epoch++;
-      expandedMoveId = null;
-      randomBattle = random;
-      finishWait?.();
-      motion?.cancel();
-      phase = "choice";
-      turnSide = "player";
-      selected = {};
-      switchOpen = false;
-      inspectSide = null; switchPreview = null;
-      $("go-official-log").replaceChildren();
-      setPage("battle");
-      currentBattleBgm = randomBattleModeBgmId(aiRandom);
-      if ($("go-battle-bgm").checked && currentBattleBgm) playBgm(currentBattleBgm);
-      for (const entry of match.battle.startEvents) appendLog(describeGeneOrderEvent(entry));
-      message("");
-      drawBoard(captureFrame(match.battle));
-      renderCommands();
+        epoch++;
+        expandedMoveId = null;
+        randomBattle = random;
+        finishWait?.();
+        motion?.cancel();
+        phase = "choice";
+        turnSide = "player";
+        if (!activeStoryBattle) storyBattleHeading.textContent = "";
+        selected = {};
+        switchOpen = false;
+        inspectSide = null; switchPreview = null;
+        $("go-official-log").replaceChildren();
+        setPage("battle");
+        currentBattleBgm = randomBattleModeBgmId(aiRandom);
+        if ($("go-battle-bgm").checked && currentBattleBgm) playBgm(currentBattleBgm);
+        for (const entry of match.battle.startEvents) appendLog(describeGeneOrderEvent(entry));
+        message("");
+        drawBoard(captureFrame(match.battle));
+        renderCommands();
+        return true;
+    } catch (error) {
+      $("go-team-notice").textContent = error.message;
+      return false;
+    }
     }
 
     function startRandomBattle() {
@@ -1049,7 +1268,10 @@ const geneOrderUI = (() => {
       // choose() clears expandedMoveId on acceptance; resolving phases still reject actions.
       const moveCardStep = command.goConfirmSwitch !== undefined || command.goOpenMove || (command.goMove && command.goMove === expandedMoveId);
       if (battleAction && event.detail > 1 && !moveCardStep) return;
+      if (command.goPage === "story") return void openStorySaveChoice();
       if (command.goPage) return showPage(command.goPage);
+      if (Object.hasOwn(command, "goStoryRetry")) return retryStoryBattle();
+      if (Object.hasOwn(command, "goStoryContinue")) return continueStoryBattle();
       if (Object.hasOwn(command, "goRandomBattle")) return startRandomBattle();
       if (Object.hasOwn(command, "goRerollOpponent")) return start();
       if (Object.hasOwn(command,"goSwitchBack")) { switchPreview=null;renderCommands();return; }

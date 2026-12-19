@@ -25,8 +25,9 @@ const geneOrderStory = (() => {
     }
   }
 
-  function validate(data, characterMap) {
+  function validate(data, characterMap, skillMap, learnsetRows = []) {
     if (!Array.isArray(data?.scenes)) throw new Error("場所一覧がありません。");
+    const growth = geneOrderStoryGrowth.compile(data.growth);
     const scenes = new Map();
     for (const scene of data.scenes) {
       if (!nonempty(scene?.id) || scenes.has(scene.id) || !nonempty(scene.name) ||
@@ -35,9 +36,14 @@ const geneOrderStory = (() => {
       }
       scenes.set(scene.id, scene);
     }
+    const canLearnSkill = (characterId, skillId) => characterMap.get(characterId)?.skillIds?.includes(skillId) === true ||
+      geneOrderTraining.learnedSkills(learnsetRows, characterId).some(row => row.skill_id === skillId && skillMap?.has(skillId));
     if (!scenes.has(data.start)) throw new Error("開始地点が存在しません。");
     for (const scene of scenes.values()) {
       if (scene.back !== undefined && !scenes.has(scene.back)) throw new Error(scene.id + " の戻り先が不正です。");
+      if (scene.facilities !== undefined && (!scene.facilities || typeof scene.facilities !== "object" || Array.isArray(scene.facilities) ||
+          Object.keys(scene.facilities).some(key => !["geneOrder", "skillChange", "geneAssist"].includes(key)) ||
+          Object.values(scene.facilities).some(value => typeof value !== "boolean"))) throw new Error(scene.id + " の育成設備定義が不正です。");
       const ids = new Set();
       if (scene.objects !== undefined && !Array.isArray(scene.objects)) {
         throw new Error(scene.id + " の配置一覧が不正です。");
@@ -60,11 +66,68 @@ const geneOrderStory = (() => {
         }
       }
     }
-    return geneOrderStoryEvents.compile({ events: [], dialogues: [], flags: [], ...data }, scenes,
-      (object, changes) => validateObject({ ...defaults, ...object, ...changes }, characterMap));
+    for (const battle of data.battles ?? []) {
+      const teams = battle?.teams;
+      const playerSelection = battle?.playerSelection;
+      const ownedSource = playerSelection?.source === "owned";
+      if (!nonempty(battle?.id) || !nonempty(battle.npcName) || typeof battle.mustWin !== "boolean" ||
+          !teams || !Array.isArray(teams.enemy) || !teams.enemy.length || teams.enemy.length > 4 ||
+          ownedSource && (teams.player !== undefined && (!Array.isArray(teams.player) || teams.player.length > 0) ||
+            !Number.isSafeInteger(playerSelection.slotLimit) || playerSelection.slotLimit <= 0 ||
+            typeof playerSelection.revealEnemyRoster !== "boolean" || typeof playerSelection.allowCancel !== "boolean" ||
+            Object.keys(playerSelection).some(key => !["source", "slotLimit", "revealEnemyRoster", "allowCancel"].includes(key))) ||
+          !ownedSource && (!Array.isArray(teams.player) || !teams.player.length || teams.player.length > 4 || playerSelection !== undefined) ||
+          !scenes.has(battle.scene) || !battle.resultEvents || typeof battle.resultEvents !== "object") {
+        throw new Error("NPC戦闘の定義が不正です：" + (battle?.id ?? "未設定"));
+      }
+      const battleRosters = ownedSource ? [teams.enemy] : [teams.player, teams.enemy];
+      for (const roster of battleRosters) {
+        const ids = roster.map(member => typeof member === "string" ? member : member?.characterId);
+        const identities = roster.map((member, index) => typeof member === "string" ? ids[index] : member?.individualId ?? ids[index]);
+        if (new Set(identities).size !== roster.length || roster.some((member, index) => {
+          const skills = typeof member === "string" ? undefined : member?.skills;
+          return !characterMap?.has(ids[index]) || (typeof member !== "string" &&
+            (!member || typeof member !== "object" || Object.keys(member).some(key => !["characterId", "skills", "individualId"].includes(key)) ||
+              member.individualId !== undefined && (typeof member.individualId !== "string" || !member.individualId.trim()))) ||
+            (skills !== undefined && (!Array.isArray(skills) || !skills.length || skills.length > 4 ||
+              new Set(skills).size !== skills.length || skills.some(id => !skillMap?.has(id))));
+        })) {
+          throw new Error("NPC戦闘の編成が不正です：" + battle.id);
+        }
+      }
+      const reward = battle.licenseReward;
+      if (reward !== undefined) {
+        if (!reward || typeof reward !== "object" || Array.isArray(reward) ||
+            !["none", "opponent-lineup", "specific"].includes(reward.mode) ||
+            Object.keys(reward).some(key => !["mode", "include", "exclude"].includes(key)) ||
+            reward.include !== undefined && (!Array.isArray(reward.include) || new Set(reward.include).size !== reward.include.length || reward.include.some(id => !characterMap?.has(id))) ||
+            reward.exclude !== undefined && (!Array.isArray(reward.exclude) || new Set(reward.exclude).size !== reward.exclude.length || reward.exclude.some(id => !characterMap?.has(id))) ||
+            reward.mode === "specific" && (!Array.isArray(reward.include) || !reward.include.length) ||
+            reward.mode === "none" && ((reward.include?.length ?? 0) > 0 || (reward.exclude?.length ?? 0) > 0)) {
+          throw new Error("ライセンス報酬の定義が不正です：" + battle.id);
+        }
+      }
+      if (battle.rewards !== undefined && (!battle.rewards || typeof battle.rewards !== "object" || Array.isArray(battle.rewards) ||
+          Object.keys(battle.rewards).some(key => !["research", "individualOrder"].includes(key)) ||
+          battle.rewards.research !== undefined && (!Number.isSafeInteger(battle.rewards.research) || battle.rewards.research <= 0) ||
+          battle.rewards.individualOrder !== undefined && (!Number.isSafeInteger(battle.rewards.individualOrder) || battle.rewards.individualOrder < 1 || battle.rewards.individualOrder > 5))) {
+        throw new Error("戦闘成長報酬の定義が不正です：" + battle.id);
+      }
+      if (battle.rewardRoster !== undefined && (!Array.isArray(battle.rewardRoster) || battle.rewardRoster.length < 1 || battle.rewardRoster.length > 6 ||
+          battle.rewardRoster.some(member => !member || typeof member !== "object" || !nonempty(member.individualId)) ||
+          new Set(battle.rewardRoster.map(member => member.individualId)).size !== battle.rewardRoster.length)) {
+        throw new Error("個体別ポイントの対象編成が不正です：" + battle.id);
+      }
+    }
+    const compiled = geneOrderStoryEvents.compile({ events: [], dialogues: [], flags: [], ...data }, scenes,
+      (object, changes) => validateObject({ ...defaults, ...object, ...changes }, characterMap), characterMap, skillMap, canLearnSkill);
+    compiled.growth = growth;
+    return compiled;
   }
 
-  function create(characterMap) {
+  function create(characterMap, skillMap, startBattle, saveStore = geneOrderStorySave.create(), options = {}) {
+    const dataUrl = typeof options.dataUrl === "string" && options.dataUrl.startsWith("./data/story/")
+      ? options.dataUrl : "./data/story/story.json";
     const view = document.createElement("section");
     view.className = "go-story is-hidden";
     view.dataset.goTheme = "sf";
@@ -74,6 +137,7 @@ const geneOrderStory = (() => {
       <header>
         <button type="button" class="go-theme-button" data-back><span>戻る</span></button>
         <h1 tabindex="-1" aria-live="polite"></h1>
+        <button type="button" class="go-theme-button" data-owned>所有GENE</button>
         <button type="button" class="go-theme-button" data-go-page="title"><span>タイトルへ</span></button>
       </header>
       <div class="go-story-viewport"><div class="go-story-stage"></div></div>
@@ -83,16 +147,593 @@ const geneOrderStory = (() => {
       <footer>
         <p role="status"></p>
         <label><input type="checkbox">開発用・判定表示</label>
-      </footer>`;
+      </footer>
+      <dialog class="go-story-owned" data-owned-dialog aria-labelledby="go-story-owned-title">
+        <h2 id="go-story-owned-title">所有GENE</h2><p data-owned-summary></p>
+        <div data-owned-list></div><section data-owned-detail hidden></section>
+        <button type="button" class="go-theme-button" data-owned-close>閉じる</button>
+      </dialog>
+      <dialog class="go-story-license" data-license-dialog aria-labelledby="go-story-license-title">
+        <h2 id="go-story-license-title" data-license-title>戦闘報酬</h2>
+        <p data-license-prompt></p><div data-license-list></div>
+        <p data-license-reward></p>
+        <p data-license-status role="status"></p><button type="button" class="go-theme-button" data-license-confirm disabled>選択を確定</button>
+      </dialog>
+      <dialog class="go-story-team-select" data-team-dialog aria-labelledby="go-story-team-title">
+        <h2 id="go-story-team-title">戦闘編成</h2>
+        <p data-team-summary></p><p data-team-message role="status"></p><section data-team-enemy hidden><h3>相手の編成</h3><div data-team-enemy-list></div></section><div data-team-list></div>
+        <section class="go-story-team-detail" data-team-detail hidden aria-live="polite"></section>
+        <div class="go-story-team-actions"><button type="button" class="go-theme-button" data-team-cancel>キャンセル</button>
+          <button type="button" class="go-theme-button" data-team-confirm>編成を確定</button></div>
+      </dialog>`;
     const stage = view.querySelector(".go-story-stage");
     const title = view.querySelector("h1");
     const back = view.querySelector("[data-back]");
     const debug = view.querySelector("input");
     const status = view.querySelector("p");
     const talk = view.querySelector(".go-story-talk");
+    const ownedDialog = view.querySelector("[data-owned-dialog]");
+    const licenseDialog = view.querySelector("[data-license-dialog]");
+    const teamDialog = view.querySelector("[data-team-dialog]");
+    let ownership = geneOrderStoryOwnership.create(characterMap);
+    let growth;
+    let training;
+    let trainingTablesPromise;
+    let licenseChoice = null;
+    let environment;
     const spots = new Map();
     const saved = new Map();
-    let current, engine, session, notice = "";
+    const environments = new Map();
+    let current, engine, session, selectedIndividualId = null, notice = "";
+    let suspended = false;
+    let teamSelection = null;
+
+    function saveState(engineState) {
+      if (current && environment) environments.set(current.id, environment.snapshot());
+      const objectStates = Object.fromEntries([...saved].map(([sceneId, values]) => [sceneId, Object.fromEntries(values)]));
+      const environmentStates = Object.fromEntries([...environments].map(([sceneId, value]) => [sceneId, value]));
+      const result = saveStore.write({ engine: engineState, objects: objectStates, environments: environmentStates,
+        ownership: ownership.snapshot(), growth: growth?.snapshot() ?? geneOrderStoryGrowth.blank(),
+        training: training?.snapshot() ?? geneOrderStoryTraining.blank() });
+      if (!result.ok) {
+        notice = result.error;
+        if (engine) refresh(engine.busy, 0, 0);
+      } else if (notice === "オートセーブに失敗しました。") notice = "";
+      return result.ok;
+    }
+
+    function validateSaveState(state, story) {
+      if (!state || typeof state !== "object" || Array.isArray(state) ||
+          !state.engine || typeof state.engine !== "object" || !state.objects || typeof state.objects !== "object" ||
+          Array.isArray(state.objects) || !state.environments || typeof state.environments !== "object" || Array.isArray(state.environments)) {
+        throw new Error("ストーリーの保存内容が不正です。");
+      }
+      const canLearnSkill = (characterId, skillId) => characterMap.get(characterId)?.skillIds?.includes(skillId) === true ||
+        geneOrderTraining.learnedSkills(trainingTables?.learnsetRows ?? [], characterId).some(row => row.skill_id === skillId && skillMap.has(skillId));
+      const ownerCheck = geneOrderStoryOwnership.create(characterMap, state.ownership ?? geneOrderStoryOwnership.blank(), { canLearnSkill });
+      const growthState = state.growth ?? geneOrderStoryGrowth.blank();
+      const growthCheck = geneOrderStoryGrowth.create(story.growth, ownerCheck, growthState);
+      const trainingCheck = geneOrderStoryTraining.create({ characterMap, skillMap, learnsetRows: trainingTables?.learnsetRows ?? [],
+        assists: trainingTables?.assists ?? new Map(), ownership: ownerCheck, growth: growthCheck,
+        initial: state.training ?? geneOrderStoryTraining.blank() });
+      const checkEngine = geneOrderStoryEvents.create(story, {}, new AbortController().signal);
+      checkEngine.restore(state.engine);
+      const owners = ownerCheck.snapshot(), growthSnapshot = growthCheck.snapshot();
+      const ownerMap = new Map(owners.individuals.map(owner => [owner.individualId, owner]));
+      if (state.engine.lastOwnedTeamIds !== undefined && (!Array.isArray(state.engine.lastOwnedTeamIds) ||
+          new Set(state.engine.lastOwnedTeamIds).size !== state.engine.lastOwnedTeamIds.length ||
+          state.engine.lastOwnedTeamIds.some(id => !ownerMap.has(id)))) {
+        throw new Error("前回のストーリー編成が所有個体データと一致しません。");
+      }
+      const savedSelection = state.engine.battle?.selectedIndividualIds;
+      if (savedSelection && savedSelection.some(id => !ownerMap.has(id))) {
+        throw new Error("保存された戦闘編成に未所有の個体があります。");
+      }
+      if (savedSelection) {
+        const battle = story.battles.get(state.engine.battle.battleId);
+        const selection = battle?.playerSelection;
+        if (selection?.source !== "owned" || geneOrderStoryTeam.validateSelection(savedSelection, ownerMap, characterMap, selection.slotLimit).ok !== true) {
+          throw new Error("保存された戦闘編成がSLOT上限に適合しません。");
+        }
+      }
+      const engineGrants = state.engine.processedGrants ?? [], engineGrowthGrants = state.engine.processedGrowthGrants ?? [];
+      if (owners.processedGrants.some(id => !engineGrants.includes(id)) || engineGrants.some(id => !owners.processedGrants.includes(id)) ||
+          growthSnapshot.processedGrants.some(id => !engineGrowthGrants.includes(id)) || engineGrowthGrants.some(id => !growthSnapshot.processedGrants.includes(id)) ||
+          owners.claimedBattles.some(id => !story.battles.has(id)) ||
+          state.engine.battle?.reward?.status === "pending" && owners.claimedBattles.includes(state.engine.battle.battleId)) {
+        throw new Error("報酬処理と所有個体データが一致しません。");
+      }
+      if (growthSnapshot.claimedBattleRewards.some(id => !story.battles.has(id)) ||
+          state.engine.battle?.reward?.status === "claimed" && !growthSnapshot.claimedBattleRewards.includes(state.engine.battle.battleId)) {
+        throw new Error("戦闘報酬と成長データが一致しません。");
+      }
+      if (state.engine.battle?.reward?.status === "claimed" && state.engine.battle.reward.candidates.length > 0 &&
+          !owners.claimedBattles.includes(state.engine.battle.battleId)) {
+        throw new Error("ライセンス報酬と所有個体データが一致しません。");
+      }
+      if (state.engine.battle?.reward?.status === "pending" && growthSnapshot.claimedBattleRewards.includes(state.engine.battle.battleId)) {
+        throw new Error("未確定の戦闘報酬が既に適用されています。");
+      }
+      if (state.engine.battle?.reward?.status === "none" && growthSnapshot.claimedBattleRewards.includes(state.engine.battle.battleId)) {
+        throw new Error("報酬のない戦闘に成長報酬が適用されています。");
+      }
+      for (const individual of owners.individuals) {
+        growthCheck.summary(individual.individualId);
+      }
+      trainingCheck.validateOwners();
+      for (const [sceneId, objectStates] of Object.entries(state.objects)) {
+        const scene = story.scenes.get(sceneId);
+        if (!scene || !objectStates || typeof objectStates !== "object" || Array.isArray(objectStates)) {
+          throw new Error("保存された場所またはオブジェクト状態が不正です。");
+        }
+        const definitions = new Map((scene.objects ?? []).map(object => [object.id, object]));
+        for (const [id, value] of Object.entries(objectStates)) {
+          if (!definitions.has(id) || !value || typeof value !== "object" || Array.isArray(value)) {
+            throw new Error("保存されたオブジェクトが存在しません：" + id);
+          }
+          validateObject({ ...defaults, ...definitions.get(id), ...value, id }, characterMap);
+        }
+      }
+      for (const [sceneId, values] of Object.entries(state.environments)) {
+        if (!story.scenes.has(sceneId) || !values || typeof values !== "object" || Array.isArray(values)) {
+          throw new Error("保存された環境状態が不正です。");
+        }
+        for (const [effect, value] of Object.entries(values)) {
+          if (!geneOrderStoryEnvironment.names.has(effect) || ["flash", "shake"].includes(effect) ||
+              !value || typeof value !== "object" || typeof value.active !== "boolean" ||
+              !Number.isFinite(value.intensity) || value.intensity < 0 || value.intensity > 1 ||
+              !Number.isFinite(value.durationMs) || value.durationMs < 0 || value.durationMs > 10000 ||
+              !Number.isFinite(value.fadeMs) || value.fadeMs < 0 || value.fadeMs > 5000) {
+            throw new Error("保存された環境演出が不正です：" + effect);
+          }
+        }
+      }
+    }
+
+    function prepareSavedState(state, story) {
+      const prepared = structuredClone(state);
+      prepared.engine.processedGrowthGrants ??= [];
+      prepared.training ??= geneOrderStoryTraining.blank();
+      if (prepared.growth) return prepared;
+      const claimed = new Set(prepared.ownership?.claimedBattles ?? []);
+      for (const eventId of prepared.engine.completedEvents ?? []) {
+        for (const action of story.events.get(eventId)?.actions ?? []) {
+          if (action.type === "battle") claimed.add(action.id);
+        }
+      }
+      const currentBattle = prepared.engine.battle;
+      if (currentBattle && ["result-pending", "complete"].includes(currentBattle.status)) claimed.add(currentBattle.battleId);
+      const growthState = geneOrderStoryGrowth.blank();
+      growthState.claimedBattleRewards = [...claimed];
+      prepared.growth = growthState;
+      return prepared;
+    }
+
+    async function inspectSave(state) {
+      try {
+        const response = await fetch(dataUrl);
+        if (!response.ok) throw new Error("ストーリーデータを読み込めません。");
+        const tables = await getTrainingTables();
+        trainingTables = tables;
+        const story = validate(await response.json(), characterMap, skillMap, tables.learnsetRows);
+        validateSaveState(prepareSavedState(state, story), story);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error.message || "セーブデータを読み込めません。" };
+      }
+    }
+
+    async function getTrainingTables() {
+      trainingTablesPromise ??= geneOrderStoryTraining.load();
+      try { return await trainingTablesPromise; }
+      catch (error) { trainingTablesPromise = null; throw error; }
+    }
+
+    function renderOwned() {
+      const rows = ownership.list();
+      const rank = growth?.rankInfo();
+      view.querySelector("[data-owned-summary]").textContent =
+        `総個体数 ${rows.length}　種類数 ${new Set(rows.map(row => row.characterId)).size}` +
+        (rank ? `\n研究実績 ${rank.researchPoints}　主人公ランク ${rank.label ?? rank.id}　全個体共通ポイント ${rank.orderPoints}/40\nジーンオーダー ${rank.geneOrderUnlocked ? "解禁済み" : "未解禁"}` : "");
+      const list = view.querySelector("[data-owned-list]"); list.replaceChildren();
+      list.hidden = false;
+      const detail = view.querySelector("[data-owned-detail]"); detail.hidden = true; detail.replaceChildren();
+      if (!rows.length) { list.textContent = "所有GENEはまだいません。"; return; }
+      for (const row of rows) {
+        const card = document.createElement("button"), image = new Image(), summary = document.createElement("span");
+        card.type = "button"; card.className = "go-story-owner-card"; card.dataset.ownerId = row.individualId;
+        image.alt = ""; image.src = row.character?.imageSrc ?? "";
+        const skills = row.skillIds.map(id => `${id}${skillMap?.get(id)?.name ? " " + skillMap.get(id).name : ""}`).join("、");
+        const order = growth.summary(row.individualId);
+        summary.textContent = `${row.character?.name ?? row.characterId}　${row.character?.element_1 ?? ""}${row.character?.element_2 ? "・" + row.character.element_2 : ""}　${row.character?.species_id ?? ""}\n個体 ${row.individualId}　同種 ${ownership.count(row.characterId)}体\n技 ${skills}　ジーンオーダー ${order.allocated}/${order.available}`;
+        card.append(image, summary); list.append(card);
+      }
+    }
+
+    function selectOwnedTeam(battle, previousIds = [], signal = session?.signal) {
+      const selection = battle?.playerSelection;
+      if (selection?.source !== "owned" || !Number.isSafeInteger(selection.slotLimit) || selection.slotLimit <= 0) {
+        return Promise.reject(new Error("所有個体編成の定義が不正です。"));
+      }
+      const ownerRows = ownership.list();
+      const owners = new Map(ownerRows.map(owner => [owner.individualId, owner]));
+      let selected = geneOrderStoryTeam.initialSelection(previousIds, ownerRows, characterMap, selection.slotLimit);
+      return new Promise((resolve, reject) => {
+        const list = view.querySelector("[data-team-list]"), summary = view.querySelector("[data-team-summary]");
+        const message = view.querySelector("[data-team-message]"), cancelButton = view.querySelector("[data-team-cancel]");
+        const enemySection = view.querySelector("[data-team-enemy]"), enemyList = view.querySelector("[data-team-enemy-list]");
+        const detail = view.querySelector("[data-team-detail]");
+        detail.hidden = true; detail.replaceChildren();
+        let settled = false;
+        const finish = result => {
+          if (settled) return;
+          settled = true;
+          teamSelection = null;
+          teamDialog.close();
+          teamDialog.removeEventListener("cancel", onCancel);
+          signal?.removeEventListener("abort", onAbort);
+          result instanceof Error ? reject(result) : resolve(result);
+        };
+        const onCancel = event => {
+          event.preventDefault();
+          if (selection.allowCancel === true || !ownerRows.some(owner => geneOrderStoryTeam.slotCost(owner, characterMap) !== null)) finish(null);
+        };
+        const onAbort = () => finish(signal.reason ?? new DOMException("探索を終了しました。", "AbortError"));
+        teamSelection = { finish };
+        teamDialog.addEventListener("cancel", onCancel);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        const hasEligibleOwner = ownerRows.some(owner => {
+          const slot = geneOrderStoryTeam.slotCost(owner, characterMap);
+          return slot !== null && slot <= selection.slotLimit;
+        });
+        cancelButton.hidden = selection.allowCancel !== true && hasEligibleOwner;
+        cancelButton.onclick = () => finish(null);
+        const render = () => {
+          const metrics = geneOrderStoryTeam.validateSelection(selected, owners, characterMap, selection.slotLimit);
+          const used = metrics.ok ? metrics.used : selected.reduce((sum, id) => sum + (geneOrderStoryTeam.slotCost(owners.get(id), characterMap) ?? 0), 0);
+          summary.textContent = `選択個体 ${selected.length}体　使用SLOT ${used}　残りSLOT ${Math.max(0, selection.slotLimit - used)} / 上限 ${selection.slotLimit}`;
+          view.querySelector("[data-team-confirm]").disabled = !metrics.ok;
+          message.textContent = !hasEligibleOwner ? "上限内で編成できる所有GENEがいません。戦闘を開始できません。" :
+            "編成は1体以上です。選択順で先発・控えを決定します。";
+          list.replaceChildren();
+          enemySection.hidden = selection.revealEnemyRoster !== true;
+          enemyList.replaceChildren();
+          if (selection.revealEnemyRoster === true) for (const member of battle.teams?.enemy ?? []) {
+            const character = characterMap.get(typeof member === "string" ? member : member?.characterId);
+            if (!character) continue;
+            const card = document.createElement("article"), image = new Image(), text = document.createElement("span");
+            card.className = "go-story-team-card go-story-team-enemy"; image.alt = ""; image.src = character.imageSrc ?? "";
+            text.textContent = `${character.name}　${character.element_1 ?? ""}${character.element_2 ? "・" + character.element_2 : ""}　${character.species_id ?? ""}`;
+            card.append(image, text); enemyList.append(card);
+          }
+          for (const owner of ownerRows) {
+            const character = owner.character, slot = geneOrderStoryTeam.slotCost(owner, characterMap);
+            const usedIds = selected.includes(owner.individualId);
+            const nextCost = usedIds ? null : geneOrderStoryTeam.validateSelection([...selected, owner.individualId], owners, characterMap, selection.slotLimit);
+            const option = document.createElement("article"), row = document.createElement("button"), image = new Image(), text = document.createElement("span");
+            option.className = "go-story-team-option";
+            row.type = "button"; row.className = "go-story-team-card" + (usedIds ? " is-selected" : "");
+            row.dataset.teamIndividual = owner.individualId; row.setAttribute("aria-pressed", String(usedIds));
+            image.alt = ""; image.src = character?.imageSrc ?? "";
+            const order = usedIds ? `　選択順 ${selected.indexOf(owner.individualId) + 1}` : "";
+            const reason = slot === null ? "SLOT未設定または不正" : !usedIds && !nextCost.ok ? "上限を超えるため選択不可" : "";
+            text.textContent = `${character?.name ?? owner.characterId}　${character?.element_1 ?? ""}${character?.element_2 ? "・" + character.element_2 : ""}　${character?.species_id ?? ""}\n個体 ${owner.individualId}${order}\n消費SLOT ${slot ?? "—"}${reason ? "　" + reason : ""}`;
+            row.append(image, text);
+            row.disabled = slot === null || !usedIds && !nextCost.ok;
+            const inspect = makeNode("button", "個体詳細", "small-button go-story-team-detail-button");
+            inspect.type = "button"; inspect.dataset.teamDetail = owner.individualId;
+            option.append(row, inspect); list.append(option);
+          }
+        };
+        list.onclick = event => {
+          const inspect = event.target.closest("[data-team-detail]");
+          if (inspect && list.contains(inspect)) {
+            const info = training.profile(inspect.dataset.teamDetail), image = new Image();
+            detail.replaceChildren(); detail.hidden = false;
+            const heading = makeNode("h3", `${info.character.name}　${info.owner.individualId}`);
+            image.className = "go-story-team-detail-image"; image.alt = `${info.character.name}の画像`; image.src = info.character.imageSrc ?? "";
+            const stats = makeNode("div", "", "go-story-stat-graphs"); appendStats(stats, info.baseStats, info.trainedStats);
+            const skills = makeNode("p", `使用技　${info.owner.skillIds.map(id => skillMap.get(id)?.name ?? id).join("、")}`);
+            const assist = makeNode("p", `ジーンアシスト　${assistIdLabel(info.assist, info.assistPair)}`);
+            const allocation = makeNode("p", `ジーンオーダー　${info.order.allocated}/${info.order.available}P`);
+            const close = makeNode("button", "編成へ戻る", "go-theme-button"); close.type = "button";
+            close.addEventListener("click", () => { detail.hidden = true; detail.replaceChildren(); });
+            detail.append(heading, image, stats, allocation, skills, assist, close);
+            return;
+          }
+          const button = event.target.closest("[data-team-individual]");
+          if (!button || !list.contains(button)) return;
+          const changed = geneOrderStoryTeam.toggle(selected, button.dataset.teamIndividual, owners, characterMap, selection.slotLimit);
+          if (!changed.ok) { message.textContent = changed.error; return; }
+          selected = changed.ids; render();
+        };
+        view.querySelector("[data-team-confirm]").onclick = () => {
+          const checked = geneOrderStoryTeam.validateSelection(selected, owners, characterMap, selection.slotLimit);
+          if (!checked.ok) { message.textContent = checked.error; return; }
+          try {
+            const members = selected.map(individualId => {
+              const info = training.profile(individualId);
+              return { characterId: info.owner.characterId, individualId, skills: [...info.owner.skillIds], combatProfile: info.combat };
+            });
+            finish({ individualIds: [...selected], members });
+          } catch (error) { message.textContent = error.message; }
+        };
+        render();
+        if (!signal?.aborted) teamDialog.showModal();
+        else onAbort();
+      });
+    }
+
+    function makeNode(tag, text = "", className = "") {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function appendStats(container, before, after) {
+      for (const [key] of Object.entries(geneOrderStoryTraining.statLabels)) {
+        const field = geneOrderTraining.statFields[key];
+        const baseValue = before[field], currentValue = after[field];
+        const row = makeNode("section", "", "go-story-stat-row");
+        row.insertAdjacentHTML("afterbegin", goCharacterStat(key, currentValue, { baseValue, showPenalty: true }));
+        row.append(makeNode("small", `基礎 ${baseValue} → 育成後 ${currentValue}`, "go-story-stat-basis"));
+        container.append(row);
+      }
+    }
+
+    function renderIndividual(individualId) {
+      selectedIndividualId = individualId;
+      const info = training.profile(individualId), { owner, character, order, assist, assistPair } = info;
+      const list = view.querySelector("[data-owned-list]"), detail = view.querySelector("[data-owned-detail]");
+      list.hidden = true; detail.hidden = false; detail.replaceChildren();
+      const back = makeNode("button", "一覧へ戻る", "go-theme-button"); back.type = "button"; back.dataset.ownerList = "";
+      const heading = makeNode("h3", `${character.name}　${character.element_1 ?? ""}${character.element_2 ? "・" + character.element_2 : ""}　${character.species_id ?? ""}`);
+      const image = new Image(); image.className = "go-story-individual-image"; image.alt = `${character.name}の画像`; image.src = character.imageSrc ?? "";
+      const identity = makeNode("p", `個体ID ${owner.individualId}　同種所有 ${ownership.count(owner.characterId)}体`);
+      detail.append(back, heading, image, identity, makeNode("h4", "能力値"));
+      const statGraphs = makeNode("div", "", "go-story-stat-graphs");
+      appendStats(statGraphs, info.baseStats, info.trainedStats);
+      detail.append(statGraphs, makeNode("h4", "ジーンオーダー"),
+        makeNode("p", `${order.allocated}/${order.available}P配分　未配分 ${order.unallocated}P　ランク由来 ${order.rankPoints}P　個体獲得 ${order.individualPoints}/25P`),
+        makeNode("h4", "使用技"));
+      const skillList = makeNode("ul", "", "go-story-skill-list");
+      for (const id of owner.skillIds) {
+        const skill = skillMap.get(id);
+        skillList.append(makeNode("li", `${skill?.name ?? id}　${skill?.element ?? "属性未設定"}　${skill?.category ?? ""}　威力 ${skill?.power ?? 0}　EN ${skill?.cost ?? 0}`));
+      }
+      detail.append(skillList, makeNode("h4", "ジーンアシスト"),
+        makeNode("p", assistIdLabel(assist, assistPair)));
+
+      const facilities = current?.facilities ?? {};
+      const busy = !!engine?.busy;
+      const actions = makeNode("div", "", "go-story-training-actions");
+      const controls = [
+        ["geneOrder", "ジーンオーダー設定", facilities.geneOrder === true && order.geneOrderUnlocked, "設備または技術が未解禁です。"],
+        ["skillChange", "使用技設定", facilities.skillChange === true, "この場所では変更できません。"],
+        ["geneAssist", "ジーンアシスト設定", facilities.geneAssist === true && training.geneAssistUnlocked, "設備または技術が未解禁です。"]
+      ];
+      for (const [type, label, allowed, reason] of controls) {
+        const button = makeNode("button", label, "go-theme-button");
+        button.type = "button"; button.dataset.trainingEdit = type;
+        button.disabled = busy || !allowed;
+        button.title = busy ? "イベント終了後に変更できます。" : allowed ? "" : reason;
+        actions.append(button);
+      }
+      const message = makeNode("p", busy ? "イベント実行中は育成内容を変更できません。" :
+        `ジーンオーダー技術 ${order.geneOrderUnlocked ? "解禁済み" : "未解禁"}　／　ジーンアシスト技術 ${training.geneAssistUnlocked ? "解禁済み" : "未解禁"}　／　施設 ${current?.name ?? "不明"}`);
+      detail.append(actions, message);
+    }
+
+    function assistIdLabel(assist, pair) {
+      if (!assist.assist_id) return "補助なし";
+      const up = pair?.up ? geneOrderStoryTraining.statLabels[pair.up] : "";
+      const down = pair?.down ? geneOrderStoryTraining.statLabels[pair.down] : "";
+      return `${assist.name}（上昇 ${up || "なし"}／下降 ${down || "なし"}）`;
+    }
+
+    function applyTrainingChange(individualId, change) {
+      const previous = ownership.snapshot();
+      try {
+        change();
+      } catch (error) {
+        ownership.restore(previous);
+        throw error;
+      }
+      if (!saveState(engine?.snapshot())) {
+        ownership.restore(previous);
+        throw new Error(notice || "育成内容を保存できませんでした。");
+      }
+      notice = "";
+      renderOwned(); renderIndividual(individualId);
+      return true;
+    }
+
+    function renderTrainingEditor(individualId, kind) {
+      if (!current || engine?.busy) throw new Error("イベント中は育成内容を編集できません。");
+      const info = training.profile(individualId), detail = view.querySelector("[data-owned-detail]");
+      detail.replaceChildren();
+      const title = { geneOrder: "ジーンオーダー", skillChange: "使用技の設定", geneAssist: "ジーンアシスト" }[kind];
+      detail.append(makeNode("h3", `${info.character.name}　${title}`));
+      const panel = makeNode("div", "", "go-story-editor-panel"); detail.append(panel);
+      let commit;
+      if (kind === "geneOrder") {
+        const draft = { ...info.owner.geneOrder };
+        const summary = makeNode("p");
+        panel.append(makeNode("p", `ランク由来 ${info.order.rankPoints}P　個体獲得 ${info.order.individualPoints}P　配分可能 ${info.order.available}P`), summary);
+        const fields = makeNode("div", "", "go-story-order-fields"); panel.append(fields);
+        const startingAllocation = Object.values(draft).reduce((sum, value) => sum + value, 0);
+        function updatePreview() {
+          const allocated = Object.values(draft).reduce((sum, value) => sum + value, 0);
+          summary.textContent = `配分済み ${allocated}P　未配分 ${info.order.available - allocated}P`;
+          fields.querySelectorAll("[data-order-value]").forEach(output => {
+            output.textContent = String(draft[output.dataset.orderValue]);
+            const row = output.parentElement;
+            row.children[1].disabled = draft[output.dataset.orderValue] <= 0;
+            row.children[3].disabled = draft[output.dataset.orderValue] >= 32 || allocated >= info.order.available;
+          });
+          try { preview.replaceChildren(); appendStats(preview, info.baseStats, training.previewAllocation(individualId, draft)); error.textContent = ""; }
+          catch (issue) { preview.replaceChildren(); error.textContent = issue.message; }
+        }
+        const preview = makeNode("div", "", "go-story-training-preview");
+        const error = makeNode("p", "", "go-story-training-error");
+        for (const key of geneOrderTraining.stats) {
+          const row = makeNode("div", "", "go-story-order-row"), label = makeNode("strong", geneOrderStoryTraining.statLabels[key]);
+          const dec = makeNode("button", "−", "go-theme-button"), value = makeNode("output", String(draft[key]));
+          const inc = makeNode("button", "+", "go-theme-button"); dec.type = inc.type = "button";
+          dec.setAttribute("aria-label", `${geneOrderStoryTraining.statLabels[key]}を1減らす`);
+          inc.setAttribute("aria-label", `${geneOrderStoryTraining.statLabels[key]}を1増やす`);
+          value.dataset.orderValue = key;
+          dec.disabled = draft[key] <= 0; inc.disabled = draft[key] >= 32 || startingAllocation >= info.order.available;
+          dec.addEventListener("click", () => { if (draft[key] > 0) draft[key]--; value.textContent = String(draft[key]); dec.disabled = draft[key] <= 0; inc.disabled = draft[key] >= 32; updatePreview(); });
+          inc.addEventListener("click", () => {
+            const total = Object.values(draft).reduce((sum, item) => sum + item, 0);
+            if (draft[key] < 32 && total < info.order.available) draft[key]++;
+            value.textContent = String(draft[key]); dec.disabled = draft[key] <= 0; inc.disabled = draft[key] >= 32; updatePreview();
+          });
+          row.append(label, dec, value, inc); fields.append(row);
+        }
+        const reset = makeNode("button", "全配分をリセット", "go-theme-button"); reset.type = "button";
+        reset.addEventListener("click", () => {
+          if (!window.confirm("この個体のジーンオーダー配分をすべて0にしますか？")) return;
+          for (const key of geneOrderTraining.stats) draft[key] = 0;
+          fields.querySelectorAll("output").forEach((output, i) => { output.textContent = "0"; const row = output.parentElement; row.children[1].disabled = true; row.children[3].disabled = false; });
+          updatePreview();
+        });
+        panel.append(reset, makeNode("h4", "能力値プレビュー"), preview, error); updatePreview();
+        commit = () => applyTrainingChange(individualId, () => training.setOrder(individualId, draft, current.facilities));
+      } else if (kind === "skillChange") {
+        const draft = [...info.owner.skillIds], selects = [];
+        const options = training.usableSkills(info.owner.characterId);
+        const list = makeNode("div", "", "go-story-skill-editor"); panel.append(makeNode("p", "初期技と研究解禁済み技から最大4つを設定します。"), list);
+        function updateDescription() {
+          const selected = selects.map(select => select.value).filter(Boolean);
+          const description = makeNode("div", "", "go-story-skill-description");
+          for (const id of selected) {
+            const skill = skillMap.get(id);
+            if (!skill) continue;
+            description.append(makeNode("strong", `${skill.name}　解禁済み　${skill.element ?? "属性未設定"}　${skill.category}　威力 ${skill.power}　消費EN ${skill.cost}`),
+              makeNode("p", skill.text || "説明なし"));
+          }
+          const old = list.querySelector("[data-skill-descriptions]");
+          if (old) old.replaceWith(description); else { description.dataset.skillDescriptions = ""; list.append(description); }
+          description.dataset.skillDescriptions = "";
+        }
+        for (let i = 0; i < 4; i++) {
+          const row = makeNode("label", `技 ${i + 1}`), select = document.createElement("select");
+          select.setAttribute("aria-label", `技 ${i + 1}`);
+          const blankOption = new Option("未設定", ""); select.add(blankOption);
+          for (const id of options) { const skill = skillMap.get(id); select.add(new Option(`${skill.name}　解禁済み　${skill.element ?? ""}　${skill.category}　EN ${skill.cost}`, id)); }
+          select.value = draft[i] ?? ""; select.addEventListener("change", updateDescription);
+          selects.push(select); row.append(select); list.append(row);
+        }
+        updateDescription();
+        commit = () => {
+          const selected = selects.map(select => select.value).filter(Boolean);
+          if (!selected.length) throw new Error("少なくとも1つの使用技を選んでください。");
+          return applyTrainingChange(individualId, () => training.setSkills(individualId, selected, current.facilities));
+        };
+      } else {
+        const select = document.createElement("select"); select.setAttribute("aria-label", "ジーンアシスト");
+        select.add(new Option("補助なし", ""));
+        for (const [id, assist] of training.assists) {
+          const pair = geneOrderTraining.assistPair(assist);
+          const upKey = pair.up;
+          const downKey = pair.down;
+          const label = pair.up ? `${assist.name}　${geneOrderStoryTraining.statLabels[upKey]}↑ ${geneOrderStoryTraining.statLabels[downKey]}↓` : `${assist.name}　全能力×1`;
+          select.add(new Option(label, id));
+        }
+        select.value = info.owner.assistId ?? "";
+        const preview = makeNode("div", "", "go-story-training-preview");
+          const pairText = makeNode("p"), stats = makeNode("div", "", "go-story-stat-graphs");
+        function updateAssistPreview() {
+          const id = select.value || null;
+          const assist = id === null ? null : training.assists.get(id);
+          const pair = assist ? geneOrderTraining.assistPair(assist) : { up: "", down: "" };
+          pairText.textContent = assist ? assistIdLabel(assist, pair) : "補助なし。元の能力値を使用します。";
+          const neutral = assist ?? { pa: "1", pd: "1", sa: "1", sd: "1", sp: "1" };
+          const calculated = geneOrderTraining.calculateStats(info.character, { ...info.owner.geneOrder }, neutral);
+          stats.replaceChildren();
+          appendStats(stats, info.baseStats, calculated);
+        }
+        select.addEventListener("change", updateAssistPreview); panel.append(makeNode("p", "変更費用はかかりません。"), select, pairText, makeNode("h4", "能力値プレビュー"), preview);
+        preview.append(stats); updateAssistPreview();
+        commit = () => applyTrainingChange(individualId, () => training.setAssist(individualId, select.value || null, current.facilities));
+      }
+      const actions = makeNode("div", "", "go-story-training-actions");
+      const cancel = makeNode("button", "キャンセル", "go-theme-button"); cancel.type = "button"; cancel.dataset.ownerCancel = "";
+      const confirm = makeNode("button", "変更を確定", "go-theme-button"); confirm.type = "button";
+      confirm.addEventListener("click", () => {
+        try { commit(); }
+        catch (error) { const message = makeNode("p", error.message, "go-story-training-error"); panel.append(message); }
+      });
+      actions.append(cancel, confirm); detail.append(actions);
+    }
+
+    ownedDialog.addEventListener("click", event => {
+      const ownerButton = event.target.closest("[data-owner-id]");
+      if (ownerButton) { renderIndividual(ownerButton.dataset.ownerId); return; }
+      if (event.target.closest("[data-owner-list]")) { renderOwned(); return; }
+      if (event.target.closest("[data-owner-cancel]")) { renderIndividual(selectedIndividualId); return; }
+      const edit = event.target.closest("[data-training-edit]");
+      if (edit && !edit.disabled) {
+        try { renderTrainingEditor(selectedIndividualId, edit.dataset.trainingEdit); }
+        catch (error) { notice = error.message; renderIndividual(selectedIndividualId); }
+      }
+    });
+
+    function chooseLicense({ battleId, candidates, reward, confirm }) {
+      return new Promise((resolve, reject) => {
+        licenseChoice = { battleId, candidates, reward, confirm, resolve, reject, selected: null };
+        const list = view.querySelector("[data-license-list]"); list.replaceChildren();
+        for (const id of candidates) {
+          const character = characterMap.get(id), label = document.createElement("label"), radio = document.createElement("input"), image = new Image(), text = document.createElement("span");
+          radio.type = "radio"; radio.name = "story-license-choice"; radio.value = id;
+          image.alt = ""; image.src = character.imageSrc ?? "";
+          text.textContent = `${character.name}　${character.element_1 ?? ""}${character.element_2 ? "・" + character.element_2 : ""}　${character.species_id ?? ""}　同種所有 ${ownership.count(id)}体`;
+          label.append(radio, image, text); list.append(label);
+          radio.addEventListener("change", () => {
+            licenseChoice.selected = id;
+            view.querySelector("[data-license-confirm]").disabled = false;
+            view.querySelector("[data-license-status]").textContent = `選択中　${character.name}`;
+          });
+        }
+        const button = view.querySelector("[data-license-confirm]");
+        button.disabled = candidates.length > 0;
+        button.textContent = candidates.length ? "選択を確定" : "報酬を確定";
+        view.querySelector("[data-license-title]").textContent = candidates.length ? "戦闘報酬の確定" : "戦闘報酬";
+        view.querySelector("[data-license-prompt]").textContent = candidates.length
+          ? "取得するGENEの使用ライセンスを選んでください。" : "勝利報酬を確認してください。";
+        const growthPreview = growth.previewBattle({ research: reward.research, individualOrder: reward.individualOrder, individualIds: reward.individualIds });
+        const parts = [];
+        if (reward.research) parts.push(`研究実績 +${reward.research}（${growthPreview.rankAfter.label ?? growthPreview.rankAfter.id}）`);
+        for (const individual of growthPreview.individuals) {
+          if (individual.gained) parts.push(`${individual.characterName} 個体 ${individual.individualId} ジーンオーダーポイント +${individual.gained}`);
+        }
+        view.querySelector("[data-license-reward]").textContent = parts.join("\n") || "この戦闘の成長報酬はありません。";
+        view.querySelector("[data-license-status]").textContent = candidates.length ? "" : "確認してストーリーへ戻ってください。";
+        licenseDialog.showModal();
+      });
+    }
+
+    view.querySelector("[data-owned]").addEventListener("click", () => { renderOwned(); ownedDialog.showModal(); });
+    view.querySelector("[data-owned-close]").addEventListener("click", () => ownedDialog.close());
+    licenseDialog.addEventListener("cancel", event => event.preventDefault());
+    view.querySelector("[data-license-confirm]").addEventListener("click", async () => {
+      const choice = licenseChoice;
+      if (!choice || choice.candidates.length && !choice.selected) return;
+      const button = view.querySelector("[data-license-confirm]"); button.disabled = true;
+      try {
+        if (!await choice.confirm(choice.selected)) {
+          button.disabled = choice.candidates.length > 0;
+          view.querySelector("[data-license-status]").textContent = notice || "保存できません。もう一度お試しください。";
+          return;
+        }
+        licenseChoice = null; licenseDialog.close(); renderOwned(); choice.resolve();
+      } catch (error) {
+        button.disabled = false; view.querySelector("[data-license-status]").textContent = error.message;
+      }
+    });
 
     function refresh(busy, count, total) {
       stage.inert = busy;
@@ -184,6 +825,8 @@ async function enter(scene, signal) {
       try { await image.decode(); }
       catch { throw new Error("背景を表示できません：" + scene.background); }
       signal.throwIfAborted();
+      if (current && environment) environments.set(current.id, environment.snapshot());
+      environment?.dispose();
       objects.clear();
       spots.clear();
       current = scene;
@@ -191,6 +834,8 @@ async function enter(scene, signal) {
       title.textContent = current.name;
       title.focus({ preventScroll: true });
       stage.replaceChildren(image);
+      environment = geneOrderStoryEnvironment.create(stage);
+      environment.restore(environments.get(scene.id) ?? {});
       stage.style.setProperty("--scene-ratio", image.naturalWidth / image.naturalHeight);
       for (const spot of current.hotspots) {
         const button = document.createElement("button");
@@ -268,15 +913,41 @@ async function enter(scene, signal) {
 
     function stop() {
       session?.abort();
+      if (current && environment) environments.set(current.id, environment.snapshot());
+      environment?.dispose();
+      environment = null;
       session = engine = current = null;
       objects.clear();
       spots.clear();
       saved.clear();
+      environments.clear();
+      ownership = geneOrderStoryOwnership.create(characterMap);
+      growth = undefined;
+      training = undefined;
+      if (licenseChoice) {
+        const choice = licenseChoice; licenseChoice = null;
+        if (licenseDialog.open) licenseDialog.close();
+        choice.reject(new DOMException("探索を終了しました。", "AbortError"));
+      }
       stage.replaceChildren();
+      suspended = false;
       notice = "";
     }
 
-    async function start() {
+    function suspend() {
+      if (!current || suspended) return;
+      environment?.pause();
+      suspended = true;
+    }
+
+    function resume() {
+      if (!suspended || !environment) return;
+      environment.resume();
+      suspended = false;
+      refresh(engine?.busy ?? false, 0, 0);
+    }
+
+    async function start(savedState = null) {
       stop();
       session = new AbortController();
       const { signal } = session;
@@ -287,17 +958,114 @@ async function enter(scene, signal) {
       status.textContent = "読み込み中…";
       const error = err => { status.textContent = notice = "探索エラー：" + err.message; };
       try {
-        const response = await fetch("./data/story/story.json", { signal });
+        const response = await fetch(dataUrl, { signal });
         if (!response.ok) throw new Error("HTTP " + response.status);
         const data = await response.json();
         signal.throwIfAborted();
-        const story = validate(data, characterMap);
+        trainingTables = await getTrainingTables();
+        signal.throwIfAborted();
+        const story = validate(data, characterMap, skillMap, trainingTables.learnsetRows);
         scenes = story.scenes;
+        if (savedState) savedState = prepareSavedState(savedState, story);
+        const canLearnSkill = (characterId, skillId) => characterMap.get(characterId)?.skillIds?.includes(skillId) === true ||
+          geneOrderTraining.learnedSkills(trainingTables.learnsetRows, characterId).some(row => row.skill_id === skillId && skillMap.has(skillId));
+        ownership = geneOrderStoryOwnership.create(characterMap, savedState?.ownership ?? geneOrderStoryOwnership.blank(), { canLearnSkill });
+        growth = geneOrderStoryGrowth.create(story.growth, ownership, savedState?.growth ?? null);
+        training = geneOrderStoryTraining.create({ characterMap, skillMap, learnsetRows: trainingTables.learnsetRows,
+          assists: trainingTables.assists, ownership, growth, initial: savedState?.training ?? null });
+        if (savedState) {
+          validateSaveState(savedState, story);
+          for (const [sceneId, objectStates] of Object.entries(savedState.objects)) {
+            saved.set(sceneId, new Map(Object.entries(objectStates)));
+          }
+          for (const [sceneId, values] of Object.entries(savedState.environments)) environments.set(sceneId, values);
+        }
         engine = geneOrderStoryEvents.create(story, {
           refresh, error,
           enter: scene => enter(scene, signal),
           dialogue: lines => dialogue(lines, signal),
           object: (...args) => applyObject(...args, signal),
+          environment: (action, abortSignal) => environment.set(action.effect, action, abortSignal),
+          rewardTargets: async (battle, roster) => {
+            const ids = roster.map(member => typeof member === "string" ? null : member?.individualId).filter(Boolean);
+            if (new Set(ids).size !== ids.length || ids.some(id => !ownership.getIndividual(id))) {
+              throw new Error("戦闘報酬対象に未所有の個体が指定されています。");
+            }
+            return ids;
+          },
+          selectPlayerTeam: (battle, previousIds) => selectOwnedTeam(battle, previousIds, signal),
+          battle: spec => {
+            if (typeof startBattle !== "function") throw new Error("NPC戦闘を開始できません。");
+            return startBattle(spec, signal);
+          },
+          chooseLicense,
+          confirmBattleReward: (battleId, characterId, engineState) => {
+            const previousOwnership = ownership.snapshot(), previousGrowth = growth.snapshot();
+            try {
+              if (characterId !== null) {
+                const issued = ownership.claimBattle(battleId, characterId);
+                if (!issued.ok) return false;
+              }
+              const reward = engineState.battle?.reward;
+              if (!reward || reward.status !== "claimed") throw new Error("戦闘報酬の状態が不正です。");
+              const applied = growth.applyBattleReward(battleId, reward);
+              if (!applied.ok) return false;
+              if (!saveState(engineState)) {
+                ownership.restore(previousOwnership); growth.restore(previousGrowth); return false;
+              }
+              notice = ""; return true;
+            } catch (error) {
+              ownership.restore(previousOwnership); growth.restore(previousGrowth); notice = error.message; return false;
+            }
+          },
+          grantGrowth: (action, engineState) => {
+            const previousOwnership = ownership.snapshot(), previousGrowth = growth.snapshot();
+            try {
+              const issued = action.type === "grantResearch"
+                ? growth.applyResearch(action.amount, action.grantId)
+                : growth.applyIndividualOrder(action.individualIds, action.amount, action.grantId);
+              if (!issued.ok && !issued.duplicate) return false;
+              if (issued.duplicate) return true;
+              if (!saveState(engineState)) {
+                ownership.restore(previousOwnership); growth.restore(previousGrowth); return false;
+              }
+              notice = ""; return true;
+            } catch (error) {
+              ownership.restore(previousOwnership); growth.restore(previousGrowth); notice = error.message; return false;
+            }
+          },
+          unlockTraining: (action, engineState) => {
+            const previous = training.snapshot();
+            try {
+              if (action.type === "unlockSkill") training.unlockSkill(action.characterId, action.skillId);
+              else training.unlockGeneAssist();
+              if (!saveState(engineState)) { training.restore(previous); return false; }
+              notice = ""; return true;
+            } catch (error) { training.restore(previous); notice = error.message; return false; }
+          },
+          claimLicense: (battleId, characterId, engineState) => {
+            const previous = ownership.snapshot();
+            try {
+              const issued = ownership.claimBattle(battleId, characterId);
+              if (!issued.ok) return false;
+              if (!saveState(engineState)) { ownership.restore(previous); return false; }
+              notice = "";
+              return true;
+            } catch (error) {
+              ownership.restore(previous); notice = error.message; return false;
+            }
+          },
+          grantGene: (characterId, grantId, engineState) => {
+            const previous = ownership.snapshot();
+            try {
+              const issued = ownership.grantDirect(grantId, characterId);
+              if (!issued.ok && !issued.duplicate) return false;
+              if (issued.duplicate) return true;
+              if (!saveState(engineState)) { ownership.restore(previous); return false; }
+              notice = ""; return true;
+            } catch (error) { ownership.restore(previous); notice = error.message; return false; }
+          },
+          checkpoint: state => saveState(state),
           wait: ms => new Promise((resolve, reject) => {
             const cancel = () => { clearTimeout(timer); reject(signal.reason); };
             const timer = setTimeout(() => {
@@ -307,12 +1075,21 @@ async function enter(scene, signal) {
             signal.addEventListener("abort", cancel, { once: true });
           })
         }, signal);
-        await trigger({ to: data.start });
+        if (savedState) {
+          engine.restore(savedState.engine);
+          await engine.run({ resume: true });
+        } else await trigger({ to: data.start });
       } catch (err) {
         if (!signal.aborted) error(err);
       }
     }
-    return { view, start, stop, updateObject };
+    async function reselectBattleTeam(battle, previousIds) {
+      const selected = await selectOwnedTeam(battle, previousIds, session?.signal);
+      if (!selected) return null;
+      if (!await engine?.updateBattleSelection(selected.individualIds)) throw new Error("戦闘編成を保存できませんでした。");
+      return selected;
+    }
+    return { view, start, stop, suspend, resume, updateObject, inspectSave, reselectBattleTeam };
   }
 
   return { create, validate };

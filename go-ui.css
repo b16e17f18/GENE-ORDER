@@ -15,6 +15,9 @@
 .go-move-card { display: contents; }
 .go-skill-dialog { width: min(560px, calc(100vw - 24px)); border: 3px solid #111; }
 .go-skill-dialog::backdrop { background: rgba(0, 0, 0, .52); }
+.go-story-save-choice { width: min(440px, calc(100vw - 24px)); }
+.go-story-save-choice::backdrop { background: rgba(0, 0, 0, .58); }
+.go-story-save-choice [data-save-status] { min-height: 1.5em; }
 #go-app .go-title-panel { margin-inline: auto; max-width: 540px; text-align: center; }
 #go-app .go-title-panel h1 { font-size: clamp(2rem, 8vw, 5rem); margin: 16px 0 0; }
 #go-app .go-title-panel .setup-actions { justify-content: center; }
@@ -483,3 +486,14 @@
 #go-app .detail-stat-penalty-fill { background:var(--go-stat-decrease,#63258C); }
 #go-app .battle-inspect-stats .go-battle-stat { grid-template-columns:5em 6em var(--go-stat-grade-width) minmax(3ch,1fr); width:100%; max-width:100%; }
 #go-app .battle-inspect-stats .go-stat-hidden { grid-template-columns:5em 6em var(--go-stat-grade-width); }
+#go-app .go-story-battle-heading:empty { display: none; }
+#go-app .go-story-battle-heading {
+  position: relative;
+  z-index: 20;
+  margin: 0;
+  padding: 8px 14px;
+  color: var(--go-ink, #18304a);
+  background: var(--go-panel, rgba(255,255,255,.9));
+  text-align: center;
+  font-weight: 700;
+}

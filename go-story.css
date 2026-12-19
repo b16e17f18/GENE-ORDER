@@ -26,6 +26,99 @@
   font-size: clamp(.88rem, 2vw, 1.3rem);
   outline: none;
 }
+#go-app .go-story :is(.go-story-owned, .go-story-license, .go-story-team-select) {
+  width: min(720px, calc(100vw - 24px));
+  max-height: min(82vh, 760px);
+  overflow: auto;
+  border: 1px solid var(--go-color-accent);
+  border-radius: 10px;
+  padding: clamp(14px, 3vw, 28px);
+  background: var(--go-color-background);
+  color: var(--go-color-text);
+  box-shadow: 0 12px 48px #000b;
+}
+#go-app .go-story :is(.go-story-owned, .go-story-license, .go-story-team-select)::backdrop { background: #06040ccc; }
+.go-story-owned h2, .go-story-license h2 { margin-top: 0; }
+.go-story-owned [data-owned-list], .go-story-license [data-license-list] { display: grid; gap: 10px; }
+.go-story-owned [data-owned-list][hidden] { display: none; }
+.go-story-owned [data-owned-summary] { white-space: pre-line; }
+.go-story-owned [data-owned-list] article, .go-story-license [data-license-list] label {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--go-color-border);
+  border-radius: 8px;
+  padding: 8px;
+}
+.go-story-owned [data-owned-list] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.go-story-owned .go-story-owner-card {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  min-height: 84px;
+  border: 1px solid var(--go-color-border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--go-color-background);
+  color: var(--go-color-text);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.go-story-owner-card span { white-space: pre-line; overflow-wrap: anywhere; }
+.go-story-owner-card img, .go-story-individual-image { width: 64px; max-height: 76px; object-fit: contain; }
+.go-story-owned [data-owned-detail] { min-width: 0; display: grid; gap: 10px; }
+.go-story-owned [data-owned-detail][hidden] { display: none; }
+.go-story-owned [data-owned-detail] h3,
+.go-story-owned [data-owned-detail] h4 { margin: .25em 0; overflow-wrap: anywhere; }
+.go-story-stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.go-story-stat-grid > * { min-width: 0; border-bottom: 1px solid var(--go-color-border); padding: 4px; overflow-wrap: anywhere; }
+.go-story-stat-graphs { display: grid; gap: 8px; min-width: 0; }
+.go-story-stat-row { display: grid; gap: 2px; min-width: 0; }
+.go-story-stat-basis { color: var(--go-color-text-muted); font-size: .78rem; text-align: end; }
+.go-story-training-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.go-story-training-actions button { flex: 1 1 180px; min-height: 44px; }
+.go-story-training-actions button:disabled { opacity: .58; }
+.go-story-order-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.go-story-order-row { display: grid; grid-template-columns: minmax(30px, 1fr) 44px minmax(36px, auto) 44px; align-items: center; gap: 6px; }
+.go-story-order-row button { min-width: 44px; min-height: 44px; padding: 4px; }
+.go-story-order-row output { text-align: center; font-variant-numeric: tabular-nums; }
+.go-story-editor-panel { display: grid; gap: 10px; min-width: 0; }
+.go-story-editor-panel select { width: 100%; min-width: 0; min-height: 44px; }
+.go-story-skill-editor { display: grid; gap: 8px; }
+.go-story-skill-editor label { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+.go-story-skill-description { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.go-story-training-preview { display: grid; gap: 8px; min-width: 0; }
+.go-story-training-error { color: #ffb4a9; }
+.go-story-skill-list { padding-inline-start: 1.2em; overflow-wrap: anywhere; }
+.go-story-owned [data-owned-list] img, .go-story-license [data-license-list] img { width: 64px; max-height: 72px; object-fit: contain; }
+.go-story-owned [data-owned-list] p { white-space: pre-line; }
+.go-story-license [data-license-list] label { cursor: pointer; }
+.go-story-license [data-license-list] input { width: 22px; height: 22px; grid-column: 1; grid-row: 1; justify-self: start; align-self: start; }
+.go-story-license [data-license-list] img { grid-column: 1; grid-row: 1; margin-inline-start: 26px; width: 48px; }
+.go-story-license [data-license-list] span { grid-column: 2; }
+.go-story-team-select h2 { margin-top: 0; }
+.go-story-team-select [data-team-summary] { position: sticky; top: 0; z-index: 1; padding: 10px; background: var(--go-color-background); border-bottom: 1px solid var(--go-color-border); font-weight: 700; }
+.go-story-team-select [data-team-list] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 10px; max-height: 52vh; overflow: auto; padding-block: 8px; }
+.go-story-team-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 4px; min-width: 0; }
+.go-story-team-card { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 88px; padding: 8px; border: 1px solid var(--go-color-border); border-radius: 8px; background: var(--go-color-background); color: var(--go-color-text); text-align: left; cursor: pointer; }
+.go-story-team-detail-button { min-width: 44px; max-width: 74px; padding-inline: 6px; }
+.go-story-team-detail { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px 12px; align-items: center; max-height: 28vh; overflow: auto; padding: 10px; border: 1px solid var(--go-color-border); border-radius: 8px; }
+.go-story-team-detail[hidden] { display: none; }
+.go-story-team-detail h3, .go-story-team-detail p, .go-story-team-detail .go-story-stat-grid, .go-story-team-detail .go-story-stat-graphs { grid-column: 1 / -1; margin: 0; }
+.go-story-team-detail-image { grid-column: 1; width: 64px; max-height: 64px; object-fit: contain; }
+.go-story-team-detail > button { grid-column: 1 / -1; justify-self: end; min-height: 44px; }
+.go-story-team-card img { width: 64px; max-height: 72px; object-fit: contain; }
+.go-story-team-card span { white-space: pre-line; overflow-wrap: anywhere; }
+.go-story-team-card.is-selected { border-color: var(--go-color-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--go-color-accent) 45%, transparent); }
+.go-story-team-card:disabled { opacity: .58; cursor: not-allowed; }
+.go-story-team-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
+.go-story-team-actions button { min-height: 44px; }
+.go-story header { min-width: 0; }
 #go-app .go-story .go-theme-button {
   flex: none;
   padding: 6px 12px;
@@ -77,6 +170,29 @@
 
 /* Objects and navigation share the background's exact content rectangle. */
 .go-story-stage { overflow: clip; isolation: isolate; }
+.go-story-environment {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.go-story-environment canvas,
+.go-story-environment [data-effect] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.go-story-environment canvas { z-index: 2; }
+.go-story-environment canvas,
+.go-story-environment [data-effect] { transition-property: opacity; transition-timing-function: linear; }
+.go-story-environment [data-effect="fog"] { z-index: 1; }
+.go-story-environment [data-effect="light"],
+.go-story-environment [data-effect="fade"] { z-index: 3; }
+.go-story-environment [data-effect="flash"] { z-index: 4; }
 #go-app .go-story-object {
   display: block;
   transition-property: left, top;
@@ -129,5 +245,13 @@
 #go-app .go-story footer { grid-row: 4; }
 @media (max-height: 480px) {
   #go-app .go-story-talk { padding-block: 5px; font-size: .9rem; }
+}
+@media (max-width: 540px) {
+  #go-app :is(.go-story-owned, .go-story-team-select) { padding: 12px; }
+  .go-story-owned [data-owned-list] { grid-template-columns: minmax(0, 1fr); }
+  .go-story-team-select [data-team-list] { grid-template-columns: minmax(0, 1fr); max-height: 46vh; }
+  .go-story-team-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .go-story-stat-grid { gap: 2px; font-size: .88rem; }
+  .go-story-order-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
