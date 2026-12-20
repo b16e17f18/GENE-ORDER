@@ -25,7 +25,7 @@ const geneOrderStory = (() => {
     }
   }
 
-  function validate(data, characterMap, skillMap, learnsetRows = []) {
+  function validate(data, characterMap, skillMap, learnsetRows = [], equipmentMap = new Map()) {
     if (!Array.isArray(data?.scenes)) throw new Error("場所一覧がありません。");
     const growth = geneOrderStoryGrowth.compile(data.growth);
     const scenes = new Map();
@@ -42,7 +42,7 @@ const geneOrderStory = (() => {
     for (const scene of scenes.values()) {
       if (scene.back !== undefined && !scenes.has(scene.back)) throw new Error(scene.id + " の戻り先が不正です。");
       if (scene.facilities !== undefined && (!scene.facilities || typeof scene.facilities !== "object" || Array.isArray(scene.facilities) ||
-          Object.keys(scene.facilities).some(key => !["geneOrder", "skillChange", "geneAssist"].includes(key)) ||
+          Object.keys(scene.facilities).some(key => !["geneOrder", "skillChange", "geneAssist", "equipmentChange"].includes(key)) ||
           Object.values(scene.facilities).some(value => typeof value !== "boolean"))) throw new Error(scene.id + " の育成設備定義が不正です。");
       const ids = new Set();
       if (scene.objects !== undefined && !Array.isArray(scene.objects)) {
@@ -120,7 +120,7 @@ const geneOrderStory = (() => {
       }
     }
     const compiled = geneOrderStoryEvents.compile({ events: [], dialogues: [], flags: [], ...data }, scenes,
-      (object, changes) => validateObject({ ...defaults, ...object, ...changes }, characterMap), characterMap, skillMap, canLearnSkill);
+      (object, changes) => validateObject({ ...defaults, ...object, ...changes }, characterMap), characterMap, skillMap, canLearnSkill, equipmentMap);
     compiled.growth = growth;
     return compiled;
   }
@@ -178,6 +178,8 @@ const geneOrderStory = (() => {
     let ownership = geneOrderStoryOwnership.create(characterMap);
     let growth;
     let training;
+    let equipment;
+    let equipmentMap = new Map();
     let trainingTablesPromise;
     let licenseChoice = null;
     let environment;
@@ -194,7 +196,8 @@ const geneOrderStory = (() => {
       const environmentStates = Object.fromEntries([...environments].map(([sceneId, value]) => [sceneId, value]));
       const result = saveStore.write({ engine: engineState, objects: objectStates, environments: environmentStates,
         ownership: ownership.snapshot(), growth: growth?.snapshot() ?? geneOrderStoryGrowth.blank(),
-        training: training?.snapshot() ?? geneOrderStoryTraining.blank() });
+        training: training?.snapshot() ?? geneOrderStoryTraining.blank(),
+        equipment: equipment?.snapshot() ?? geneOrderStoryEquipment.blank() });
       if (!result.ok) {
         notice = result.error;
         if (engine) refresh(engine.busy, 0, 0);
@@ -216,6 +219,7 @@ const geneOrderStory = (() => {
       const trainingCheck = geneOrderStoryTraining.create({ characterMap, skillMap, learnsetRows: trainingTables?.learnsetRows ?? [],
         assists: trainingTables?.assists ?? new Map(), ownership: ownerCheck, growth: growthCheck,
         initial: state.training ?? geneOrderStoryTraining.blank() });
+      const equipmentCheck = geneOrderStoryEquipment.create(equipmentMap, ownerCheck, state.equipment ?? geneOrderStoryEquipment.blank());
       const checkEngine = geneOrderStoryEvents.create(story, {}, new AbortController().signal);
       checkEngine.restore(state.engine);
       const owners = ownerCheck.snapshot(), growthSnapshot = growthCheck.snapshot();
@@ -237,8 +241,11 @@ const geneOrderStory = (() => {
         }
       }
       const engineGrants = state.engine.processedGrants ?? [], engineGrowthGrants = state.engine.processedGrowthGrants ?? [];
+      const engineEquipmentGrants = state.engine.processedEquipmentGrants ?? [];
       if (owners.processedGrants.some(id => !engineGrants.includes(id)) || engineGrants.some(id => !owners.processedGrants.includes(id)) ||
           growthSnapshot.processedGrants.some(id => !engineGrowthGrants.includes(id)) || engineGrowthGrants.some(id => !growthSnapshot.processedGrants.includes(id)) ||
+          equipmentCheck.snapshot().processedGrants.some(id => !engineEquipmentGrants.includes(id)) ||
+          engineEquipmentGrants.some(id => !equipmentCheck.snapshot().processedGrants.includes(id)) ||
           owners.claimedBattles.some(id => !story.battles.has(id)) ||
           state.engine.battle?.reward?.status === "pending" && owners.claimedBattles.includes(state.engine.battle.battleId)) {
         throw new Error("報酬処理と所有個体データが一致しません。");
@@ -293,7 +300,17 @@ const geneOrderStory = (() => {
     function prepareSavedState(state, story) {
       const prepared = structuredClone(state);
       prepared.engine.processedGrowthGrants ??= [];
+      prepared.engine.processedEquipmentGrants ??= [];
       prepared.training ??= geneOrderStoryTraining.blank();
+      if (!prepared.equipment) {
+        const owned = new Map();
+        for (const individual of prepared.ownership?.individuals ?? []) {
+          if (typeof individual.equipmentId === "string" && individual.equipmentId) {
+            owned.set(individual.equipmentId, (owned.get(individual.equipmentId) ?? 0) + 1);
+          }
+        }
+        prepared.equipment = { ...geneOrderStoryEquipment.blank(), owned: [...owned].map(([equipmentId, quantity]) => ({ equipmentId, quantity })) };
+      }
       if (prepared.growth) return prepared;
       const claimed = new Set(prepared.ownership?.claimedBattles ?? []);
       for (const eventId of prepared.engine.completedEvents ?? []) {
@@ -315,7 +332,8 @@ const geneOrderStory = (() => {
         if (!response.ok) throw new Error("ストーリーデータを読み込めません。");
         const tables = await getTrainingTables();
         trainingTables = tables;
-        const story = validate(await response.json(), characterMap, skillMap, tables.learnsetRows);
+        equipmentMap = await geneOrderStoryEquipment.load();
+        const story = validate(await response.json(), characterMap, skillMap, tables.learnsetRows, equipmentMap);
         validateSaveState(prepareSavedState(state, story), story);
         return { ok: true };
       } catch (error) {
@@ -345,7 +363,8 @@ const geneOrderStory = (() => {
         image.alt = ""; image.src = row.character?.imageSrc ?? "";
         const skills = row.skillIds.map(id => `${id}${skillMap?.get(id)?.name ? " " + skillMap.get(id).name : ""}`).join("、");
         const order = growth.summary(row.individualId);
-        summary.textContent = `${row.character?.name ?? row.characterId}　${row.character?.element_1 ?? ""}${row.character?.element_2 ? "・" + row.character.element_2 : ""}　${row.character?.species_id ?? ""}\n個体 ${row.individualId}　同種 ${ownership.count(row.characterId)}体\n技 ${skills}　ジーンオーダー ${order.allocated}/${order.available}`;
+        const equipmentName = row.equipmentId ? equipmentMap.get(row.equipmentId)?.name ?? row.equipmentId : "装備なし";
+        appendCharacterDescriptor(summary, row.character, `\n個体 ${row.individualId}　同種 ${ownership.count(row.characterId)}体　${equipmentName}\n技 ${skills}　ジーンオーダー ${order.allocated}/${order.available}`);
         card.append(image, summary); list.append(card);
       }
     }
@@ -403,7 +422,7 @@ const geneOrderStory = (() => {
             if (!character) continue;
             const card = document.createElement("article"), image = new Image(), text = document.createElement("span");
             card.className = "go-story-team-card go-story-team-enemy"; image.alt = ""; image.src = character.imageSrc ?? "";
-            text.textContent = `${character.name}　${character.element_1 ?? ""}${character.element_2 ? "・" + character.element_2 : ""}　${character.species_id ?? ""}`;
+            appendCharacterDescriptor(text, character);
             card.append(image, text); enemyList.append(card);
           }
           for (const owner of ownerRows) {
@@ -417,7 +436,8 @@ const geneOrderStory = (() => {
             image.alt = ""; image.src = character?.imageSrc ?? "";
             const order = usedIds ? `　選択順 ${selected.indexOf(owner.individualId) + 1}` : "";
             const reason = slot === null ? "SLOT未設定または不正" : !usedIds && !nextCost.ok ? "上限を超えるため選択不可" : "";
-            text.textContent = `${character?.name ?? owner.characterId}　${character?.element_1 ?? ""}${character?.element_2 ? "・" + character.element_2 : ""}　${character?.species_id ?? ""}\n個体 ${owner.individualId}${order}\n消費SLOT ${slot ?? "—"}${reason ? "　" + reason : ""}`;
+            const equipmentName = owner.equipmentId ? equipmentMap.get(owner.equipmentId)?.name ?? owner.equipmentId : "装備なし";
+            appendCharacterDescriptor(text, character, `\n個体 ${owner.individualId}${order}　${equipmentName}\n消費SLOT ${slot ?? "—"}${reason ? "　" + reason : ""}`);
             row.append(image, text);
             row.disabled = slot === null || !usedIds && !nextCost.ok;
             const inspect = makeNode("button", "個体詳細", "small-button go-story-team-detail-button");
@@ -430,15 +450,18 @@ const geneOrderStory = (() => {
           if (inspect && list.contains(inspect)) {
             const info = training.profile(inspect.dataset.teamDetail), image = new Image();
             detail.replaceChildren(); detail.hidden = false;
-            const heading = makeNode("h3", `${info.character.name}　${info.owner.individualId}`);
+            const heading = makeNode("h3"); appendCharacterDescriptor(heading, info.character, `　${info.owner.individualId}`);
             image.className = "go-story-team-detail-image"; image.alt = `${info.character.name}の画像`; image.src = info.character.imageSrc ?? "";
             const stats = makeNode("div", "", "go-story-stat-graphs"); appendStats(stats, info.baseStats, info.trainedStats);
             const skills = makeNode("p", `使用技　${info.owner.skillIds.map(id => skillMap.get(id)?.name ?? id).join("、")}`);
             const assist = makeNode("p", `ジーンアシスト　${assistIdLabel(info.assist, info.assistPair)}`);
+            const currentEquipment = info.owner.equipmentId ? equipmentMap.get(info.owner.equipmentId) : null;
+            const equipmentCounts = currentEquipment ? equipment.counts(currentEquipment.equipment_id) : { owned: 0, equipped: 0, available: 0 };
             const allocation = makeNode("p", `ジーンオーダー　${info.order.allocated}/${info.order.available}P`);
             const close = makeNode("button", "編成へ戻る", "go-theme-button"); close.type = "button";
             close.addEventListener("click", () => { detail.hidden = true; detail.replaceChildren(); });
-            detail.append(heading, image, stats, allocation, skills, assist, close);
+            detail.append(heading, image, stats, allocation, skills, assist, makeNode("h4", "装備品"),
+              equipmentDetailsNode(currentEquipment, equipmentCounts, Boolean(currentEquipment)), close);
             return;
           }
           const button = event.target.closest("[data-team-individual]");
@@ -471,13 +494,45 @@ const geneOrderStory = (() => {
       return node;
     }
 
+    function appendCharacterDescriptor(container, character, suffix = "") {
+      container.replaceChildren();
+      container.append(makeNode("span", character?.name ?? "名称未設定"), document.createTextNode("　"));
+      const elementIds = [character?.element_1, character?.element_2].filter(id => id !== null && id !== undefined && id !== "");
+      if (elementIds.length) {
+        const icons = makeNode("span", "", "go-story-attribute-icons");
+        for (const id of elementIds) {
+          const label = state.elements.get(id)?.name ?? "未定義";
+          icons.insertAdjacentHTML("beforeend", goAttributeIcon(id, label));
+        }
+        container.append(icons, document.createTextNode("　"));
+      } else {
+        container.append(makeNode("span", "属性未設定"), document.createTextNode("　"));
+      }
+      const speciesId = character?.species_id;
+      container.append(makeNode("span", speciesId ? speciesLabel(speciesId) : "種族未設定", "go-story-species-label"));
+      if (suffix) container.append(document.createTextNode(suffix));
+    }
+
+    function equipmentDetailsNode(item, stock = { owned: 0, equipped: 0, available: 0 }, compatible = true, reason = "") {
+      const box = makeNode("div", "", "go-story-equipment-details");
+      if (!item) { box.append(makeNode("strong", "装備なし")); return box; }
+      const imagePath = item.image_id ? geneOrderEquipment.imagePath(item.image_id) : "";
+      if (imagePath) {
+        const image = new Image(); image.className = "go-story-equipment-image"; image.alt = ""; image.src = imagePath; box.append(image);
+      }
+      box.append(makeNode("strong", item.name), makeNode("p", item.description || "説明なし"),
+        makeNode("p", `装備可能種族 ${item.speciesIds.map(speciesLabel).join("・")}`),
+        makeNode("p", `所有 ${stock.owned}　装備中 ${stock.equipped}　未装備 ${stock.available}`),
+        makeNode("p", reason || (compatible ? "この個体に装備できます。" : "この個体は装備できません。"), "go-story-equipment-status"));
+      return box;
+    }
+
     function appendStats(container, before, after) {
       for (const [key] of Object.entries(geneOrderStoryTraining.statLabels)) {
         const field = geneOrderTraining.statFields[key];
         const baseValue = before[field], currentValue = after[field];
         const row = makeNode("section", "", "go-story-stat-row");
-        row.insertAdjacentHTML("afterbegin", goCharacterStat(key, currentValue, { baseValue, showPenalty: true }));
-        row.append(makeNode("small", `基礎 ${baseValue} → 育成後 ${currentValue}`, "go-story-stat-basis"));
+        row.insertAdjacentHTML("afterbegin", goCharacterStat(field, currentValue, { baseValue, showPenalty: true }));
         container.append(row);
       }
     }
@@ -488,9 +543,11 @@ const geneOrderStory = (() => {
       const list = view.querySelector("[data-owned-list]"), detail = view.querySelector("[data-owned-detail]");
       list.hidden = true; detail.hidden = false; detail.replaceChildren();
       const back = makeNode("button", "一覧へ戻る", "go-theme-button"); back.type = "button"; back.dataset.ownerList = "";
-      const heading = makeNode("h3", `${character.name}　${character.element_1 ?? ""}${character.element_2 ? "・" + character.element_2 : ""}　${character.species_id ?? ""}`);
+      const heading = makeNode("h3"); appendCharacterDescriptor(heading, character);
       const image = new Image(); image.className = "go-story-individual-image"; image.alt = `${character.name}の画像`; image.src = character.imageSrc ?? "";
       const identity = makeNode("p", `個体ID ${owner.individualId}　同種所有 ${ownership.count(owner.characterId)}体`);
+      const currentEquipment = owner.equipmentId ? equipmentMap.get(owner.equipmentId) : null;
+      const currentEquipmentCounts = currentEquipment ? equipment.counts(currentEquipment.equipment_id) : { owned: 0, equipped: 0, available: 0 };
       detail.append(back, heading, image, identity, makeNode("h4", "能力値"));
       const statGraphs = makeNode("div", "", "go-story-stat-graphs");
       appendStats(statGraphs, info.baseStats, info.trainedStats);
@@ -503,7 +560,8 @@ const geneOrderStory = (() => {
         skillList.append(makeNode("li", `${skill?.name ?? id}　${skill?.element ?? "属性未設定"}　${skill?.category ?? ""}　威力 ${skill?.power ?? 0}　EN ${skill?.cost ?? 0}`));
       }
       detail.append(skillList, makeNode("h4", "ジーンアシスト"),
-        makeNode("p", assistIdLabel(assist, assistPair)));
+        makeNode("p", assistIdLabel(assist, assistPair)), makeNode("h4", "装備品"),
+        equipmentDetailsNode(currentEquipment, currentEquipmentCounts, Boolean(currentEquipment)));
 
       const facilities = current?.facilities ?? {};
       const busy = !!engine?.busy;
@@ -511,7 +569,8 @@ const geneOrderStory = (() => {
       const controls = [
         ["geneOrder", "ジーンオーダー設定", facilities.geneOrder === true && order.geneOrderUnlocked, "設備または技術が未解禁です。"],
         ["skillChange", "使用技設定", facilities.skillChange === true, "この場所では変更できません。"],
-        ["geneAssist", "ジーンアシスト設定", facilities.geneAssist === true && training.geneAssistUnlocked, "設備または技術が未解禁です。"]
+        ["geneAssist", "ジーンアシスト設定", facilities.geneAssist === true && training.geneAssistUnlocked, "設備または技術が未解禁です。"],
+        ["equipmentChange", "装備品設定", facilities.equipmentChange === true && equipment.equipmentChangeUnlocked, "設備または技術が未解禁です。"]
       ];
       for (const [type, label, allowed, reason] of controls) {
         const button = makeNode("button", label, "go-theme-button");
@@ -521,7 +580,7 @@ const geneOrderStory = (() => {
         actions.append(button);
       }
       const message = makeNode("p", busy ? "イベント実行中は育成内容を変更できません。" :
-        `ジーンオーダー技術 ${order.geneOrderUnlocked ? "解禁済み" : "未解禁"}　／　ジーンアシスト技術 ${training.geneAssistUnlocked ? "解禁済み" : "未解禁"}　／　施設 ${current?.name ?? "不明"}`);
+        `ジーンオーダー技術 ${order.geneOrderUnlocked ? "解禁済み" : "未解禁"}　／　ジーンアシスト技術 ${training.geneAssistUnlocked ? "解禁済み" : "未解禁"}　／　装備品変更技術 ${equipment.equipmentChangeUnlocked ? "解禁済み" : "未解禁"}　／　施設 ${current?.name ?? "不明"}`);
       detail.append(actions, message);
     }
 
@@ -553,7 +612,8 @@ const geneOrderStory = (() => {
       if (!current || engine?.busy) throw new Error("イベント中は育成内容を編集できません。");
       const info = training.profile(individualId), detail = view.querySelector("[data-owned-detail]");
       detail.replaceChildren();
-      const title = { geneOrder: "ジーンオーダー", skillChange: "使用技の設定", geneAssist: "ジーンアシスト" }[kind];
+      const title = { geneOrder: "ジーンオーダー", skillChange: "使用技の設定", geneAssist: "ジーンアシスト",
+        equipmentChange: "装備品の設定" }[kind];
       detail.append(makeNode("h3", `${info.character.name}　${title}`));
       const panel = makeNode("div", "", "go-story-editor-panel"); detail.append(panel);
       let commit;
@@ -633,7 +693,7 @@ const geneOrderStory = (() => {
           if (!selected.length) throw new Error("少なくとも1つの使用技を選んでください。");
           return applyTrainingChange(individualId, () => training.setSkills(individualId, selected, current.facilities));
         };
-      } else {
+      } else if (kind === "geneAssist") {
         const select = document.createElement("select"); select.setAttribute("aria-label", "ジーンアシスト");
         select.add(new Option("補助なし", ""));
         for (const [id, assist] of training.assists) {
@@ -659,6 +719,28 @@ const geneOrderStory = (() => {
         select.addEventListener("change", updateAssistPreview); panel.append(makeNode("p", "変更費用はかかりません。"), select, pairText, makeNode("h4", "能力値プレビュー"), preview);
         preview.append(stats); updateAssistPreview();
         commit = () => applyTrainingChange(individualId, () => training.setAssist(individualId, select.value || null, current.facilities));
+      } else {
+        const info = equipment.getInfo(individualId);
+        const select = document.createElement("select"); select.setAttribute("aria-label", "装備品");
+        select.add(new Option("装備なし", ""));
+        for (const row of info.items) {
+          const reason = !row.compatible ? "種族条件に不適合" : !row.selectable ? "未装備品なし" : "装備可能";
+          const option = new Option(`${row.item.name}　所有 ${row.owned}／装備中 ${row.equipped}／未装備 ${row.available}　${reason}`, row.item.equipment_id);
+          option.disabled = !row.selectable;
+          select.add(option);
+        }
+        select.value = info.owner.equipmentId ?? "";
+        const details = makeNode("div", "", "go-story-training-preview");
+        function updateEquipmentPreview() {
+          const row = info.items.find(item => item.item.equipment_id === select.value);
+          details.replaceChildren(equipmentDetailsNode(row?.item ?? null, row ?? { owned: 0, equipped: 0, available: 0 }, row?.compatible ?? true,
+            row ? !row.compatible ? "この個体の種族は装備条件を満たしていません。" : !row.selectable ? "未装備品がありません。" : "装備できます。" : ""));
+        }
+        select.addEventListener("change", updateEquipmentPreview);
+        panel.append(makeNode("p", "装備変更に費用はかかりません。"), select, makeNode("h4", "装備品情報"), details);
+        updateEquipmentPreview();
+        commit = () => applyTrainingChange(individualId,
+          () => equipment.setEquipment(individualId, select.value || null, current.facilities));
       }
       const actions = makeNode("div", "", "go-story-training-actions");
       const cancel = makeNode("button", "キャンセル", "go-theme-button"); cancel.type = "button"; cancel.dataset.ownerCancel = "";
@@ -690,7 +772,7 @@ const geneOrderStory = (() => {
           const character = characterMap.get(id), label = document.createElement("label"), radio = document.createElement("input"), image = new Image(), text = document.createElement("span");
           radio.type = "radio"; radio.name = "story-license-choice"; radio.value = id;
           image.alt = ""; image.src = character.imageSrc ?? "";
-          text.textContent = `${character.name}　${character.element_1 ?? ""}${character.element_2 ? "・" + character.element_2 : ""}　${character.species_id ?? ""}　同種所有 ${ownership.count(id)}体`;
+          appendCharacterDescriptor(text, character, `　同種所有 ${ownership.count(id)}体`);
           label.append(radio, image, text); list.append(label);
           radio.addEventListener("change", () => {
             licenseChoice.selected = id;
@@ -924,6 +1006,8 @@ async function enter(scene, signal) {
       ownership = geneOrderStoryOwnership.create(characterMap);
       growth = undefined;
       training = undefined;
+      equipment = undefined;
+      equipmentMap = new Map();
       if (licenseChoice) {
         const choice = licenseChoice; licenseChoice = null;
         if (licenseDialog.open) licenseDialog.close();
@@ -964,7 +1048,9 @@ async function enter(scene, signal) {
         signal.throwIfAborted();
         trainingTables = await getTrainingTables();
         signal.throwIfAborted();
-        const story = validate(data, characterMap, skillMap, trainingTables.learnsetRows);
+        equipmentMap = await geneOrderStoryEquipment.load();
+        signal.throwIfAborted();
+        const story = validate(data, characterMap, skillMap, trainingTables.learnsetRows, equipmentMap);
         scenes = story.scenes;
         if (savedState) savedState = prepareSavedState(savedState, story);
         const canLearnSkill = (characterId, skillId) => characterMap.get(characterId)?.skillIds?.includes(skillId) === true ||
@@ -973,6 +1059,7 @@ async function enter(scene, signal) {
         growth = geneOrderStoryGrowth.create(story.growth, ownership, savedState?.growth ?? null);
         training = geneOrderStoryTraining.create({ characterMap, skillMap, learnsetRows: trainingTables.learnsetRows,
           assists: trainingTables.assists, ownership, growth, initial: savedState?.training ?? null });
+        equipment = geneOrderStoryEquipment.create(equipmentMap, ownership, savedState?.equipment ?? geneOrderStoryEquipment.blank());
         if (savedState) {
           validateSaveState(savedState, story);
           for (const [sceneId, objectStates] of Object.entries(savedState.objects)) {
@@ -1043,6 +1130,14 @@ async function enter(scene, signal) {
               notice = ""; return true;
             } catch (error) { training.restore(previous); notice = error.message; return false; }
           },
+          unlockEquipmentChange: engineState => {
+            const previous = equipment.snapshot();
+            try {
+              equipment.unlockChange();
+              if (!saveState(engineState)) { equipment.restore(previous); return false; }
+              notice = ""; return true;
+            } catch (error) { equipment.restore(previous); notice = error.message; return false; }
+          },
           claimLicense: (battleId, characterId, engineState) => {
             const previous = ownership.snapshot();
             try {
@@ -1064,6 +1159,16 @@ async function enter(scene, signal) {
               if (!saveState(engineState)) { ownership.restore(previous); return false; }
               notice = ""; return true;
             } catch (error) { ownership.restore(previous); notice = error.message; return false; }
+          },
+          grantEquipment: (action, engineState) => {
+            const previous = equipment.snapshot();
+            try {
+              const result = equipment.grant(action.grantId, action.equipmentId, action.quantity);
+              if (!result.ok && !result.duplicate) return false;
+              if (result.duplicate) return true;
+              if (!saveState(engineState)) { equipment.restore(previous); return false; }
+              notice = ""; return true;
+            } catch (error) { equipment.restore(previous); notice = error.message; return false; }
           },
           checkpoint: state => saveState(state),
           wait: ms => new Promise((resolve, reject) => {

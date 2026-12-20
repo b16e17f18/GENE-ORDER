@@ -2,6 +2,11 @@
 const STATS={phy_atk:'物理攻撃',phy_def:'物理防御',sp_atk:'特殊攻撃',sp_def:'特殊防御',speed:'敏捷'};
 export function publicEvent(event, side, {passiveName,animation,move}={}) {
   const e=event,a=e.actor||'',name=e.name||'',who=e.side==='shared'?'共通フィールド':e.side===side?'自分側':'相手側';
+  if(e.type==='equipment'){
+    const text=e.action==='stolen'?a+'は'+(e.target||'相手')+'から'+name+'を奪った！':
+      e.action==='consumed'?a+'の'+name+'が消費された。':a+'の'+name+'が発動した。';
+    return {type:'equipment',side:e.side===side?'self':'opponent',text};
+  }
   if(e.type==='team-support'){
     if(e.reserve&&e.side!==side)return null;
     const own=e.side===side;

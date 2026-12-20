@@ -75,5 +75,66 @@ const geneOrderEquipment = (() => {
     }
   }
 
-  return Object.freeze({ triggers, effects, attackTypes, effectOf, speciesIds, canEquip, imagePath, validate });
+  function ratio(value) {
+    const match = /^(\d+)\/(\d+)$/.exec(value ?? "");
+    if (!match) return null;
+    const numerator = Number(match[1]), denominator = Number(match[2]);
+    return Number.isSafeInteger(numerator) && Number.isSafeInteger(denominator) && denominator > 0 && numerator <= denominator
+      ? numerator / denominator : null;
+  }
+
+  function conditionMatches(item, fighter, move = null) {
+    const condition = item?.condition ?? "";
+    if (!condition) return true;
+    if (condition.startsWith("self_hp_lte:")) {
+      const threshold = ratio(condition.slice("self_hp_lte:".length));
+      return threshold !== null && fighter.maxHp > 0 && fighter.hp / fighter.maxHp <= threshold;
+    }
+    if (condition.startsWith("attack_type:")) return move?.attack_type === condition.slice("attack_type:".length);
+    if (condition.startsWith("element:")) {
+      const element = condition.slice("element:".length);
+      return Boolean(element) && [move?.element, move?.element2].includes(element);
+    }
+    return false;
+  }
+
+  function activeBattleItem(fighter) {
+    return fighter?.equipmentState?.equipmentId && !fighter.equipmentState.consumed
+      ? fighter.equipmentDefinition ?? null : null;
+  }
+
+  function hpNaturalRecoveryValue(baseValue, modifier = 0, item = null) {
+    const base = Math.max(0, Number(baseValue) || 0);
+    const adjusted = base + (Number(modifier) || 0);
+    if (item?.effect !== "regen_multiplier") return Math.max(0, Math.round(adjusted));
+    return Math.max(0, Math.floor(adjusted * Number(item.value)));
+  }
+
+  function validateBattleCatalog(rows, { speciesIds: knownSpecies = null, elementIds: knownElements = null } = {}) {
+    const map = new Map();
+    const species = knownSpecies ? new Set(knownSpecies) : null;
+    const elements = knownElements ? new Set(knownElements) : null;
+    for (const row of rows ?? []) {
+      if (row?.equipment_id === "装備ID" && row?.name === "装備品名") continue;
+      const effect = effectOf(row?.effect);
+      const amount = Number(row?.value);
+      const itemSpecies = speciesIds(row);
+      const condition = String(row?.condition ?? "");
+      const conditionValid = effect?.condition === "none" ? !condition :
+        effect?.condition === "selfHp" ? condition.startsWith("self_hp_lte:") && ratio(condition.slice("self_hp_lte:".length)) !== null :
+          effect?.condition === "attackType" ? /^attack_type:(physical|special|all)$/.test(condition) :
+            effect?.condition === "element" ? /^element:[a-z][a-z0-9_]*$/.test(condition) &&
+              (!elements || elements.has(condition.slice("element:".length))) : false;
+      if (!row?.equipment_id || map.has(row.equipment_id) || !row.name || !effect || row.trigger !== effect.trigger ||
+          !Number.isFinite(amount) || amount <= 0 || effect.value === "reduction" && amount > 1 ||
+          effect.value === "integer" && !Number.isSafeInteger(amount) || !conditionValid || itemSpecies.length === 0 ||
+          new Set(itemSpecies).size !== itemSpecies.length || species && itemSpecies.some(id => !species.has(id)) ||
+          !["TRUE", "FALSE"].includes(row.consumable)) throw new Error("equipment.csv の戦闘効果定義が不正です。");
+      map.set(row.equipment_id, Object.freeze({ ...row, value: amount, speciesIds: Object.freeze(itemSpecies) }));
+    }
+    return map;
+  }
+
+  return Object.freeze({ triggers, effects, attackTypes, effectOf, speciesIds, canEquip, imagePath, validate,
+    ratio, conditionMatches, activeBattleItem, hpNaturalRecoveryValue, validateBattleCatalog });
 })();

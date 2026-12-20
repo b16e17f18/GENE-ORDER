@@ -70,6 +70,8 @@
   touch-action: manipulation;
 }
 .go-story-owner-card span { white-space: pre-line; overflow-wrap: anywhere; }
+.go-story-attribute-icons { display: inline-flex; align-items: center; gap: 3px; vertical-align: middle; white-space: nowrap; }
+.go-story-attribute-icons .go-attribute-icon { font-size: .78em; }
 .go-story-owner-card img, .go-story-individual-image { width: 64px; max-height: 76px; object-fit: contain; }
 .go-story-owned [data-owned-detail] { min-width: 0; display: grid; gap: 10px; }
 .go-story-owned [data-owned-detail][hidden] { display: none; }
@@ -79,7 +81,6 @@
 .go-story-stat-grid > * { min-width: 0; border-bottom: 1px solid var(--go-color-border); padding: 4px; overflow-wrap: anywhere; }
 .go-story-stat-graphs { display: grid; gap: 8px; min-width: 0; }
 .go-story-stat-row { display: grid; gap: 2px; min-width: 0; }
-.go-story-stat-basis { color: var(--go-color-text-muted); font-size: .78rem; text-align: end; }
 .go-story-training-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .go-story-training-actions button { flex: 1 1 180px; min-height: 44px; }
 .go-story-training-actions button:disabled { opacity: .58; }

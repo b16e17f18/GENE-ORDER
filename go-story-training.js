@@ -1,6 +1,6 @@
 // Story-only owner training. Shared calculations remain in training-data.js.
 const geneOrderStoryTraining = (() => {
-  const statLabels = Object.freeze({ hp: "HP", pa: "PA", pd: "PD", sa: "SA", sd: "SD", sp: "SP" });
+  const statLabels = Object.freeze({ hp: "体力", pa: "物理攻撃", pd: "物理防御", sa: "特殊攻撃", sd: "特殊防御", sp: "敏捷" });
   const neutralAssist = Object.freeze({ assist_id: null, name: "補助なし", pa: "1", pd: "1", sa: "1", sd: "1", sp: "1" });
   const record = value => !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -112,6 +112,7 @@ const geneOrderStoryTraining = (() => {
       const character = owner.character;
       const combat = geneOrderTraining.battleProfile(character, allocatedIndividual(owner), assist, character.forms ?? []);
       if (!combat) throw new Error("育成済み能力を計算できません。");
+      combat.equipment_id = owner.equipmentId;
       return { character, owner, combat, order: growth.summary(individualId), assist,
         assistPair: geneOrderTraining.assistPair(assist), baseStats: Object.fromEntries(
           Object.values(geneOrderTraining.statFields).map(key => [key, character[key]])),

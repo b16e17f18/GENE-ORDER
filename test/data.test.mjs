@@ -89,13 +89,13 @@ const reservedMasters = reservedPassives + csvRows('character').filter(row => ro
 
 test("production scripts parse and evaluate in index.html order", () => {
   assert.deepEqual(scripts, ["data-validation.js", "passive.js", "battle-core.js", "battle-ai.js",
-    "bgm.js", "dialogue-manager.js", "go-story-env.js", "training-data.js", "go-story-ownership.js", "go-story-team.js", "go-story-growth.js", "go-story-save.js", "go-story-training.js", "go-story-events.js", "go-story.js", "go-ui.js", "app.js"]);
+    "bgm.js", "dialogue-manager.js", "go-story-env.js", "training-data.js", "go-story-ownership.js", "go-story-team.js", "go-story-growth.js", "go-story-save.js", "go-story-training.js", "equipment-data.js", "go-story-equipment.js", "go-story-events.js", "go-story.js", "go-ui.js", "app.js"]);
   assert.equal(go.elements.get("#go-status").textContent, `キャラクター ${declaredCharacters.length}体 · 技 ${declaredSkills.length}件 · 属性 ${csvRows("element").length}種`);
 });
 
 test("reads only the official UTF-8 tables", () => {
   assert.deepEqual(go.requested.sort(), ["animation", "battle_effect", "character", "effect", "element",
-    "element_effectiveness", "form", "passive", "passive_type", "power_rule", "skill", "species"].map((name) => "./data/" + name + ".csv"));
+    "element_effectiveness", "equipment", "form", "passive", "passive_type", "power_rule", "skill", "species"].map((name) => "./data/" + name + ".csv"));
   assert.equal(go.run("state.enemyParties.size"), 0);
   assert.equal(go.run("state.rankBattles.size"), 0);
 });

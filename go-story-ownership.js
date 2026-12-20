@@ -13,7 +13,7 @@ const geneOrderStoryOwnership = (() => {
         ["hp", "phy_atk", "phy_def", "sp_atk", "sp_def", "speed"].every(stat => Object.hasOwn(order, stat))) {
       geneOrder = { hp: order.hp, pa: order.phy_atk, pd: order.phy_def, sa: order.sp_atk, sd: order.sp_def, sp: order.speed };
     }
-    return { ...individual, geneOrder, individualOrderPoints: individual.individualOrderPoints ?? 0 };
+    return { ...individual, geneOrder, individualOrderPoints: individual.individualOrderPoints ?? 0, equipmentId: individual.equipmentId ?? null };
   }
 
   function create(characterMap, initial = null, { canLearnSkill = null } = {}) {
@@ -47,7 +47,7 @@ const geneOrderStoryOwnership = (() => {
             (typeof geneOrderTraining !== "undefined" ? !geneOrderTraining.pointAllocation(individual.geneOrder).valid : stats.reduce((sum, stat) => sum + individual.geneOrder[stat], 0) > 65) ||
             !Number.isSafeInteger(individual.individualOrderPoints ?? 0) || (individual.individualOrderPoints ?? 0) < 0 || (individual.individualOrderPoints ?? 0) > 25 ||
             (individual.assistId !== null && (typeof individual.assistId !== "string" || !individual.assistId)) ||
-            individual.equipmentId !== null) throw new Error("所有個体情報が不正です。");
+            (individual.equipmentId !== null && (typeof individual.equipmentId !== "string" || !individual.equipmentId))) throw new Error("所有個体情報が不正です。");
         individuals.add(individual.individualId);
         usedLicenses.add(individual.licenseId);
       }
@@ -103,7 +103,7 @@ const geneOrderStoryOwnership = (() => {
     }
     function updateIndividual(individualId, changes) {
       if (!record(changes) || !Object.keys(changes).length ||
-          Object.keys(changes).some(key => !["skillIds", "geneOrder", "assistId"].includes(key))) {
+          Object.keys(changes).some(key => !["skillIds", "geneOrder", "assistId", "equipmentId"].includes(key))) {
         throw new Error("個体の育成変更が不正です。");
       }
       const previous = snapshot();

@@ -172,6 +172,7 @@ const geneOrderBattle = (() => {
 
   function cloneFighter(fighter) {
     return {...fighter, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat,entry])=>[stat,{...entry}])), stages:{...fighter.stages}, statuses:fighter.statuses.map(entry=>({...entry})),
+      ...(fighter.equipmentState ? { equipmentState: { ...fighter.equipmentState } } : {}),
       passiveState:geneOrderPassives.copyState(fighter), moveExecutionHistory:{...fighter.moveExecutionHistory}, formUses:new Map(fighter.formUses??[]),
       timedEffects:new Map(fighter.timedEffects), defenses:new Map(fighter.defenses), nextElementPower:new Map(fighter.nextElementPower), moveUses:new Map(fighter.moveUses)};
   }
@@ -303,6 +304,14 @@ const geneOrderBattle = (() => {
     return { actor: projected[0], defender: projected[1], stats, before: snapshot, after };
   }
 
+  function activeEquipmentItem(fighter) {
+    return typeof geneOrderEquipment === "undefined" ? null : geneOrderEquipment.activeBattleItem(fighter);
+  }
+
+  function equipmentConditionMatches(item, fighter, move = null) {
+    return Boolean(item) && typeof geneOrderEquipment !== "undefined" && geneOrderEquipment.conditionMatches(item, fighter, move);
+  }
+
   function effectiveStat(fighter, stat, { opponent, fieldMultiplier = 1, ignoreExchange = false, ignoreStage = false, ignoreStatus = false } = {}) {
     if (!STATS.includes(stat)) throw new Error("無効な能力です。");
     const stage = ignoreStage ? 0 : fighter.stages[stat];
@@ -310,13 +319,16 @@ const geneOrderBattle = (() => {
     const ranked = stage >= 0 ? base * (2 + stage) / 2 : base * 2 / (2 - stage);
     const passives = geneOrderPassives.statModifiers(fighter, stat, opponent);
     const statusMultiplier = ignoreStatus ? 1 : statusStatMultiplier(fighter, stat);
-    const multiplier = passives.reduce((product, effect) => product * effect.value, 1) * statusMultiplier;
-    // Keep existing rounding when no status or passive modifier is active.
-    const adjusted = passives.length || statusMultiplier !== 1 ? ranked * multiplier : Math.max(1, Math.floor(ranked));
+    const item = activeEquipmentItem(fighter);
+    const equipmentMultiplier = stat === "speed" && item?.effect === "sp_multiplier" &&
+      equipmentConditionMatches(item, fighter) ? Number(item.value) : 1;
+    const multiplier = passives.reduce((product, effect) => product * effect.value, 1) * statusMultiplier * equipmentMultiplier;
+    // Keep existing rounding when no stat modifier is active.
+    const adjusted = passives.length || statusMultiplier !== 1 || equipmentMultiplier !== 1 ? ranked * multiplier : Math.max(1, Math.floor(ranked));
     const unexchanged = Math.max(1, Math.floor(adjusted * fieldMultiplier));
     const exchange = !ignoreExchange && fighter.statExchange?.[stat];
     return { value: exchange ? Math.max(1, Math.floor(unexchanged * exchange.value / exchange.reference)) : unexchanged,
-      multiplier, statusMultiplier, passives, ...(exchange ? { exchangeMultiplier: exchange.value / exchange.reference } : {}) };
+      multiplier, statusMultiplier, equipmentMultiplier, passives, ...(exchange ? { exchangeMultiplier: exchange.value / exchange.reference } : {}) };
   }
 
   function statValue(fighter, stat, context) {
@@ -488,8 +500,16 @@ const geneOrderBattle = (() => {
     const cut = Math.max(guard?.definition.damage_cut ?? (defender.halfGuard ?? 0), absorb?.definition.damage_cut ?? 0);
     const damagePassives = geneOrderPassives.damageModifiers(defender, move, attacker);
     const passiveMultiplier = damagePassives.reduce((multiplier, effect) => multiplier * effect.value, 1);
+    const equipmentDamageEffects = [];
+    const equipment = activeEquipmentItem(defender);
+    if (equipment && ["conditional_damage_multiplier", "element_damage_multiplier"].includes(equipment.effect) &&
+        equipmentConditionMatches(equipment, defender, move)) {
+      equipmentDamageEffects.push({ equipmentId: equipment.equipment_id, name: equipment.name,
+        multiplier: Number(equipment.value), consumable: equipment.consumable === "TRUE" });
+    }
     const finalMultiplier = (modifiers.finalMultiplier ?? (100 - cut * pierce) / 100) *
-      fieldDamageMultiplier(move, modifiers.targetFields ?? [], modifiers.turn ?? 1, pierce) * passiveMultiplier;
+      fieldDamageMultiplier(move, modifiers.targetFields ?? [], modifiers.turn ?? 1, pierce) * passiveMultiplier *
+      equipmentDamageEffects.reduce((product, effect) => product * effect.multiplier, 1);
     if (!Number.isFinite(power) || power <= 0 || !Number.isFinite(finalMultiplier) || finalMultiplier < 0) {
       throw new Error("技威力または最終補正が無効です。");
     }
@@ -517,7 +537,8 @@ const geneOrderBattle = (() => {
     return { damage, decoyDamage, power, attack, defense, ...references, ...(stageIgnorePassives.length?{stageIgnorePassives}:{}), baseDamage, stab, afterStab, effectiveness, afterEffectiveness,
       reason: decoy ? "decoy" : absorbed ? "absorbed" : reflected ? "reflected" : reason ?? "hit",
       response: response ? { id: response.id, damage: Math.max(1, Math.round(virtualDamage * response.definition.damage_value / 100)) } : null,
-      powerPassives, attackPassives, defensePassives, damagePassives, survival, heal: absorbed ? hpRecoveryAmount(defender, Math.floor(defender.maxHp * absorb.definition.modifier / 100)) : 0 };
+      powerPassives, attackPassives, defensePassives, damagePassives, equipmentDamageEffects, survival,
+      heal: absorbed ? hpRecoveryAmount(defender, Math.floor(defender.maxHp * absorb.definition.modifier / 100)) : 0 };
   }
 
 
@@ -634,6 +655,7 @@ const geneOrderBattle = (() => {
       if (Number.isInteger(Number(effect.max_uses)) && Number(effect.max_uses) > 0) return "tail-purge";
     }
     if (group === "position" && effect.weak_hit_type && positiveModifier && modifier <= 1) return "position";
+    if (group === "equipment_steal" && effect.damage_type === "none" && Number(effect.damage_value) === 0) return "equipment-steal";
     if (group === "hit_power" && effect.damage_type === "multiplier" && effect.damage_value > 0) return "hit-power";
     return null;
   }
@@ -1432,6 +1454,20 @@ const geneOrderBattle = (() => {
       if (kind === "stat-exchange" && (defender.fainted || defender.hp <= 0)) continue;
       // Attack transforms resolve after all damage responses/recoil and original KO passives.
       if (kind === "transform" && move.category === "attack") continue;
+      if (kind === "equipment-steal") {
+        if (phase === "charge" || actor.fainted || defender.fainted || blocked || !rollChance(chance, battle.random) ||
+            activeEquipmentItem(actor)) continue;
+        const stolen = activeEquipmentItem(defender);
+        if (stolen) {
+          defender.equipmentState = { equipmentId: null, consumed: false, startApplied: true, spAnnounced: false };
+          defender.equipmentDefinition = null;
+          actor.equipmentState = { equipmentId: stolen.equipment_id, consumed: false, startApplied: true, spAnnounced: false };
+          actor.equipmentDefinition = stolen;
+          events.push({ type: "equipment", action: "stolen", side, actor: actor.base.name,
+            target: defender.base.name, name: stolen.name });
+        }
+        continue;
+      }
       const target = isFieldKind(kind) ? fieldDestination(effect) : slotTarget;
       if (actor.fainted ||
         (phase === "charge" && !["self", "both"].includes(target)) || (phase === "release" && ["self", "both"].includes(target))) continue;
@@ -1732,13 +1768,21 @@ const geneOrderBattle = (() => {
     }
   }
 
-  function createFighter(character, passives, forms) {
+  function createFighter(character, passives, forms, equipment) {
     if (!character?.name || ![character.hp, ...STATS.map((stat) => character[stat])]
       .every((value) => Number.isInteger(value) && value > 0)) throw new Error("戦闘個体の能力値が無効です。");
     if (!Number.isInteger(character.energy_charge) || character.energy_charge < 0) {
       throw new Error("戦闘個体のEN回復量が無効です。");
     }
-    const fighter = { base: { ...character, skillIds: [...(character.skillIds ?? [])] }, hp: character.hp, maxHp: character.hp, energy: START_ENERGY, fainted: false, dodgeActive: false, halfGuard: 0,
+    const equipmentId = String(character.equipment_id ?? "").trim();
+    const equipmentDefinition = equipmentId ? equipment?.get(equipmentId) : null;
+    if (equipmentId && (!equipmentDefinition || typeof geneOrderEquipment === "undefined" ||
+        !geneOrderEquipment.canEquip(equipmentDefinition, character.species_id))) {
+      throw new Error("戦闘個体の装備品が存在しないか、装備可能種族と一致しません。");
+    }
+    const fighter = { base: { ...character, skillIds: [...(character.skillIds ?? [])] },
+      ...(equipmentId ? { equipmentDefinition, equipmentState: { equipmentId, consumed: false, startApplied: false, spAnnounced: false } } : {}),
+      hp: character.hp, maxHp: character.hp, energy: START_ENERGY, fainted: false, dodgeActive: false, halfGuard: 0,
       statuses: [], timedEffects: new Map(), defenses: new Map(), nextElementPower: new Map(), bind: null, pending: null, lastExecutedSkillId:null, tookDirectDamage: false, decoy: null, moveUses: new Map() };
     fighter.formDefs = [...(forms?.values() ?? character.forms ?? [])].filter(row=>row.character_id===character.character_id).map(row=>row.overrides?row:geneOrderFormData.normalize(row));
     fighter.formUses = new Map();
@@ -1752,7 +1796,7 @@ const geneOrderBattle = (() => {
     return fighter;
   }
 
-  function createBattle({ player, enemy, skills, effectiveness, effects = new Map(), battleEffects = new Map(), powerRules = new Map(),
+  function createBattle({ player, enemy, skills, effectiveness, effects = new Map(), battleEffects = new Map(), powerRules = new Map(), equipment = new Map(),
     passives = new Map(), forms, elements = new Map(), species = new Map(), random = Math.random, manualSwitches = false, onSwitch = null, captureFrame = null }) {
     if (!player.length || !enemy.length) throw new Error("両チームに個体が必要です。");
     const elementStatusImmunities = geneOrderElementStatuses.compile(elements,
@@ -1760,8 +1804,8 @@ const geneOrderBattle = (() => {
     const speciesStatusImmunities = geneOrderElementStatuses.compile(species,
       new Set([...effects.values()].filter(definition => ["status", "status-damage"].includes(effectKind(definition))).map(definition => definition.effect_id)), "species_id");
     const elementHazardImmunities = geneOrderHazards.compile(elements, battleEffects);
-    const teams = { player: player.map((base) => createFighter(base, passives, forms)),
-      enemy: enemy.map((base) => createFighter(base, passives, forms)) };
+    const teams = { player: player.map((base) => createFighter(base, passives, forms, equipment)),
+      enemy: enemy.map((base) => createFighter(base, passives, forms, equipment)) };
     for (const team of Object.values(teams)) for (const fighter of team) {
       fighter.elementStatusImmunities = elementStatusImmunities;
       fighter.speciesStatusImmunities = speciesStatusImmunities;
@@ -1780,8 +1824,17 @@ const geneOrderBattle = (() => {
         geneOrderPassives.activate(fighter, side, effect, startEvents, { energy: fighter.energy });
       }
     }
+    for (const side of SIDES) for (const fighter of teams[side]) {
+      const item = activeEquipmentItem(fighter);
+      if (item?.effect !== "en_add" || fighter.equipmentState.startApplied) continue;
+      const before = fighter.energy;
+      changeEnergy(fighter, Number(item.value));
+      fighter.equipmentState.startApplied = true;
+      startEvents.push({ type: "equipment", action: "activated", side, actor: fighter.base.name,
+        name: item.name, recoveredEnergy: fighter.energy - before });
+    }
     const battle = {
-      teams, startEvents,
+      teams, startEvents, equipment,
       switchedThisTurn: { player: false, enemy: false }, revealedFaints: { player: new Set(), enemy: new Set() },
       active: { player: 0, enemy: 0 }, fields: { player: new Map(), enemy: new Map(), shared: new Map() }, skills, effectiveness, effects, battleEffects, powerRules, random, turn: 1, winner: null, manualSwitches, onSwitch, captureFrame, pendingSwitch: null,
     };
@@ -2099,7 +2152,13 @@ const geneOrderBattle = (() => {
   }
 
   function naturalRecovery(fighter, hp = fighter.hp) {
-    const value = battleBase(fighter).regen_value;
+    const item = activeEquipmentItem(fighter);
+    const baseRecovery = battleBase(fighter).regen_value;
+    // Keep the standalone battle-core usable by legacy/test hosts that load it
+    // without equipment-data.js. With no equipment, preserve the original value.
+    const value = typeof geneOrderEquipment === "undefined"
+      ? baseRecovery
+      : geneOrderEquipment.hpNaturalRecoveryValue(baseRecovery, 0, item);
     if (fighter.fainted || hp <= 0 || !Number.isFinite(value) || value <= 0) return 0;
     return hpRecoveryAmount(fighter, value, { hp });
   }
@@ -2167,6 +2226,20 @@ const geneOrderBattle = (() => {
     }
   }
 
+  function recordEquipmentThresholds(battle, events) {
+    for (const side of SIDES) {
+      const fighter = activeFighter(battle, side);
+      const item = activeEquipmentItem(fighter);
+      const active = item?.effect === "sp_multiplier" && equipmentConditionMatches(item, fighter);
+      if (!fighter.equipmentState) continue;
+      if (active && !fighter.equipmentState.spAnnounced) {
+        events.push({ type: "equipment", action: "activated", side, actor: fighter.base.name,
+          name: item.name, stat: "speed", multiplier: Number(item.value) });
+      }
+      fighter.equipmentState.spAnnounced = Boolean(active);
+    }
+  }
+
   function resolveTurn(battle, selected) {
     for (const side of SIDES) {
       const error = checkAction(battle, side, selected[side]);
@@ -2180,6 +2253,7 @@ const geneOrderBattle = (() => {
         return Array.prototype.push.apply(state.events, entries);
       };
     }
+    recordEquipmentThresholds(battle, state.events);
     for (const side of SIDES) geneOrderPassives.recordLowestHp(activeFighter(battle, side));
     const actions = orderActions(battle, selected);
     if (actions[0].priority === actions[1].priority && !["wait", "skip"].includes(actions[0].action.type) && !["wait", "skip"].includes(actions[1].action.type)) {
@@ -2347,6 +2421,16 @@ const geneOrderBattle = (() => {
       const transformTarget = attackTransformSlot ? { ...defender, stages: { ...defender.stages }, currentElements: currentElements(defender) } : null;
       const damageForms=[];
       const actualDamage = applyHPDamage(defender, result.damage,{side:other,events:damageForms,receivedElements:move.category==='attack'&&result.reason==='hit'?moveElements(move):undefined});
+      if (actualDamage > 0) {
+        const spent = result.equipmentDamageEffects?.find(effect => effect.consumable &&
+          defender.equipmentState?.equipmentId === effect.equipmentId && !defender.equipmentState.consumed);
+        if (spent) {
+          defender.equipmentState.consumed = true;
+          defender.equipmentState.equipmentId = null;
+          defender.equipmentDefinition = null;
+          events.push({ type: "equipment", action: "consumed", side: other, actor: defender.base.name, name: spent.name });
+        }
+      }
       const decoyDamage = result.decoyDamage ?? 0;
       if (decoyDamage) {
         defender.decoy.hp -= decoyDamage;
@@ -2732,11 +2816,13 @@ function estimateMoveDamage(
   const elementMultiplier = moveWeaknessMultiplier(target, move);
   const sameElementBonus = sameElementBonusForMove(attacker, move);
   const lowHpDamageMultiplier = lowHpDamageMultiplierFromPassive(attacker, damageMove);
+  const equipmentDamage = equipmentDamageEffectFor(target, damageMove);
   let damage = 0.95 * (damageMove.power * 1.10 + attackStat * 0.60) * ratio;
 
   damage *= elementMultiplier *
     sameElementBonus *
     lowHpDamageMultiplier *
+    (equipmentDamage?.multiplier ?? 1) *
     aiConfig.AVERAGE_DAMAGE_VARIANCE;
   damage = applyIncomingBattleEffects(target, damage, damageMove, targetFieldEffects);
   return Math.max(1, Math.round(damage));
@@ -2764,6 +2850,7 @@ function dealDamage(attacker, target, move, targetFieldEffects = []) {
   const elementPassiveMultiplier = elementDamageMultiplierFromPassive(attacker, move);
   const lowHpDamageMultiplier = lowHpDamageMultiplierFromPassive(attacker, move);
   const damagePassiveMultiplier = damageMultiplierFromPassive(target, move, { actor: attacker });
+  const equipmentDamage = equipmentDamageEffectFor(target, move);
   const variance = 0.9 + Math.random() * 0.15;
   let damage = 0.95 * (move.power * 1.10 + attackStat * 0.60) * ratio;
   let effectText = effectivenessText(elementMultiplier);
@@ -2773,6 +2860,7 @@ function dealDamage(attacker, target, move, targetFieldEffects = []) {
     elementPassiveMultiplier *
     lowHpDamageMultiplier *
     damagePassiveMultiplier *
+    (equipmentDamage?.multiplier ?? 1) *
     variance;
   damage = applyIncomingBattleEffects(target, damage, move, targetFieldEffects, { actor: attacker });
   damage = Math.max(1, Math.round(damage));
@@ -2801,6 +2889,13 @@ function dealDamage(attacker, target, move, targetFieldEffects = []) {
   }
   const actualDamage = Math.max(0, beforeTargetHp - target.hp);
 
+  if (actualDamage > 0 && equipmentDamage?.consumable && target.equipmentState?.equipmentId === equipmentDamage.equipmentId) {
+    target.equipmentState.equipmentId = null;
+    target.equipmentState.consumed = true;
+    target.equipmentDefinition = null;
+    events.push({ type: "equipment", action: "consumed", side: "", actor: target.name || target.base?.name || "", name: equipmentDamage.name });
+  }
+
   let drainHeal = 0;
   const drainPercent = attacker !== target ? damageDrainPercentFromPassive(attacker, move) : 0;
   if (actualDamage > 0 && drainPercent > 0 && attacker && !attacker.fainted && attacker.hp < attacker.maxHp) {
@@ -2816,6 +2911,13 @@ function dealDamage(attacker, target, move, targetFieldEffects = []) {
   if (revenge) removeBattleEffect(target, "revenge");
 
   return { damage, effectText, actualDamage, drainHeal, revengeDamage, events };
+}
+
+function equipmentDamageEffectFor(fighter, move) {
+  const item = typeof geneOrderEquipment === "undefined" ? null : geneOrderEquipment.activeBattleItem(fighter);
+  if (!item || !["conditional_damage_multiplier", "element_damage_multiplier"].includes(item.effect) ||
+      !geneOrderEquipment.conditionMatches(item, fighter, move)) return null;
+  return { equipmentId: item.equipment_id, name: item.name, multiplier: Number(item.value), consumable: item.consumable === "TRUE" };
 }
 
 function addBattleEffect(fighter, battleEffect, currentTurn, extra = {}) {
@@ -3405,6 +3507,21 @@ function applyBattleEffects(
       events.push(...applyChargeAttackBattleEffect(actor, battleEffect));
       if (battleEffect) {
         appliedBattleEffects.push(battleEffect);
+      }
+      continue;
+    }
+
+    if (battleEffect?.battle_effect_group === "equipment_steal" &&
+        battleEffect.damage_type === "none" && Number(battleEffect.damage_value) === 0) {
+      const actorItem = geneOrderEquipment.activeBattleItem(actor);
+      const targetItem = geneOrderEquipment.activeBattleItem(target);
+      if (!actor.fainted && !target.fainted && !actorItem && targetItem) {
+        target.equipmentState = { equipmentId: null, consumed: false, startApplied: true, spAnnounced: false };
+        target.equipmentDefinition = null;
+        actor.equipmentState = { equipmentId: targetItem.equipment_id, consumed: false, startApplied: true, spAnnounced: false };
+        actor.equipmentDefinition = targetItem;
+        events.push({ type: "equipment", action: "stolen", side: actorSide, actor: actor.name || actor.base?.name || "",
+          target: target.name || target.base?.name || "", name: targetItem.name });
       }
       continue;
     }
@@ -4022,7 +4139,10 @@ function effectiveEnergyCharge(fighter) {
 function effectiveRegenValue(fighter) {
   const baseRegen = Math.max(0, fighter?.base?.regen_value || 0);
   const modifier = fighter?.statMods?.regen_value || 0;
-  return Math.max(0, Math.round(baseRegen + modifier));
+  const item = typeof geneOrderEquipment === "undefined" ? null : geneOrderEquipment.activeBattleItem(fighter);
+  return typeof geneOrderEquipment === "undefined"
+    ? Math.max(0, Math.round(baseRegen + modifier))
+    : geneOrderEquipment.hpNaturalRecoveryValue(baseRegen, modifier, item);
 }
 
 function fighterEnergyChargeModifier(fighter) {
@@ -4051,7 +4171,10 @@ function tickWeakModsAfterRound(fighter) {
 }
 
 function effectiveStat(fighter, stat) {
-  return Math.max(1, Math.round(fighter.base[stat] * (1 + (fighter.statMods[stat] || 0) / 100)));
+  const item = typeof geneOrderEquipment === "undefined" ? null : geneOrderEquipment.activeBattleItem(fighter);
+  const itemMultiplier = stat === "speed" && item?.effect === "sp_multiplier" && geneOrderEquipment.conditionMatches(item, fighter)
+    ? Number(item.value) : 1;
+  return Math.max(1, Math.round(fighter.base[stat] * (1 + (fighter.statMods[stat] || 0) / 100) * itemMultiplier));
 }
 
 function weaknessMultiplier(target, element) {

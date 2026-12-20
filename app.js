@@ -11,6 +11,7 @@ const DATA_PATHS = {
   elements: "./data/element.csv",
   effectiveness: "./data/element_effectiveness.csv",
   species: "./data/species.csv",
+  equipment: "./data/equipment.csv",
 };
 
 const STORY_MAP_PATHS = [
@@ -296,6 +297,7 @@ const state = {
   encyclopediaBooks: new Map(),
   equipment: [],
   equipmentMap: new Map(),
+  storyEquipmentCatalog: new Map(),
   speciesMap: new Map(),
   saveData: createSaveData(),
   shop: createShopState(),
@@ -2981,6 +2983,15 @@ function accessoryEquipStatus(equipment, character) {
     };
   }
 
+  const allowedSpecies = geneOrderEquipment.speciesIds(equipment);
+  if (allowedSpecies.length) {
+    const canEquip = allowedSpecies.includes(safeText(character.species_id));
+    return {
+      canEquip,
+      reason: canEquip ? "" : `${allowedSpecies.map(speciesLabel).join("・")}のみ装備可能`,
+    };
+  }
+
   const requiredSpeciesId = safeText(equipment.species_id);
   if (!requiredSpeciesId || requiredSpeciesId === "all") {
     return { canEquip: true, reason: "" };
@@ -3004,6 +3015,8 @@ function accessoryRequirementText(equipment) {
     const character = state.characterMap.get(characterId);
     return `${character?.name || characterId}専用`;
   }
+  const allowedSpecies = geneOrderEquipment.speciesIds(equipment);
+  if (allowedSpecies.length) return `${allowedSpecies.map(speciesLabel).join("・")}のみ装備可能`;
   const speciesId = safeText(equipment?.species_id);
   if (!speciesId || speciesId === "all") return "全モンスター装備可能";
   return `${speciesLabel(speciesId)}のみ装備可能`;
@@ -3061,6 +3074,7 @@ function equippedAccessoryForOwnedMonster(ownedMonster, character) {
 
 function applyEquipmentBonusesToCharacter(character, equipment) {
   if (!character || !isAccessoryEquipment(equipment)) return character;
+  if (geneOrderEquipment.effectOf(equipment.effect)) return character;
   return {
     ...character,
     hp: adjustedEquipmentStat(character.hp, equipment.hp_bonus),
@@ -3093,7 +3107,8 @@ function adjustedEquipmentWeaknesses(baseWeaknesses = {}, equipment) {
 }
 
 function isAccessoryEquipment(equipment) {
-  return Boolean(equipment) && equipment.equipment_type === EQUIPMENT_TYPE_ACCESSORY;
+  return Boolean(equipment) && (equipment.equipment_type === EQUIPMENT_TYPE_ACCESSORY ||
+    Boolean(geneOrderEquipment.effectOf(equipment.effect)));
 }
 
 function renderMyHouseEncyclopediaCharacterButton(character) {
@@ -4001,6 +4016,8 @@ async function loadGameData() {
   Object.assign(state, {
     characters: characters.filter((character) => character.content_scope !== "tutorial"),
     characterMap: new Map(characters.map((character) => [character.character_id, character])),
+    equipment: tables.equipment.map(normalizeEquipment),
+    equipmentMap: new Map(tables.equipment.map(normalizeEquipment).map(row => [row.equipment_id, row])),
     passives,
     passiveTypes: passiveTypes.types,
     forms,
@@ -4015,6 +4032,9 @@ async function loadGameData() {
     elements: new Map(tables.elements.map((row) => [row.element_id, row])),
     effectiveness,
     speciesMap: new Map(tables.species.map(normalizeSpecies).map((row) => [row.species_id, row])),
+    storyEquipmentCatalog: geneOrderEquipment.validateBattleCatalog(tables.equipment, {
+      speciesIds: tables.species.map(row => row.species_id), elementIds: tables.elements.map(row => row.element_id),
+    }),
     dataDiagnostics: diagnostics,
   });
 }
@@ -4652,8 +4672,15 @@ function normalizeEquipment(row) {
   return {
     equipment_id: safeText(row.equipment_id),
     name: safeText(row.name),
-    equipment_type: safeText(row.equipment_type).toLowerCase(),
-    text: safeText(row.text),
+    equipment_type: (safeText(row.equipment_type) || (geneOrderEquipment.effectOf(row.effect) ? "accessory" : "")).toLowerCase(),
+    text: safeText(row.text || row.description),
+    species: safeText(row.species),
+    trigger: safeText(row.trigger),
+    effect: safeText(row.effect),
+    value: row.value === "" || row.value == null ? null : number(row.value),
+    condition: safeText(row.condition),
+    consumable: safeText(row.consumable),
+    image_id: safeText(row.image_id),
     hp_bonus: number(row.hp_bonus),
     phy_atk_bonus: number(row.phy_atk_bonus ?? row.atk_bonus),
     phy_def_bonus: number(row.phy_def_bonus ?? row.def_bonus),
@@ -6636,17 +6663,25 @@ function passiveForCharacter(character) {
 }
 
 function createFighter(character, options = {}) {
-  const equipment = equippedAccessoryForOwnedMonster(options.ownedMonster, character);
+  const storedEquipmentId = safeText(options.ownedMonster?.equipment?.accessory);
+  const storedBattleEquipment = state.storyEquipmentCatalog?.get(storedEquipmentId) ??
+    state.equipmentMap?.get(storedEquipmentId) ?? null;
+  const equipment = equippedAccessoryForOwnedMonster(options.ownedMonster, character) ??
+    (storedBattleEquipment && geneOrderEquipment.canEquip(storedBattleEquipment, character.species_id) ? storedBattleEquipment : null);
   const battleBase = applyEquipmentBonusesToCharacter(character, equipment);
+  const equipmentId = equipment && geneOrderEquipment.effectOf(equipment.effect) ? equipment.equipment_id : "";
   const passive = passiveForCharacter(character);
   const passiveEffects = passive?.effects ?? [];
   const maxEnergy = 7;
+  const initialEnergy = clamp(startEnergyFromPassiveEffects(passiveEffects, START_ENERGY), 0, maxEnergy);
+  const startItem = equipmentId ? (state.storyEquipmentCatalog?.get(equipmentId) ?? state.equipmentMap?.get(equipmentId) ?? null) : null;
+  const energy = startItem?.effect === "en_add" ? clamp(initialEnergy + Number(startItem.value), 0, maxEnergy) : initialEnergy;
   return {
     id: character.character_id,
     name: character.name,
     ownedId: safeText(options.ownedMonster?.ownedId),
     equipment,
-    base: battleBase,
+    base: equipmentId ? { ...battleBase, equipment_id: equipmentId } : battleBase,
     originalBase: character,
     passiveId: passive?.passive_id ?? safeText(character.passive_id),
     passive,
@@ -6658,7 +6693,8 @@ function createFighter(character, options = {}) {
     maxHp: battleBase.hp,
     hp: battleBase.hp,
     maxEnergy,
-    energy: clamp(startEnergyFromPassiveEffects(passiveEffects, START_ENERGY), 0, maxEnergy),
+    energy,
+    ...(equipmentId ? { equipmentState: { equipmentId, consumed: false, startApplied: true, spAnnounced: false }, equipmentDefinition: startItem } : {}),
     fainted: false,
     statMods: createEmptyStatMods(),
     timedStatMods: [],
@@ -9475,6 +9511,9 @@ function describeGeneOrderEvent(event, viewer = 'player') {
   const statLabels = { phy_atk: "物理攻撃", phy_def: "物理防御", sp_atk: "特殊攻撃", sp_def: "特殊防御", speed: "敏捷" };
   const sideName = (side) => side === "shared" ? "共通フィールド" : side === "player" ? "自分側" : "相手側";
   const describe = {
+    equipment: (e) => e.action === "stolen" ? `${e.actor}は${e.target}から${e.name}を奪った！`
+      : e.action === "consumed" ? `${e.actor}の${e.name}が消費された。`
+        : `${e.actor}の${e.name}が発動した${e.stat === "speed" ? `（敏捷 ×${e.multiplier}）` : e.recoveredEnergy ? `（EN +${e.recoveredEnergy}）` : ""}`,
     passive: (event) => {
       const detail = event.requestedDelta != null ? "（" + statLabels[event.stat] + "：変動" +
         (event.requestedDelta > 0 ? "+" : "") + event.requestedDelta + " → " + (event.effectiveDelta > 0 ? "+" : "") + event.effectiveDelta +

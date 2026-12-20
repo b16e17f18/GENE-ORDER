@@ -9,7 +9,7 @@ import {RENTAL_TABLES,readRentalTable,createRentalCatalog} from './rental-teams.
 import {publicEvent} from './public-event.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const SCRIPTS = ['data-validation.js', 'passive.js', 'battle-core.js', 'battle-ai.js', 'dialogue-manager.js', 'app.js'];
+const SCRIPTS = ['data-validation.js', 'passive.js', 'equipment-data.js', 'battle-core.js', 'battle-ai.js', 'dialogue-manager.js', 'app.js'];
 const SIDES = ['player', 'enemy'];
 const hashFiles = entries => {
   const hash = createHash('sha256');
@@ -47,7 +47,8 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     parse: parseCsv, rows: rowsFromCsv, lookup: masterIdLookup, validate: validateGeneOrderData,
     character: normalizeCharacter, skill: normalizeSkill, effect: normalizeEffect,
     battleEffect: normalizeBattleEffect, power: normalizePowerRule, form: geneOrderFormData.normalize,
-    passives: geneOrderPassives, statuses: geneOrderStatusIds, hazards: geneOrderHazards, grade: goStatRank, bars: geneOrderStatBars, imageCandidates: characterImageCandidates, animation: normalizeGoMoveAnimation })`, context);
+    passives: geneOrderPassives, statuses: geneOrderStatusIds, hazards: geneOrderHazards, grade: goStatRank, bars: geneOrderStatBars, imageCandidates: characterImageCandidates, animation: normalizeGoMoveAnimation,
+    equipmentCatalog: geneOrderEquipment.validateBattleCatalog })`, context);
   const csvFiles = Object.entries(shared.paths).map(([key, path]) => [key, path, readFileSync(resolve(root, path))]);
   const tables = Object.fromEntries(csvFiles.map(([key, path, bytes]) => {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -87,7 +88,10 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
     chart.set(row.defense_element, multiplier);
   }
   if ([...effectiveness.values()].some(chart => chart.size !== effectiveness.size)) throw new Error('Incomplete element chart');
-  const assets = { skills, effects, battleEffects, forms, passives, powerRules, effectiveness, elements:new Map(tables.elements.map(row => [row.element_id,row])), species:new Map(tables.species.map(row => [row.species_id,row])) };
+  const equipment = shared.equipmentCatalog(tables.equipment, {
+    speciesIds: tables.species.map(row => row.species_id), elementIds: tables.elements.map(row => row.element_id),
+  });
+  const assets = { skills, effects, battleEffects, forms, passives, powerRules, equipment, effectiveness, elements:new Map(tables.elements.map(row => [row.element_id,row])), species:new Map(tables.species.map(row => [row.species_id,row])) };
   const elementHazardImmunities = shared.hazards.compile(assets.elements,battleEffects);
   const dataVersion = hashFiles(csvFiles.map(([, path, bytes]) => [path, bytes]));
   const engineVersion = hashFiles([...scripts, ['training-data.js',readFileSync(resolve(root,'training-data.js'))],['server/rental-teams.mjs',readFileSync(new URL('./rental-teams.mjs',import.meta.url))],['server/battle-adapter.mjs', readFileSync(new URL('./battle-adapter.mjs', import.meta.url))]]);
@@ -136,7 +140,9 @@ export function loadBattleAdapter({ root = ROOT } = {}) {
       if (!own) return common;
       return { ...common, hp: fighter.hp, maxHp: fighter.maxHp, energy: fighter.energy, maxEnergy: go.MAX_ENERGY, evasionPercent:go.evasionRate(fighter,battle.turn),energyCharge:go.effectiveEnergyCharge(fighter,battle.turn),
         stats: Object.fromEntries(['phy_atk','phy_def','sp_atk','sp_def','speed','regen_value'].map(stat => [stat,current(stat)])),
-        passive: go.battlePassive(fighter)?.name || '', stages: {...fighter.stages},
+        passive: go.battlePassive(fighter)?.name || '',
+        equipment: own && fighter.equipmentState?.equipmentId && !fighter.equipmentState.consumed
+          ? fighter.equipmentDefinition?.name || '' : '', stages: {...fighter.stages},
         skills: go.battleSkills(fighter).map(id => { const move=battle.skills.get(id); return {id,name:move.name,cost:go.effectiveMoveCost(fighter,move,battle.turn),power:move.power,category:move.category,attack_type:move.attack_type,elements:go.moveElements(move)}; }) };
     };
     const fields = which => [...go.fieldEffectsForSide(battle,which).values()].map(e=>({name:e.definition.name,turns:Math.max(0,e.expires-battle.turn)}));

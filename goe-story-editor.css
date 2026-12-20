@@ -1,0 +1,33 @@
+#csv-actions{display:flex;gap:8px;flex-wrap:wrap}
+#story-editor-root{padding:0 24px 24px;color:#e7edf8}
+#story-editor-root[hidden]{display:none}
+.goe-story-toolbar,.goe-story-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
+.goe-story-toolbar p{flex:1 1 100%;margin:4px 0;color:#81c9b1;overflow-wrap:anywhere}
+.goe-story-toolbar p.is-error{color:#ff9d9d}
+.goe-story-layout{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr) minmax(270px,330px);gap:14px;align-items:start}
+.goe-story-pane{background:#182333;border:1px solid #34445b;border-radius:10px;padding:14px;min-width:0}
+.goe-story-pane h2{margin:2px 0 12px;font-size:17px}.goe-story-pane h3{font-size:14px;margin:12px 0 6px}
+.goe-story-scenes{max-height:32vh;overflow:auto;display:grid;gap:6px}
+.goe-story-scene-button,.goe-story-scenes button,.goe-story-item-list button{width:100%;text-align:left;overflow-wrap:anywhere}
+.goe-story-scenes button.is-active,.goe-story-item-list button.is-active{border-color:#79cce7;background:#243c52}
+.goe-story-search,.goe-story-pane input,.goe-story-pane select,.goe-story-pane textarea{max-width:100%;box-sizing:border-box}
+.goe-story-preview{min-height:230px;display:grid;place-items:center;overflow:auto;border-radius:8px;background:#0b111a;border:1px solid #43546a;padding:8px}
+.goe-story-stage{position:relative;width:min(100%,calc(68vh * var(--story-ratio, 1.6)));max-height:70vh;aspect-ratio:16/9;margin:auto;background:#070b10;overflow:hidden;touch-action:none;user-select:none}
+.goe-story-stage>img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none}
+.goe-story-placement{position:absolute;transform-origin:center;cursor:move;outline:2px solid #44e0a8;background:#44e0a81a;touch-action:none}
+.goe-story-placement.is-gene{outline-color:#4ce2a6;background:#4ce2a622}.goe-story-placement.is-object{outline-color:#ffc45b;background:#ffc45b22}
+.goe-story-placement.is-selected,.goe-story-hotspot-edit.is-selected{outline:3px solid #fff;box-shadow:0 0 0 2px #7957d5}
+.goe-story-placement img{display:block;width:100%;height:auto;pointer-events:none}.goe-story-placement-label{position:absolute;left:0;top:0;padding:2px 5px;background:#08121ddd;color:#fff;font:12px/1.3 sans-serif;white-space:nowrap;pointer-events:none}
+.goe-story-placement.image-missing{min-height:30px;background:#682727;color:#fff}
+.goe-story-resize{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #6d4de2;cursor:nwse-resize;z-index:10}
+.goe-story-hotspot-edit{position:absolute;box-sizing:border-box;border:2px dashed #ffdb63;background:#ffd84d30;color:#fff;font:12px/1.2 sans-serif;cursor:move;touch-action:none;padding:2px;overflow:visible}
+.goe-story-new-area{pointer-events:none}
+.goe-story-stage[data-mode="preview"] .goe-story-placement{outline:0;background:none}.goe-story-stage[data-mode="preview"] .goe-story-placement-label,.goe-story-stage[data-mode="preview"] .goe-story-resize{display:none}
+.goe-story-field{display:grid;gap:4px;margin:4px 0;font-size:13px}.goe-story-field input,.goe-story-field select{width:100%;min-width:0}
+.goe-story-check{display:inline-flex;align-items:center;gap:6px;margin:5px 10px 5px 0;font-size:13px}.goe-story-check input{width:auto}
+.goe-story-item-list{max-height:24vh;overflow:auto;display:grid;gap:5px}
+.goe-story-assets-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;max-height:32vh;overflow:auto;margin-top:6px}
+.goe-story-assets-grid button{min-width:0;padding:4px;display:grid;gap:3px}.goe-story-assets-grid img{width:100%;height:64px;object-fit:contain;background:#0b111a}.goe-story-assets-grid span{font-size:11px;overflow-wrap:anywhere}
+.goe-story-help,.goe-story-pane p{font-size:13px;line-height:1.45;color:#bbc8d8;overflow-wrap:anywhere}
+@media(max-width:1050px){.goe-story-layout{grid-template-columns:minmax(200px,250px) minmax(0,1fr)}.goe-story-details-pane{grid-column:1/-1}}
+@media(max-width:650px){#story-editor-root{padding:0 8px 18px}.goe-story-layout{grid-template-columns:1fr}.goe-story-details-pane{grid-column:auto}.goe-story-preview{min-height:160px}.goe-story-stage{width:100%;max-height:55vh}}

@@ -148,13 +148,14 @@ const geneOrderUI = (() => {
 
   function captureFrame(battle) {
     const teams = Object.fromEntries(SIDES.map((side) => [side, battle.teams[side].map((fighter) => {
-      const { base, hp, maxHp, energy, fainted, dodgeActive, halfGuard, bind, pending, decoy, stages, statuses, defenses, timedEffects, nextElementPower, passive } = fighter;
+      const { base, hp, maxHp, energy, fainted, dodgeActive, halfGuard, bind, pending, decoy, stages, statuses, defenses, timedEffects, nextElementPower, passive, equipmentState, equipmentDefinition } = fighter;
       return { base, elementStatusImmunities:fighter.elementStatusImmunities, speciesStatusImmunities:fighter.speciesStatusImmunities, elementHazardImmunities:fighter.elementHazardImmunities, dodgeUses:fighter.dodgeUses??0, statExchange: fighter.statExchange && Object.fromEntries(Object.entries(fighter.statExchange).map(([stat, entry]) => [stat, { ...entry }])),  form:fighter.form, formDefs:fighter.formDefs, formUses:new Map(fighter.formUses??[]), transform: fighter.transform, currentElements: fighter.currentElements && [...fighter.currentElements], hp, maxHp, energy, fainted, dodgeActive, halfGuard, bind: bind && { turns: bind.turns },
         pending: pending && { ...pending }, decoy: decoy && { ...decoy }, stages: { ...stages },
         statuses: statuses.map((status) => ({ ...status })), defenses: new Map([...defenses].map(([id, entry]) => [id, { ...entry }])),
         nextElementPower: new Map(nextElementPower),
         timedEffects: new Map([...timedEffects].map(([id, entry]) => [id, { ...entry }])),
-        passiveState: geneOrderPassives.copyState(fighter), passive };
+        passiveState: geneOrderPassives.copyState(fighter), passive,
+        ...(equipmentState ? { equipmentState: { ...equipmentState }, equipmentDefinition } : {}) };
     })]));
     return { teams, active: { ...battle.active }, turn: battle.turn,
       fields: Object.fromEntries([...SIDES, "shared"].map((side) => [side, new Map([...(battle.fields[side] ?? [])].map(([id, entry]) => [id, { ...entry }]))])) };
@@ -169,6 +170,7 @@ const geneOrderUI = (() => {
       enemy: settings.storyMembers ? storyTeam(settings.storyMembers.enemy, "enemy", settings, data, limit) : orderedTeam(team.enemy, lead.enemy, data, limit),
       skills: data.skills, effects: data.effects, battleEffects: data.battleEffects, elements: data.elements, species: data.speciesMap,
       powerRules: data.powerRules, passives: data.passives, forms:data.forms, effectiveness: data.effectiveness,
+      equipment: data.storyEquipmentCatalog,
       manualSwitches: true, random, captureFrame,
     });
     const history = { player: new Map(), enemy: new Map() };

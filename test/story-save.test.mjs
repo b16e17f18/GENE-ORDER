@@ -27,18 +27,19 @@ test("story autosave uses an isolated key and round-trips versioned state", () =
   const state = { engine: { sceneId: "forest_deep", flags: ["checked_snake"] }, objects: {}, environments: {},
     ownership: { schemaVersion: 1, nextId: 2, licenses: [], individuals: [], claimedBattles: [], processedGrants: [] },
     growth: { schemaVersion: 1, researchPoints: 5, rankId: "rank_02", rankOrderPoints: 10, geneOrderUnlocked: false,
-      processedGrants: [], claimedBattleRewards: ["trial"] } };
+      processedGrants: [], claimedBattleRewards: ["trial"] },
+    equipment: { schemaVersion: 1, owned: [{ equipmentId: "equipment_001", quantity: 2 }], processedGrants: ["grant-a"], equipmentChangeUnlocked: true } };
   assert.equal(save.key, "gene-order.story.autosave");
   assert.deepEqual(save.read().status, "empty");
   assert.equal(save.write(state).ok, true);
-  assert.deepEqual(JSON.parse(backing.initial.get(save.key)).schemaVersion, 5);
+  assert.deepEqual(JSON.parse(backing.initial.get(save.key)).schemaVersion, 6);
   assert.deepEqual(JSON.parse(JSON.stringify(save.read().state)), state);
   assert.equal(backing.initial.get("mhb_save_1"), "untouched");
 });
 
-test("version 1 through 4 saves migrate without overwriting their existing stored bytes", () => {
+test("version 1 through 5 saves migrate without overwriting their existing stored bytes", () => {
   const state = { engine: { sceneId: "forest_deep" }, objects: {}, environments: {} };
-  for (const schemaVersion of [1, 2, 3, 4]) {
+  for (const schemaVersion of [1, 2, 3, 4, 5]) {
     const priorOwnership = { schemaVersion: 1, nextId: 1, licenses: [], individuals: [], claimedBattles: [], processedGrants: [] };
     const priorGrowth = { schemaVersion: 1, researchPoints: 15, rankId: "rank_04", rankOrderPoints: 30,
       geneOrderUnlocked: true, processedGrants: ["forest-research"], claimedBattleRewards: ["forest_report_trial"] };
@@ -51,10 +52,23 @@ test("version 1 through 4 saves migrate without overwriting their existing store
     assert.equal(result.migrated, true);
     assert.deepEqual(JSON.parse(JSON.stringify(result.state.ownership)), priorOwnership);
     assert.deepEqual(JSON.parse(JSON.stringify(result.state.training)), { schemaVersion: 1, unlockedSkills: [], geneAssistUnlocked: false });
+    assert.deepEqual(JSON.parse(JSON.stringify(result.state.equipment)), { schemaVersion: 1, owned: [], processedGrants: [], equipmentChangeUnlocked: false });
     assert.deepEqual(JSON.parse(JSON.stringify(result.state.engine.lastOwnedTeamIds)), []);
     if (schemaVersion >= 3) assert.deepEqual(JSON.parse(JSON.stringify(result.state.growth)), priorGrowth);
     assert.equal(backing.initial.get("gene-order.story.autosave"), raw);
   }
+});
+
+test("legacy individual equipment references become only the matching minimum inventory count", () => {
+  const context = vm.createContext({ Date });
+  vm.runInContext(read("go-story-save.js"), context);
+  const state = vm.runInContext(`geneOrderStorySave.blankEquipment({ individuals: [
+    { equipmentId: "equipment_001" }, { equipmentId: null }, { equipmentId: "equipment_001" },
+    { equipmentId: "equipment_003" }
+  ] })`, context);
+  assert.deepEqual(JSON.parse(JSON.stringify(state)), { schemaVersion: 1,
+    owned: [{ equipmentId: "equipment_001", quantity: 2 }, { equipmentId: "equipment_003", quantity: 1 }],
+    processedGrants: [], equipmentChangeUnlocked: false });
 });
 
 test("broken and unsupported saves are reported without modifying their original bytes", () => {
@@ -102,6 +116,23 @@ test("event snapshots resume a scene without replaying its completed entry event
   second.restore(saved);
   await second.run({ resume: true });
   assert.equal(second.snapshot().completedEvents.filter(id => id === "briefing").length, 1);
+});
+
+test("resume scans for newly added eligible automatic events without replaying prior events", async () => {
+  const api = eventApi(), priorStory = eventStory(), ui = { refresh() {}, enter: async () => {}, checkpoint() {}, error(error) { throw error; } };
+  const prior = api.create(priorStory, ui, new AbortController().signal);
+  await prior.run({ to: "office" });
+  const saved = prior.snapshot();
+  const updatedStory = eventStory();
+  updatedStory.flags.add("equipment_ready");
+  updatedStory.events.set("equipment_setup", { id: "equipment_setup", scene: "office", auto: true, once: true,
+    when: { done: "briefing" }, actions: [{ type: "setFlag", flag: "equipment_ready", value: true }] });
+  const resumed = api.create(updatedStory, ui, new AbortController().signal);
+  resumed.restore(saved);
+  await resumed.run({ resume: true });
+  assert.equal(resumed.matches({ flag: "equipment_ready" }), true);
+  assert.equal(resumed.snapshot().completedEvents.filter(id => id === "briefing").length, 1);
+  assert.ok(resumed.snapshot().completedEvents.includes("equipment_setup"));
 });
 
 test("battle result is queued once and saved as applied only after the result event completes", async () => {

@@ -1,0 +1,115 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+const require = createRequire(import.meta.url);
+const editor = require("../goe-story-editor.js");
+
+test("story editor preserves unknown fields and JSON round-trips", async () => {
+  const raw = await readFile(new URL("../data/story/story.json", import.meta.url), "utf8");
+  const data = editor.parse(raw);
+  const roundTrip = editor.parse(editor.serialize(data));
+  assert.deepEqual(roundTrip, data);
+  assert.equal(roundTrip.scenes[0].facilities.geneOrder, true);
+  assert.equal(roundTrip.events[0].actions[0].type, "dialogue");
+});
+
+test("development scenario remains a distinct dataset", async () => {
+  const main = editor.parse(await readFile(new URL("../data/story/story.json", import.meta.url), "utf8"));
+  const dev = editor.parse(await readFile(new URL("../data/story/dev/s9d-integration.json", import.meta.url), "utf8"));
+  assert.notEqual(main.start, dev.start);
+  assert.notDeepEqual(main.scenes.map(scene => scene.id), dev.scenes.map(scene => scene.id));
+  assert.equal(editor.parse(editor.serialize(dev)).scenes[0].id, dev.scenes[0].id);
+});
+
+test("malformed or wrong-shaped data is rejected without mutation", () => {
+  const original = { start: "a", scenes: [{ id: "a", name: "A", background: "./asset/a.png", hotspots: [] }], futureField: { keep: true } };
+  const before = JSON.stringify(original);
+  assert.throws(() => editor.parse("{"));
+  assert.throws(() => editor.parse(JSON.stringify({ scenes: "bad" })), /scenes/);
+  assert.equal(JSON.stringify(original), before);
+  assert.deepEqual(editor.parse(editor.serialize(original)), original);
+});
+
+test("scene summary counts destinations and related event references", () => {
+  const data = { events: [{ id: "enter", scene: "a" }, { id: "other", scene: "b" }] };
+  const scene = {
+    id: "a", name: "A", background: "./asset/a.png", back: "b", onEnter: "enter",
+    hotspots: [{ to: "b" }, { event: "inspect" }], objects: [{ event: "inspect" }]
+  };
+  assert.deepEqual(editor.summarizeScene(data, scene), {
+    id: "a", name: "A", background: "./asset/a.png", objectCount: 1, destinationCount: 2, eventCount: 2
+  });
+});
+
+test("new and cloned scene IDs are unique and copies do not mutate the source", () => {
+  const data = { start: "office", scenes: [{ id: "office", name: "Office", objects: [{ id: "gene_1", x: .2 }], hotspots: [{ id: "door", to: "forest" }] }, { id: "forest" }], events: [] };
+  const copy = editor.clone(data.scenes[0]);
+  copy.id = editor.uniqueId("office_copy", new Set(data.scenes.map(scene => scene.id)));
+  copy.objects[0].x = .8;
+  assert.equal(copy.id, "office_copy");
+  assert.equal(data.scenes[0].objects[0].x, .2);
+  assert.equal(editor.uniqueId("office", new Set(data.scenes.map(scene => scene.id))), "office_2");
+});
+
+test("scene and object deletion reference checks identify incoming references", () => {
+  const data = { start: "office", scenes: [{ id: "office", name: "Office", hotspots: [{ id: "door", label: "Door", to: "forest" }], objects: [] }, { id: "forest", name: "Forest", back: "office", hotspots: [], objects: [{ id: "gene", event: "inspect" }] }], events: [{ id: "inspect", actions: [{ type: "hideObject", target: "gene" }, { type: "changeScene", to: "forest" }] }] };
+  assert.deepEqual(editor.sceneReferences(data, "office"), ["開始シーン", "Forest の戻り先"]);
+  assert.deepEqual(editor.sceneReferences(data, "forest"), ["Office / Door の移動先", "イベント inspect 命令 2"]);
+  assert.deepEqual(editor.objectReferences(data, "forest", "gene"), ["イベント inspect 命令 1", "クリックイベント inspect"]);
+});
+
+test("relative coordinates are measured against the displayed image rectangle", () => {
+  assert.deepEqual(editor.relativePoint(300, 250, { left: 100, top: 50, width: 400, height: 400 }), { x: .5, y: .5 });
+  assert.deepEqual(editor.relativePoint(220, 140, { left: 20, top: 40, width: 400, height: 200 }), { x: .5, y: .5 });
+});
+
+test("visual data validation catches duplicate IDs, invalid geometry, and missing destinations", () => {
+  const data = { start: "office", scenes: [{ id: "office", background: "./asset/a.png", hotspots: [
+    { id: "door", label: "Door", x: 1.2, y: 0, width: 0, height: .2, to: "missing" },
+    { id: "door", label: "Duplicate", x: 0, y: 0, width: .2, height: .2, to: "missing" }
+  ], objects: [{ id: "gene", type: "gene", characterId: "character_001", image: "C:/outside.png", x: .5, y: .5, width: .2, opacity: 2, layer: -1 }] }] };
+  const result = editor.validate(data, new Set());
+  assert.ok(result.errors.some(message => message.includes("重複")));
+  assert.ok(result.errors.some(message => message.includes("移動先")));
+  assert.ok(result.errors.some(message => message.includes("透明度")));
+  assert.ok(result.errors.some(message => message.includes("レイヤー")));
+  assert.ok(result.warnings.some(message => message.includes("画像の存在")));
+});
+
+test("scene and object edits serialize without dropping unknown event or future fields", () => {
+  const original = { start: "a", future: { keep: [1, 2] }, scenes: [{ id: "a", name: "A", background: "./asset/a.svg", custom: true, hotspots: [], objects: [{ id: "gene_a", type: "gene", characterId: "character_001", x: .4, y: .7, width: .15, anchor: "bottom-center", layer: 2, visible: true, flipX: false, opacity: .9, clickable: true, image: "./asset/story/gene/rest.png", imageMode: "static", event: "inspect", futureObjectField: 7 }] }], events: [{ id: "inspect", scene: "a", actions: [{ type: "dialogue", id: "line" }], futureEventField: "keep" }], dialogues: [{ id: "line", lines: [{ speaker: "A", text: "Hello" }] }] };
+  const roundTrip = editor.parse(editor.serialize(original));
+  assert.deepEqual(roundTrip, original);
+  assert.equal(roundTrip.scenes[0].objects[0].image, "./asset/story/gene/rest.png");
+  assert.equal(roundTrip.events[0].futureEventField, "keep");
+});
+
+test("gene image modes switch between custom PNG/GIF and inherited battle PNG/GIF without changing placement", () => {
+  const original = { id: "gene_one", type: "gene", characterId: "character_001", x: .2, y: .7, width: .18, anchor: "center", layer: 4, opacity: .8, flipX: true, visible: false, clickable: true, event: "inspect", extra: "kept" };
+  const gene = editor.clone(original);
+  for (const [mode, imageMode] of [["custom-png", "static"], ["custom-gif", "gif"]]) {
+    editor.setGeneImageMode(gene, mode, `./asset/story/gene/${mode}.png`);
+    assert.equal(gene.imageMode, imageMode);
+    assert.match(gene.image, /^\.\/asset\//);
+    assert.equal(editor.parse(editor.serialize({ start: "office", scenes: [{ id: "office", background: "./asset/bg.png", objects: [gene], hotspots: [] }], events: [{ id: "inspect", actions: [] }] })).scenes[0].objects[0].image, gene.image);
+  }
+  for (const [mode, imageMode] of [["battle-png", "static"], ["battle-gif", "gif"]]) {
+    editor.setGeneImageMode(gene, mode);
+    assert.equal(Object.hasOwn(gene, "image"), false);
+    assert.equal(gene.imageMode, imageMode);
+    for (const key of ["id", "characterId", "x", "y", "width", "anchor", "layer", "opacity", "flipX", "visible", "clickable", "event", "extra"]) assert.deepEqual(gene[key], original[key]);
+  }
+});
+
+test("hotspot scene IDs stay strings and scene list changes preserve event data", () => {
+  const data = { start: "special_office", scenes: [{ id: "special_office", name: "特命調査室", background: "./asset/office.png", hotspots: [{ id: "door", label: "出口", x: .1, y: .2, width: .3, height: .4, to: "forest_deep" }], objects: [] }, { id: "forest_deep", name: "森林奥地", background: "./asset/forest.png", hotspots: [], objects: [] }], events: [{ id: "inspect", scene: "special_office", condition: { flag: "ready" }, actions: [{ type: "setFlag", flag: "ready", value: true }] }] };
+  const destinationIds = () => new Set(data.scenes.map(scene => scene.id));
+  assert.equal(typeof data.scenes[0].hotspots[0].to, "string");
+  assert.ok(destinationIds().has(data.scenes[0].hotspots[0].to));
+  data.scenes.push({ id: "forest_entrance", name: "森林地帯", background: "./asset/forest_entrance.png", hotspots: [], objects: [] });
+  data.scenes[0].hotspots[0].to = "forest_entrance";
+  assert.equal(editor.validate(data).errors.length, 0);
+  assert.deepEqual(data.events[0].actions[0], { type: "setFlag", flag: "ready", value: true });
+  assert.equal(editor.validate({ ...data, scenes: data.scenes.filter(scene => scene.id !== "forest_entrance") }).errors.some(message => message.includes("移動先がありません")), true);
+});

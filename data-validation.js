@@ -26,6 +26,7 @@ const GO_DATA_IDS = {
   passiveTypes: "passive_type_id", forms: "form_id",
   effects: "effect_id", battleEffects: "battle_effect_id", powerRules: "power_rule_id",
   elements: "element_id", effectiveness: "attack_element", species: "species_id", animations: "animation_id",
+  equipment: "equipment_id",
 };
 
 const GO_REQUIRED_COLUMNS = {
@@ -48,6 +49,7 @@ const GO_REQUIRED_COLUMNS = {
   elements: ["name"],
   effectiveness: ["defense_element", "multiplier"],
   species: ["name"],
+  equipment: ["name", "species", "description", "trigger", "effect", "value", "condition", "consumable", "image_id"],
 };
 
 function masterIdLookup(rows, idColumn) {

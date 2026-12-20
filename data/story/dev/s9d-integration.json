@@ -17,7 +17,7 @@
   "scenes": [
     {
       "id":"s9d_office","name":"開発検証 特命調査室","background":"./asset/story/background/special_office.svg",
-      "facilities":{"geneOrder":true,"skillChange":true,"geneAssist":false},
+      "facilities":{"geneOrder":true,"skillChange":true,"geneAssist":false,"equipmentChange":true},
       "hint":"ヘッダーの「所有GENE」から個体詳細を開けます。ジーンオーダーと技はここで変更できます。",
       "hotspots":[
         {"id":"s9d_open_assist","label":"検証用ジーンアシスト設備へ","x":0.66,"y":0.12,"width":0.27,"height":0.70,"to":"s9d_assist"},
@@ -27,13 +27,13 @@
     },
     {
       "id":"s9d_assist","name":"開発検証 ジーンアシスト設備","background":"./asset/story/background/modern_flora_fauna_research_institute_02.png",
-      "back":"s9d_office","facilities":{"geneOrder":false,"skillChange":false,"geneAssist":true},
+      "back":"s9d_office","facilities":{"geneOrder":true,"skillChange":true,"geneAssist":true,"equipmentChange":true},
       "hint":"所有GENEから個体詳細を開き、ジーンアシストを設定してください。",
       "hotspots":[{"id":"s9d_assist_return","label":"特命調査室へ戻る","x":0.02,"y":0.02,"width":0.22,"height":0.18,"to":"s9d_office"}]
     },
     {
       "id":"s9d_battle","name":"開発検証 総SLOT制模擬戦","background":"./asset/story/background/modern_flora_fauna_research_institute_03.png",
-      "back":"s9d_office","facilities":{"geneOrder":false,"skillChange":false,"geneAssist":false},
+      "back":"s9d_office","facilities":{"geneOrder":false,"skillChange":false,"geneAssist":false,"equipmentChange":false},
       "hint":"検証戦を開始してください。総SLOT上限250で、5個体を編成でき、6体目は上限を超えます。",
       "hotspots":[
         {"id":"s9d_start_battle","label":"総SLOT250・5個体の模擬戦を開始","x":0.56,"y":0.32,"width":0.34,"height":0.46,"event":"s9d_start_battle_event","enabledIf":{"flag":"s9d_ready"}},
@@ -78,6 +78,14 @@
         {"type":"dialogue","id":"s9d_bootstrap_lines"}
       ]
     },
+    {"id":"s10a_prepare_equipment","scene":"s9d_office","auto":true,"once":true,"when":{"done":"s9d_bootstrap"},"actions":[
+      {"type":"grantEquipment","equipmentId":"equipment_001","quantity":2,"grantId":"s10a-dev-heart-1"},
+      {"type":"grantEquipment","equipmentId":"equipment_002","quantity":1,"grantId":"s10a-dev-reactive-1"},
+      {"type":"grantEquipment","equipmentId":"equipment_003","quantity":2,"grantId":"s10a-dev-barrier-1"},
+      {"type":"grantEquipment","equipmentId":"equipment_004","quantity":1,"grantId":"s10a-dev-temp-1"},
+      {"type":"grantEquipment","equipmentId":"equipment_005","quantity":1,"grantId":"s10a-dev-moon-1"},
+      {"type":"unlockEquipmentChange"}
+    ]},
     {"id":"s9d_start_battle_event","scene":"s9d_battle","once":true,"actions":[{"type":"battle","id":"s9d_owned_roster_battle"}]},
     {"id":"s9d_battle_win","scene":"s9d_battle","once":false,"actions":[{"type":"dialogue","id":"s9d_battle_win_lines"},{"type":"setFlag","flag":"s9d_battle_won","value":true}]},
     {"id":"s9d_battle_loss","scene":"s9d_battle","once":false,"actions":[{"type":"dialogue","id":"s9d_battle_loss_lines"}]},

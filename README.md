@@ -53,6 +53,8 @@ py -3 -m http.server 8000 --bind 127.0.0.1
 | `docs/battle-system.md` | 基本戦闘の仕様と暫定ルール |
 | `docs/passive-system.md` | 共通36タイプ、個別パッシブ、CSV調整、発動順と暫定仕様 |
 
+ストーリー・世界観の設定は [設定資料の管理ページ](docs/story/README.md) を参照してください。確定設定、採用予定、検討案、作中仮説、未確定事項と、CSV・実装との照合結果を分けて管理します。
+
 全65技の対応状況は技一覧に記録しています。 [技一覧](docs/skill-effects.md)
 
 状態異常・フィールド効果の採用根拠とMHB比較は [移植記録](docs/status-and-field-effects.md) を参照してください。

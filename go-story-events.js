@@ -15,13 +15,13 @@ const geneOrderStoryEvents = (() => {
     return map;
   }
 
-  function compile(data, scenes, validatePatch, characterMap = null, skillMap = null, canLearnSkill = null) {
+  function compile(data, scenes, validatePatch, characterMap = null, skillMap = null, canLearnSkill = null, equipmentMap = null) {
     const events = index(data.events, "イベント");
     const dialogues = index(data.dialogues, "会話");
     const battles = index(data.battles ?? [], "戦闘");
     const flags = new Set();
     const grantIds = new Set();
-    const growthGrantIds = new Set();
+    const growthGrantIds = new Set(), equipmentGrantIds = new Set();
     check(Array.isArray(data.flags), "flags");
     for (const name of data.flags) {
       check(text(name) && !flags.has(name), "フラグ " + name);
@@ -68,7 +68,8 @@ const geneOrderStoryEvents = (() => {
     const fields = {
       dialogue: ["id"], battle: ["id"], grantGene: ["characterId", "grantId"], grantResearch: ["amount", "grantId"],
       grantOrderPoints: ["individualIds", "amount", "grantId"], changeScene: ["to"], setFlag: ["flag", "value"], wait: ["ms"],
-      unlockSkill: ["characterId", "skillId"], unlockGeneAssist: [],
+      unlockSkill: ["characterId", "skillId"], unlockGeneAssist: [], unlockEquipmentChange: [],
+      grantEquipment: ["equipmentId", "quantity", "grantId"],
       environment: ["effect", "active", "intensity", "durationMs", "fadeMs", "wait"],
       moveObject: ["target", "x", "y", "ms"], changeImage: ["target", "image", "imageMode"],
       updateObject: ["target", "changes"], showObject: ["target"], hideObject: ["target"], resetObject: ["target"]
@@ -90,6 +91,10 @@ const geneOrderStoryEvents = (() => {
           case "grantGene":
             check(text(a.characterId) && text(a.grantId) && !grantIds.has(a.grantId) && (!characterMap || characterMap.has(a.characterId)), where);
             grantIds.add(a.grantId); break;
+          case "grantEquipment":
+            check(text(a.equipmentId) && equipmentMap?.has(a.equipmentId) && Number.isSafeInteger(a.quantity) && a.quantity > 0 &&
+              a.quantity <= 9999 && text(a.grantId) && !grantIds.has(a.grantId), where);
+            grantIds.add(a.grantId); equipmentGrantIds.add(a.grantId); break;
           case "grantResearch":
             check(Number.isSafeInteger(a.amount) && a.amount > 0 && text(a.grantId) && !grantIds.has(a.grantId), where);
             grantIds.add(a.grantId); growthGrantIds.add(a.grantId); break;
@@ -101,7 +106,8 @@ const geneOrderStoryEvents = (() => {
           case "unlockSkill":
             check(text(a.characterId) && text(a.skillId) && characterMap?.has(a.characterId) && skillMap?.has(a.skillId) &&
               (!canLearnSkill || canLearnSkill(a.characterId, a.skillId)), where); break;
-          case "unlockGeneAssist": break;
+          case "unlockGeneAssist":
+          case "unlockEquipmentChange": break;
           case "changeScene": scene = scenes.get(a.to); check(scene, where + " " + a.to); break;
           case "setFlag": check(flags.has(a.flag) && typeof a.value === "boolean", where); break;
           case "wait": check(duration(a.ms), where); break;
@@ -124,7 +130,7 @@ const geneOrderStoryEvents = (() => {
         }
       }
     }
-    return { scenes, events, dialogues, battles, flags, growthGrantIds };
+    return { scenes, events, dialogues, battles, flags, growthGrantIds, equipmentGrantIds };
   }
 
   function patch(a) {
@@ -138,9 +144,10 @@ const geneOrderStoryEvents = (() => {
     }
   }
 
-  function create({ scenes, events, dialogues, battles, flags: knownFlags = new Set(), growthGrantIds = new Set() }, ui, signal) {
+  function create({ scenes, events, dialogues, battles, flags: knownFlags = new Set(), growthGrantIds = new Set(), equipmentGrantIds = new Set() }, ui, signal) {
     const flags = new Set(), completed = new Set(), active = new Set(), processedGrants = new Set();
     const processedGrowthGrants = new Set();
+    const processedEquipmentGrants = new Set();
     const flagNames = new Set(knownFlags);
     const grantIds = new Set([...events.values()].flatMap(event => event.actions.filter(action => action.type === "grantGene").map(action => action.grantId)));
     let scene, busy = false, pendingQueue = [], execution = null, battleState = null, lastOwnedTeamIds = [];
@@ -171,6 +178,7 @@ const geneOrderStoryEvents = (() => {
         pendingEvents: [...pendingQueue],
         processedGrants: [...processedGrants],
         processedGrowthGrants: [...processedGrowthGrants],
+        processedEquipmentGrants: [...processedEquipmentGrants],
         execution: execution ? { ...execution } : null,
         battle: battleState ? JSON.parse(JSON.stringify(battleState)) : null,
         lastOwnedTeamIds: [...lastOwnedTeamIds]
@@ -190,6 +198,8 @@ const geneOrderStoryEvents = (() => {
       check(state.processedGrants === undefined || Array.isArray(state.processedGrants) && new Set(state.processedGrants).size === state.processedGrants.length && state.processedGrants.every(id => grantIds.has(id)), "保存processedGrants");
       check(state.processedGrowthGrants === undefined || Array.isArray(state.processedGrowthGrants) &&
         new Set(state.processedGrowthGrants).size === state.processedGrowthGrants.length && state.processedGrowthGrants.every(id => growthGrantIds.has(id)), "保存processedGrowthGrants");
+      check(state.processedEquipmentGrants === undefined || Array.isArray(state.processedEquipmentGrants) &&
+        new Set(state.processedEquipmentGrants).size === state.processedEquipmentGrants.length && state.processedEquipmentGrants.every(id => equipmentGrantIds.has(id)), "保存processedEquipmentGrants");
       check(state.activeAutoEvents.every(id => events.get(id).auto), "保存activeAutoEvents");
       check(state.execution === null || record(state.execution) && events.has(state.execution.eventId) &&
         Number.isInteger(state.execution.nextAction) && state.execution.nextAction >= 0 &&
@@ -249,6 +259,7 @@ const geneOrderStoryEvents = (() => {
       active.clear(); state.activeAutoEvents.forEach(value => active.add(value));
       processedGrants.clear(); (state.processedGrants ?? []).forEach(value => processedGrants.add(value));
       processedGrowthGrants.clear(); (state.processedGrowthGrants ?? []).forEach(value => processedGrowthGrants.add(value));
+      processedEquipmentGrants.clear(); (state.processedEquipmentGrants ?? []).forEach(value => processedEquipmentGrants.add(value));
       pendingQueue = [...state.pendingEvents];
       execution = state.execution ? { ...state.execution } : null;
       battleState = state.battle ? { ...state.battle } : null;
@@ -312,6 +323,9 @@ const geneOrderStoryEvents = (() => {
         if (resume) {
           if (!scene) throw new Error("再開地点がありません。");
           await ui.enter(scene);
+          // Newly added automatic events can become eligible while loading a prior save.
+          // Existing active events are already recorded and therefore do not rise twice.
+          scan();
         } else if (to) await enter(to);
         schedule(event);
         if (to || resume) await ui.checkpoint?.(snapshot());
@@ -406,6 +420,20 @@ const geneOrderStoryEvents = (() => {
                 }
                 break;
               }
+              case "grantEquipment": {
+                if (!processedEquipmentGrants.has(a.grantId)) {
+                  processedEquipmentGrants.add(a.grantId);
+                  execution.nextAction++;
+                  actionAdvanced = true;
+                  const committed = await ui.grantEquipment?.(a, snapshot());
+                  if (!committed) {
+                    processedEquipmentGrants.delete(a.grantId);
+                    execution.nextAction--;
+                    throw new Error("装備品を保存できませんでした。");
+                  }
+                }
+                break;
+              }
               case "grantResearch":
               case "grantOrderPoints": {
                 if (!processedGrowthGrants.has(a.grantId)) {
@@ -429,6 +457,16 @@ const geneOrderStoryEvents = (() => {
                 if (!committed) {
                   execution.nextAction--;
                   throw new Error("技術の解禁を保存できませんでした。");
+                }
+                break;
+              }
+              case "unlockEquipmentChange": {
+                execution.nextAction++;
+                actionAdvanced = true;
+                const committed = await ui.unlockEquipmentChange?.(snapshot());
+                if (!committed) {
+                  execution.nextAction--;
+                  throw new Error("装備品変更技術を保存できませんでした。");
                 }
                 break;
               }
