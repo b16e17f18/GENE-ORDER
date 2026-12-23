@@ -893,3 +893,11 @@ Render healthはHTTP200／status=ok／protocol=1。検証用VS6ルームを1つ�
 ユーザー側で今回の変更をレビューしてコミット・Pushし、PagesとRenderを同じコミットへ更新する。既存のストーリー編集とindex.htmlが同時に変更されているため、公開対象の差分を確認する。Render再起動で進行中の対戦は失われるため、対戦していない時間帯に反映する。health正常・Pagesビルド完了後にページを再読み込みし、VS6が選択されていること、双方6体確定後の公開、先発画面の候補6体、Skip OFFの回避・自己回復の位置、320〜430pxでの全文表示を確認する。新しいクライアントだけでは旧Renderに演出対象がないため、②の反映にはRender更新が必須。
 
 今回の変更はgo-ui.css、index.html、online.html、online-room.js、online-rental.mjs、online-battle-view.mjs、server/battle-adapter.mjs、server/public-event.mjs、test/online-fixes.test.mjs（新規）、tools/check-online-fixes.cjs（新規）、README.md、本書。main上の未コミット状態。CSVと既存ストーリー編集を保持し、コミット・Push・デプロイは行わない。
+
+## CSVバージョン照合の修正（2026-12-22）
+
+公開環境でDATA_MISMATCHが起きる原因は、クライアントの`online-data.mjs`の対象CSV一覧に`equipment.csv`がなく、サーバー側は`app.js`の`DATA_PATHS`にあるCSVを全件ハッシュしていたこと。equipment.csvは戦闘効果で使わない場合でもサーバーのバージョン対象に含まれており、同一コミット・同一CSVでもクライアント16件とサーバー17件のハッシュが必ず異なる。検出機能は維持し、クライアント側にも同じ順序でequipment.csvを追加した。
+
+双方ともUTF-8/BOMや改行をデコード・正規化せず、各相対パスとバイト長をJSON化したフレームの後にCSVの生バイトを連結してSHA-256を計算する。設計上の差はこのエンコードではなく対象一覧だった。GitHub Pagesから17CSVをno-storeで取得し、Pages側の17件ハッシュは`7f1cb3ecbfae8178b34a787dffc356b8a4a9236455f4d7a75de7dc70ec7324ec`。Renderのcatalogから取得したdataVersionも同じ値。Pagesの17CSVすべてがコミット`0bb98d8`のraw内容とバイト単位で一致した。Pagesの静的資産には最大600秒のキャッシュがあるため、online-room.jsのURLとonline-data.mjsのimportに新しいクエリを付け、古いモジュールキャッシュを避ける。
+
+`test/online-rentals.test.mjs`と`test/online-room.test.mjs`の既存一致テストで、クライアントとサーバーが同じ生バイト集合を同じ順序で照合する。CSVの値・列・戦闘仕様は変更しない。

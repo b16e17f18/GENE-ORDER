@@ -118,3 +118,17 @@ test('AI applies no contact-status penalty when the attacker current element pre
  const ordinary=score();f.passive=p;f.passiveEffects=p.effects;assert.equal(score(),ordinary);
  f.passiveEffects=[];active(b).currentElements=['water'];const vulnerable=score();f.passiveEffects=p.effects;assert.ok(score()<vulnerable);
 });
+test("character_064 unclassified category grants no species immunity or combat exception",()=>{
+ const speciesRows=rows("species"),species=new Map(speciesRows.map(row=>[row.species_id,row]));
+ const raw=rows("character").find(row=>row.character_id==="character_064");
+ const names=get("masterIdLookup")(speciesRows,"species_id");
+ const unknown=get("normalizeCharacter")(raw,elements,names);
+ assert.equal(unknown.species_id,"unclassified");
+ const battle=make({player:[unknown],species});
+ const fighter=active(battle);
+ assert.equal(fighter.speciesStatusImmunities.has("unclassified"),false);
+ for(const status of ids)assert.equal(go.statusApplicationBlock(fighter,status),null,status);
+ const angelSpecies=new Map(species);angelSpecies.set("angel",{species_id:"angel",name:"天使族",status_immunity:""});
+ const angel=make({player:[{...unknown,species_id:"angel"}],species:angelSpecies});
+ for(const status of ids)assert.equal(go.statusApplicationBlock(active(angel),status),null,status);
+});

@@ -22,6 +22,21 @@ test("development scenario remains a distinct dataset", async () => {
   assert.equal(editor.parse(editor.serialize(dev)).scenes[0].id, dev.scenes[0].id);
 });
 
+test("story editor recognizes, classifies, and filters WebP assets", () => {
+  assert.equal(editor.isSupportedAssetFile("modern_office.webp"), true);
+  assert.equal(editor.isSupportedAssetFile("modern_office.WEBP"), true);
+  assert.equal(editor.isSupportedAssetFile("modern_office.jpg"), false);
+  assert.equal(editor.storyAssetType("modern_office.webp"), "webp");
+  const background = { name: "modern_office.webp", path: "./asset/story/background/modern_office.webp", type: "webp" };
+  assert.equal(editor.matchesAssetKind(background, "all"), true);
+  assert.equal(editor.matchesAssetKind(background, "webp"), true);
+  assert.equal(editor.matchesAssetKind(background, "background"), true);
+  assert.equal(editor.matchesAssetKind(background, "person"), false);
+  const data = { start: "office", scenes: [{ id: "office", background: background.path, hotspots: [], objects: [] }] };
+  assert.deepEqual(editor.validate(data, new Set([background.path])).warnings, []);
+  assert.ok(editor.validate(data, new Set()).warnings.some(message => message.includes(background.path)));
+});
+
 test("malformed or wrong-shaped data is rejected without mutation", () => {
   const original = { start: "a", scenes: [{ id: "a", name: "A", background: "./asset/a.png", hotspots: [] }], futureField: { keep: true } };
   const before = JSON.stringify(original);

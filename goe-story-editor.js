@@ -5,6 +5,18 @@ const geneOrderStoryEditor = (() => {
   const idPattern = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
   const anchors = ["bottom-center", "center", "top-left"];
   const isId = value => typeof value === "string" && idPattern.test(value);
+  const isSupportedAssetFile = name => /\.(png|gif|svg|webp)$/i.test(name);
+  const storyAssetType = name => {
+    const extension = name.toLowerCase().split(".").pop();
+    return ["gif", "svg", "webp"].includes(extension) ? extension : "png";
+  };
+  function matchesAssetKind(asset, kind) {
+    if (kind === "all" || ["png", "gif", "svg", "webp"].includes(kind)) return kind === "all" || asset.type === kind;
+    const path = (asset.path ?? "").toLowerCase();
+    if (kind === "character") return path.includes("/character/") && !path.includes("/charactergif/");
+    if (kind === "characterGIF") return path.includes("/charactergif/");
+    return path.includes(`/story/${kind}/`);
+  }
   const relativePoint = (clientX, clientY, rect) => ({ x: (clientX - rect.left) / rect.width, y: (clientY - rect.top) / rect.height });
   function setGeneImageMode(item, mode, imagePath = "") {
     if (!object(item) || item.type !== "gene") throw new Error("GENE配置を指定してください。");
@@ -380,9 +392,9 @@ const geneOrderStoryEditor = (() => {
     async function enumerateDirectory(handle, prefix, basePath) {
       for await (const [name, child] of handle.entries()) {
         if (child.kind === "directory") await enumerateDirectory(child, `${prefix}${name}/`, basePath);
-        else if (/\.(png|gif|svg)$/i.test(name)) {
+        else if (isSupportedAssetFile(name)) {
           const rel = `${prefix}${name}`, path = basePath ? `${basePath}/${rel}`.replace(/\\/g, "/") : null;
-          assets.push({ name, path, type: name.toLowerCase().endsWith(".gif") ? "gif" : name.toLowerCase().endsWith(".svg") ? "svg" : "png", handle: child });
+          assets.push({ name, path, type: storyAssetType(name), handle: child });
         }
       }
     }
@@ -390,12 +402,11 @@ const geneOrderStoryEditor = (() => {
       const panel = $("[data-story-assets]"); if (!panel) return; panel.replaceChildren();
       panel.append(button("素材フォルダーを選択・再読込", chooseFolder));
       const filter = document.createElement("input"); filter.placeholder = "ファイル名検索"; filter.setAttribute("aria-label", "素材検索"); panel.append(filter);
-      const usage = document.createElement("select"); usage.innerHTML = '<option value="all">すべて</option><option value="background">背景素材</option><option value="gene">探索GENE素材</option><option value="object">小物素材</option><option value="person">人物素材</option><option value="event">イベントCG</option><option value="character">戦闘用PNG</option><option value="characterGIF">戦闘用GIF</option><option value="png">PNG形式</option><option value="gif">GIF形式</option><option value="svg">SVG形式'; panel.append(usage);
+      const usage = document.createElement("select"); usage.innerHTML = '<option value="all">すべて</option><option value="background">背景素材</option><option value="gene">探索GENE素材</option><option value="object">小物素材</option><option value="person">人物素材</option><option value="event">イベントCG</option><option value="character">戦闘用PNG</option><option value="characterGIF">戦闘用GIF</option><option value="png">PNG形式</option><option value="gif">GIF形式</option><option value="svg">SVG形式</option><option value="webp">WebP形式'; panel.append(usage);
       const grid = el("div", undefined, "goe-story-assets-grid"); panel.append(grid);
       const render = () => { grid.replaceChildren(); const kind = usage.value; const matches = assets.filter(asset => {
-          const path = (asset.path ?? "").toLowerCase(), name = asset.name.toLowerCase(), queryMatches = name.includes(filter.value.toLowerCase());
-          const kindMatches = kind === "all" || ["png", "gif", "svg"].includes(kind) ? kind === "all" || asset.type === kind : kind === "character" ? path.includes("/character/") && !path.includes("/charactergif/") : kind === "characterGIF" ? path.includes("/charactergif/") : path.includes(`/story/${kind}/`);
-          return queryMatches && kindMatches;
+          const name = asset.name.toLowerCase(), queryMatches = name.includes(filter.value.toLowerCase());
+          return queryMatches && matchesAssetKind(asset, kind);
         }).slice(0, 120);
         for (const asset of matches) { const item = button("", () => { if (!asset.path) return setStatus("このフォルダーの場所をプロジェクト相対パスへ対応付けられません。画像を正式な asset フォルダーへ配置するか、画像パスを直接入力してください。", true); const target = $("[data-story-asset-target]")?.value || "background"; if (target === "background") replaceData(() => { scene().background = asset.path; }); else if (selectedObject()) replaceData(() => { selectedObject().image = asset.path; selectedObject().imageMode = asset.type === "gif" ? "gif" : "static"; }); else return setStatus("先に一覧または背景上でオブジェクトを選択してください。"); render(); }); const label = el("span", asset.name); if (asset.type === "gif") item.append(el("span", "GIF（選択後のプレビューで再生）", "goe-story-asset-gif")); else { const img = document.createElement("img"); img.loading = "lazy"; if (!assetUrls.has(asset)) { asset.handle.getFile().then(file => { const url = URL.createObjectURL(file); assetUrls.set(asset, url); if (img.isConnected) img.src = url; }).catch(() => {}); } img.src = assetUrls.get(asset) ?? ""; img.alt = ""; item.append(img); } item.append(label); grid.append(item); }
         if (!matches.length) grid.append(el("p", assets.length ? "条件に合う素材がありません。" : "フォルダー未選択。画像パスは直接入力できます。"));
@@ -411,7 +422,7 @@ const geneOrderStoryEditor = (() => {
     $("[data-story-assets]") && renderAssetPanel();
     window.addEventListener("keydown", event => { if (root.hidden || !working) return; if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redoAction() : undo(); } });
   }
-  return { parse, serialize, summarizeScene, clone, uniqueId, sceneReferences, objectReferences, relativePoint, setGeneImageMode, validate, init };
+  return { parse, serialize, summarizeScene, clone, uniqueId, sceneReferences, objectReferences, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = geneOrderStoryEditor;
 if (typeof document !== "undefined") geneOrderStoryEditor.init();

@@ -1030,13 +1030,13 @@ test("GO stat graphs use base scores against 200 while displaying actual stats",
 
 test("GO stat grades use the specified inclusive boundaries and base stat offsets", () => {
   const bounds = [
-    [20, "G", "#A855F7"], [21, "F", "#35CFFF"], [40, "F", "#35CFFF"],
-    [41, "E", "#9ACD32"], [60, "E", "#9ACD32"], [61, "D", "#FFFF00"],
-    [80, "D", "#FFFF00"], [81, "C", "#FFA500"], [100, "C", "#FFA500"],
-    [101, "B", "#FF0000"], [120, "B", "#FF0000"], [121, "A", "#FF69B4"],
-    [140, "A", "#FF69B4"], [141, "S", "#F7B9D4"], [205, "S", "#F7B9D4"],
-    [206, "SS", "#FFD700"], [380, "SS", "#FFD700"], [381, "SSS", "#7DF9FF"],
-    [580, "SSS", "#7DF9FF"], [581, "EX", "#FFFFFF"],
+    [19, "G", "#A855F7"], [20, "F", "#35CFFF"], [39, "F", "#35CFFF"],
+    [40, "E", "#9ACD32"], [59, "E", "#9ACD32"], [60, "D", "#FFFF00"],
+    [79, "D", "#FFFF00"], [80, "C", "#FFA500"], [99, "C", "#FFA500"],
+    [100, "B", "#FF0000"], [119, "B", "#FF0000"], [120, "A", "#FF69B4"],
+    [139, "A", "#FF69B4"], [140, "S", "#F7B9D4"], [204, "S", "#F7B9D4"],
+    [205, "SS", "#FFD700"], [379, "SS", "#FFD700"], [380, "SSS", "#7DF9FF"],
+    [579, "SSS", "#7DF9FF"], [580, "EX", "#FFFFFF"],
   ];
   for (const [stat, offset] of [["hp", 75], ...["phy_atk", "phy_def", "sp_atk", "sp_def", "speed"].map(stat => [stat, 20])]) {
     for (const [score, letter, color] of bounds) {
@@ -1374,4 +1374,12 @@ test('unknown element status IDs are diagnosed without changing other element da
 test('legacy element CSV without the optional column remains loadable with no immunity',async()=>{
  const revised=runtime({transforms:{'./data/element.csv':text=>text.split(/\r?\n/).map(line=>line.split(',').slice(0,2).join(',')).join('\n')}});await revised.boot();
  assert.equal(revised.run('state.elements.get("fire").status_immunity'),undefined);assert.equal(revised.run('state.dataDiagnostics.some(d=>d.table==="elements")'),false);
+});
+test("character_064 uses the unclassified administrative species label", () => {
+  assert.equal(go.run('state.characterMap.get("character_064").species_id'), "unclassified");
+  assert.equal(go.run('state.speciesMap.get("unclassified").name'), "？？？");
+  assert.equal(go.run('state.speciesMap.get("unclassified").status_immunity'), "");
+  assert.equal(go.run('speciesLabel("unclassified")'), "？？？");
+  assert.equal(go.run('[...state.equipmentMap.values()].some(item => geneOrderEquipment.canEquip(item, "unclassified"))'), false);
+  assert.equal(go.run('state.dataDiagnostics.filter(issue => issue.table === "characters" && issue.id === "character_064" && issue.field === "species_id").length'), 0);
 });

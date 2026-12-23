@@ -26,13 +26,13 @@
       "onEnter":"s9d_bootstrap"
     },
     {
-      "id":"s9d_assist","name":"開発検証 ジーンアシスト設備","background":"./asset/story/background/modern_flora_fauna_research_institute_02.png",
+      "id":"s9d_assist","name":"開発検証 ジーンアシスト設備","background":"./asset/story/background/modern_flora_fauna_research_institute_02.webp",
       "back":"s9d_office","facilities":{"geneOrder":true,"skillChange":true,"geneAssist":true,"equipmentChange":true},
       "hint":"所有GENEから個体詳細を開き、ジーンアシストを設定してください。",
       "hotspots":[{"id":"s9d_assist_return","label":"特命調査室へ戻る","x":0.02,"y":0.02,"width":0.22,"height":0.18,"to":"s9d_office"}]
     },
     {
-      "id":"s9d_battle","name":"開発検証 総SLOT制模擬戦","background":"./asset/story/background/modern_flora_fauna_research_institute_03.png",
+      "id":"s9d_battle","name":"開発検証 総SLOT制模擬戦","background":"./asset/story/background/modern_flora_fauna_research_institute_03.webp",
       "back":"s9d_office","facilities":{"geneOrder":false,"skillChange":false,"geneAssist":false,"equipmentChange":false},
       "hint":"検証戦を開始してください。総SLOT上限250で、5個体を編成でき、6体目は上限を超えます。",
       "hotspots":[

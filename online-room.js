@@ -2,7 +2,7 @@ import {rentalSetupModel,rentalSetupMarkup,rentalInspectMarkup} from './online-r
 import {connectionTarget} from './online-config.mjs';
 import {openOnlineSocket,CONNECTION_TIMING} from './online-connect.mjs';
 import {createOnlineBattleMusic} from './online-bgm.mjs';
-import {loadLocalDataVersion} from './online-data.mjs';
+import {loadLocalDataVersion} from './online-data.mjs?csv-set=17';
 import {attributes,renderInitialBattle,bindOnlineBattle} from './online-battle-view.mjs?phase=5a&fix=20261218';
 (() => {
   'use strict';

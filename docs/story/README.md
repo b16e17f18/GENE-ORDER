@@ -1,6 +1,6 @@
 # GENE ORDER ストーリー設定資料
 
-このディレクトリは、物語・世界観の設定を継続管理するための入口です。現行の統合設定原稿は [`asset/story/GENE_ORDER_canon_v1.0.md`](../../asset/story/GENE_ORDER_canon_v1.0.md) です。原稿は2026年12月21日整理版で、同原稿に記載のとおりリポジトリとの照合前の内容を含みます。今回の照合結果は [`consistency-review.md`](consistency-review.md) に記録しています。
+このディレクトリは、物語・世界観の設定を継続管理するための入口です。現行の統合設定原稿は [`GENE_ORDER_canon_v1.0.md`](GENE_ORDER_canon_v1.0.md) です。原稿は2026年12月21日整理版で、同原稿に記載のとおりリポジトリとの照合前の内容を含みます。今回の照合結果は [`consistency-review.md`](consistency-review.md) に記録しています。
 
 ## 設定の状態
 
@@ -19,7 +19,7 @@
 
 ## 関連資料
 
-- [統合設定原稿 Ver.1.0](../../asset/story/GENE_ORDER_canon_v1.0.md)　世界観、アンノウン、GENE技術、社会、人物、進行、探索の設定
+- [統合設定原稿 Ver.1.0](GENE_ORDER_canon_v1.0.md)　世界観、アンノウン、GENE技術、社会、人物、進行、探索の設定
 - [照合結果](consistency-review.md)　既存資料、CSV、実装との一致・相違・確認待ち
 - [変更履歴](change-log.md)　設定資料の取り込み・更新記録
 - [所有個体とライセンス](../story-ownership.md)　ストーリーモードの実装仕様
