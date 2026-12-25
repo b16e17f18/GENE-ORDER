@@ -3972,9 +3972,10 @@ async function loadGameData() {
   const imageSources = new Map(await Promise.all(
     [...new Set([...tables.characters.filter(row => row.name).map(row => row.image), ...tables.forms.map(row => row.image_id)])]
       .map(async name => {
-        const staticPath = characterImagePath(name?.replace(/\.gif$/i, ".png"));
-        const [staticExists, battleSrc] = await Promise.all([staticPath ? checkImage(staticPath) : false, resolveCharacterImage(name, checkImage)]);
-        return [characterImagePath(name), { imageSrc: staticExists ? staticPath : "", battleImageSrc: battleSrc }];
+        const staticName = name?.replace(/\.gif$/i, ".png") ?? "";
+        const staticPath = await resolveCharacterImage(/\.[a-z0-9]+$/i.test(staticName) ? staticName : staticName ? staticName + ".png" : "", checkImage);
+        const battleSrc = await resolveCharacterImage(name, checkImage);
+        return [characterImagePath(name), { imageSrc: staticPath, battleImageSrc: battleSrc }];
       }),
   ));
   const diagnostics = validateGeneOrderData(tables, path => Boolean(imageSources.get(path)?.imageSrc));

@@ -345,8 +345,8 @@ test("validator catches duplicate IDs, matrix pair gaps and invalid numbers", ()
 });
 
 test("uses the local image path and diagnoses the currently declared images", () => {
-  assert.equal(go.run('state.characters[0].imageSrc'), "./asset/character/character_001.png");
-  assert.equal(go.run('state.characterMap.get("character_047").imageSrc'), "./asset/character/character_047.png");
+  assert.equal(go.run('state.characters[0].imageSrc'), "./asset/character/character_001.webp");
+  assert.equal(go.run('state.characterMap.get("character_047").imageSrc'), "./asset/character/character_047.webp");
   const expected=Array.from(declaredCharacters,row=>({id:row.character_id,path:go.run('characterImagePath('+JSON.stringify(row.image)+')')}));
   const present=expected.filter(entry=>entry.path&&existsSync(join(root,decodeURIComponent(entry.path))));
   const missing=expected.filter(entry=>!entry.path||!existsSync(join(root,decodeURIComponent(entry.path))));
@@ -356,13 +356,13 @@ test("uses the local image path and diagnoses the currently declared images", ()
   if(!missing.length)assert.doesNotMatch(go.elements.get("#go-roster").innerHTML,/画像未設定/);
 });
 
-test("an unavailable declared image is diagnosed and renders a placeholder without changing assets", async () => {
-  const path="./asset/character/character_001.png";assert.ok(existsSync(join(root,path)));
+test("an unavailable WebP falls back to the matching PNG without changing assets", async () => {
+  const path="./asset/character/character_001.webp";assert.ok(existsSync(join(root,path)));
   const fixture=runtime({missingImages:[path]});await fixture.boot();
-  assert.equal(fixture.run('state.characterMap.get("character_001").imageSrc'), "");
-  assert.equal(fixture.run('state.dataDiagnostics.filter(d=>d.level === "画像欠落" && d.id === "character_001").length'),1);
-  assert.match(fixture.elements.get("#go-roster").innerHTML, /画像未設定/);
-  assert.equal(fixture.run('state.characterMap.get("character_047").imageSrc'),"./asset/character/character_047.png");
+  assert.equal(fixture.run('state.characterMap.get("character_001").imageSrc'), "./asset/character/character_001.png");
+  assert.equal(fixture.run('state.dataDiagnostics.filter(d=>d.level === "画像欠落" && d.id === "character_001").length'),0);
+  assert.doesNotMatch(fixture.elements.get("#go-roster").innerHTML, /画像未設定/);
+  assert.equal(fixture.run('state.characterMap.get("character_047").imageSrc'),"./asset/character/character_047.webp");
 });
 
 test("storage rejects MHB keys and uses only the GO namespace", () => {

@@ -78,10 +78,45 @@ const geneOrderStoryEditor = (() => {
     for (const entry of data.scenes.find(scene => scene.id === sceneId)?.objects ?? []) if (entry.id === objectId && entry.event) refs.push(`クリックイベント ${entry.event}`);
     return refs;
   }
+  function dialogueReferences(data, dialogueId) {
+    const refs = [];
+    for (const event of data.events ?? []) for (const [index, action] of (event.actions ?? []).entries()) {
+      if (action?.type === "dialogue" && action.id === dialogueId) refs.push(`イベント ${event.id} 命令 ${index + 1}`);
+    }
+    return refs;
+  }
+  function attachDialogue(data, eventId, dialogueId) {
+    const event = (data.events ?? []).find(entry => entry.id === eventId);
+    if (!event || !(data.dialogues ?? []).some(entry => entry.id === dialogueId)) throw new Error("追加先イベントまたは会話がありません。");
+    event.actions ??= [];
+    if (event.actions.some(action => action?.type === "dialogue" && action.id === dialogueId)) return false;
+    event.actions.push({ type: "dialogue", id: dialogueId });
+    return true;
+  }
+  function setDialoguePortrait(dialogue, lineIndex, portraitPath) {
+    if (!object(dialogue) || !Array.isArray(dialogue.lines) || !object(dialogue.lines[lineIndex])) throw new Error("編集する会話行がありません。");
+    if (portraitPath && (typeof portraitPath !== "string" || !/^\.\/asset\//.test(portraitPath) || portraitPath.includes(".."))) throw new Error("立ち絵は ./asset/ 以下のプロジェクト相対パスで指定してください。");
+    if (portraitPath) dialogue.lines[lineIndex].portrait = portraitPath;
+    else delete dialogue.lines[lineIndex].portrait;
+    return dialogue.lines[lineIndex];
+  }
   function validate(data, imagePaths = null) {
     const errors = [], warnings = [], ids = new Set(), scenes = new Set();
     if (!isId(data.start) || !data.scenes.some(scene => scene.id === data.start)) errors.push("開始シーンIDが存在しません。");
     const eventIds = new Set((data.events ?? []).map(event => event?.id).filter(isId));
+    const dialogueIds = new Set();
+    for (const dialogue of data.dialogues ?? []) {
+      if (!isId(dialogue?.id) || dialogueIds.has(dialogue.id)) errors.push(`会話IDが不正または重複しています：${dialogue?.id ?? "未設定"}`);
+      dialogueIds.add(dialogue?.id);
+      if (!Array.isArray(dialogue?.lines) || !dialogue.lines.length) errors.push(`会話 ${dialogue?.id ?? "IDなし"} にセリフがありません。`);
+      for (const [index, line] of (dialogue?.lines ?? []).entries()) {
+        if (!object(line) || typeof line.speaker !== "string" || typeof line.text !== "string") errors.push(`会話 ${dialogue.id} の ${index + 1} 行目に話者名またはセリフがありません。`);
+        if (line?.portrait && (typeof line.portrait !== "string" || !/^\.\/asset\//.test(line.portrait) || line.portrait.includes(".."))) errors.push(`会話 ${dialogue.id} の ${index + 1} 行目の立ち絵パスが不正です。`);
+        else if (line?.portrait && imagePaths && !imagePaths.has(line.portrait)) warnings.push(`立ち絵画像の存在を確認できません：${line.portrait}`);
+      }
+      if (dialogue?.onEnd && !eventIds.has(dialogue.onEnd)) errors.push(`会話 ${dialogue.id} の終了イベントがありません：${dialogue.onEnd}`);
+    }
+    for (const event of data.events ?? []) for (const action of event?.actions ?? []) if (action?.type === "dialogue" && !dialogueIds.has(action.id)) errors.push(`イベント ${event.id} が存在しない会話を参照しています：${action.id}`);
     for (const scene of data.scenes) {
       if (!isId(scene.id) || scenes.has(scene.id)) errors.push(`シーンIDが不正または重複しています：${scene.id ?? "未設定"}`);
       scenes.add(scene.id);
@@ -120,9 +155,25 @@ const geneOrderStoryEditor = (() => {
     const csvParts = ["csv-actions", "dropzone", "loaded", "msg", "tabs", "main"].map(id => document.getElementById(id)).filter(Boolean);
     const status = root.querySelector("[data-story-status]"), sourceLabel = root.querySelector("[data-story-source]");
     const sceneList = root.querySelector("[data-story-scenes]"), details = root.querySelector("[data-story-details]"), search = root.querySelector("[data-story-search]"), fileInput = root.querySelector("[data-story-file]");
-    let working = null, source = "", selectedId = "", selectedItem = null, dirty = false, mode = "edit", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null;
+    let working = null, source = "", selectedId = "", selectedItem = null, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null;
     const $ = selector => root.querySelector(selector);
     const canvasHost = $ ("[data-story-preview]");
+    const sceneLayout = $(".goe-story-layout");
+    const dialogueLayout = document.createElement("div"); dialogueLayout.className = "goe-story-dialogue-layout";
+    dialogueLayout.hidden = true;
+    dialogueLayout.innerHTML = '<aside class="goe-story-pane"><h2>会話一覧</h2><div class="goe-story-actions" data-story-dialogue-actions></div><div class="goe-story-dialogue-list" data-story-dialogue-list></div><h2>画像素材</h2><label class="goe-story-field">画像を適用する先<select data-story-dialogue-asset-target><option value="portrait">選択中の会話立ち絵</option><option value="background">プレビュー背景</option></select></label><div data-story-dialogue-assets></div></aside><section class="goe-story-pane"><h2>会話プレビュー</h2><p class="goe-story-help">ゲームと同じ一枚絵・立ち絵・共通の会話欄で表示します。「▷」で次のセリフを確認できます。</p><div class="goe-story-dialogue-preview" data-story-dialogue-preview></div></section><aside class="goe-story-pane"><div data-story-dialogue-details><p>会話を選択してください。</p></div></aside>';
+    root.insertBefore(dialogueLayout, sceneLayout.nextSibling);
+    const dialogueList = $ ("[data-story-dialogue-list]"), dialoguePreview = $ ("[data-story-dialogue-preview]"), dialogueDetails = $ ("[data-story-dialogue-details]");
+    const editorTabs = document.createElement("div"); editorTabs.className = "goe-story-tabs";
+    const sceneTabButton = document.createElement("button"); sceneTabButton.type = "button"; sceneTabButton.textContent = "シーン・配置"; sceneTabButton.addEventListener("click", () => setEditorTab("scenes"));
+    const dialogueTabButton = document.createElement("button"); dialogueTabButton.type = "button"; dialogueTabButton.textContent = "会話・脚本"; dialogueTabButton.addEventListener("click", () => setEditorTab("dialogues"));
+    sceneTabButton.classList.add("is-active");
+    editorTabs.append(sceneTabButton, dialogueTabButton);
+    $("[data-story-mode]").before(editorTabs);
+    const assetTarget = $("[data-story-asset-target]");
+    if (assetTarget && ![...assetTarget.options].some(option => option.value === "portrait")) assetTarget.add(new Option("選択中の会話立ち絵", "portrait"));
+    const dialogueAssetTarget = $("[data-story-dialogue-asset-target]");
+    dialogueAssetTarget?.addEventListener("change", () => { if (assetTarget) assetTarget.value = dialogueAssetTarget.value; });
     const fitStage = (stage, image) => {
       if (!image?.naturalWidth || !image?.naturalHeight) return;
       const ratio = image.naturalWidth / image.naturalHeight, maxWidth = Math.max(220, canvasHost.clientWidth - 18), maxHeight = Math.max(150, window.innerHeight * 0.68);
@@ -164,7 +215,7 @@ const geneOrderStoryEditor = (() => {
       if (!sceneList.children.length) sceneList.append(el("p", "一致するシーンがありません。"));
     }
     function getCharacterRows() { try { return typeof db !== "undefined" && Array.isArray(db.character?.rows) ? db.character.rows : []; } catch { return []; } }
-    function characterImage(id, gif = false) { return `./asset/${gif ? "characterGIF" : "character"}/${id}.${gif ? "gif" : "png"}`; }
+    function characterImage(id, gif = false) { return `./asset/${gif ? "characterGIF" : "character"}/${id}.${gif ? "gif" : "webp"}`; }
     function setupSceneActions(toolbar) {
       toolbar.append(button("新規シーン", createScene), button("複製", duplicateScene), button("削除", deleteScene), button("開始シーンにする", () => replaceData(() => { working.start = selectedId; })));
       const undoButton = button("元に戻す", undo, ""); undoButton.disabled = !undoStack.length;
@@ -219,7 +270,7 @@ const geneOrderStoryEditor = (() => {
         visual.hidden = mode === "preview" && item.visible === false;
         Object.assign(visual.style, { left: `${Number(item.x) * 100}%`, top: `${Number(item.y) * 100}%`, width: `${Number(item.width ?? 0.12) * 100}%`, zIndex: String(item.layer ?? 1), opacity: String(item.opacity ?? 1), transform: `${item.anchor === "center" ? "translate(-50%,-50%)" : item.anchor === "top-left" ? "" : "translate(-50%,-100%)"}` });
         const assetPath = item.image ?? (item.characterId ? characterImage(item.characterId, item.imageMode === "gif") : "");
-        const img = document.createElement("img"); img.alt = ""; img.draggable = false; img.src = assetUrls.get(assetPath) ?? assetPath; img.style.transform = item.flipX ? "scaleX(-1)" : ""; img.addEventListener("error", () => { if (assetPath) visual.classList.add("image-missing"); }); visual.append(img);
+        const img = document.createElement("img"); img.alt = ""; img.draggable = false; img.src = assetUrls.get(assetPath) ?? assetPath; img.style.transform = item.flipX ? "scaleX(-1)" : ""; img.addEventListener("error", () => { if (item.type === "gene" && !item.image && item.characterId && img.src.endsWith(".webp")) { img.src = `./asset/character/${item.characterId}.png`; return; } if (assetPath) visual.classList.add("image-missing"); }); visual.append(img);
         const label = el("span", item.label || getCharacterRows().find(row => row.character_id === item.characterId)?.name || item.id, "goe-story-placement-label"); visual.append(label);
         if (mode === "edit") {
           visual.classList.toggle("is-selected", selectedItem?.kind === "object" && selectedItem.id === item.id);
@@ -340,7 +391,7 @@ const geneOrderStoryEditor = (() => {
             const id = nextItemId(`gene_${row.character_id}`), gene = { id, type: "gene", characterId: row.character_id, x: 0.5, y: 0.75, width: 0.14, anchor: "bottom-center", layer: 2, visible: true, flipX: false, opacity: 1, clickable: true, imageMode: "static" };
             replaceData(() => { const current = scene(); current.objects ??= []; current.objects.push(gene); }); selectedItem = { kind: "object", id }; render();
           });
-          const img = document.createElement("img"); img.loading = "lazy"; img.src = characterImage(row.character_id); img.alt = "";
+          const img = document.createElement("img"); img.loading = "lazy"; img.src = characterImage(row.character_id); img.alt = ""; img.addEventListener("error", () => { if (!img.src.endsWith(".png")) img.src = `./asset/character/${row.character_id}.png`; });
           const info = el("span", `${row.name} (${row.character_id})\n${[row.element_1, row.element_2].filter(Boolean).map(id => elements.get(id) ?? id).join(" / ") || "属性未設定"}　${species.get(row.species_id) ?? row.species_id ?? "種族未設定"}`);
           card.append(img, info); list.append(card);
         }
@@ -359,6 +410,95 @@ const geneOrderStoryEditor = (() => {
       const copy = clone(item), id = nextItemId(item.type === "gene" ? `gene_${item.characterId}` : selectedItem.kind === "hotspot" ? "hotspot" : "object"); copy.id = id; copy.x = clamp(copy.x + 0.04, 0, 1); copy.y = clamp(copy.y + 0.04, 0, 1);
       replaceData(() => { const current = scene(), key = selectedItem.kind === "object" ? "objects" : "hotspots"; current[key] ??= []; current[key].push(copy); }); selectedItem.id = id; render();
     }
+    const currentDialogue = () => (working?.dialogues ?? []).find(dialogue => dialogue.id === selectedDialogueId) ?? null;
+    function setEditorTab(tab) {
+      editorTab = tab;
+      sceneLayout.hidden = tab !== "scenes";
+      dialogueLayout.hidden = tab !== "dialogues";
+      sceneTabButton.classList.toggle("is-active", tab === "scenes");
+      dialogueTabButton.classList.toggle("is-active", tab === "dialogues");
+      if (working) render();
+    }
+    function createDialogue() {
+      if (!working) return;
+      const id = uniqueId("dialogue_new", new Set((working.dialogues ?? []).map(item => item.id)));
+      replaceData(() => { working.dialogues ??= []; working.dialogues.push({ id, lines: [{ speaker: "話者", text: "セリフを入力してください。" }] }); });
+      selectedDialogueId = id; selectedLineIndex = previewLineIndex = 0; editorTab = "dialogues"; render();
+    }
+    function duplicateDialogue() {
+      const original = currentDialogue(); if (!original) return;
+      const copy = clone(original); copy.id = uniqueId(`${original.id}_copy`, new Set((working.dialogues ?? []).map(item => item.id)));
+      replaceData(() => working.dialogues.splice(working.dialogues.indexOf(original) + 1, 0, copy)); selectedDialogueId = copy.id; selectedLineIndex = previewLineIndex = 0; render();
+    }
+    function deleteDialogue() {
+      const current = currentDialogue(); if (!current) return;
+      const refs = dialogueReferences(working, current.id);
+      if (refs.length) return setStatus(`この会話は参照中のため削除できません：${refs.join("、")}`, true);
+      if (!window.confirm(`会話「${current.id}」を削除しますか？`)) return;
+      replaceData(() => { working.dialogues = working.dialogues.filter(item => item.id !== current.id); });
+      selectedDialogueId = working.dialogues[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; render();
+    }
+    function renderDialogueList() {
+      dialogueList.replaceChildren();
+      const actions = $(`[data-story-dialogue-actions]`); actions.replaceChildren(button("新しい会話", createDialogue), button("複製", duplicateDialogue), button("削除", deleteDialogue));
+      for (const dialogue of working.dialogues ?? []) {
+        const item = button(`${dialogue.id}　(${dialogue.lines?.length ?? 0}行)`, () => { selectedDialogueId = dialogue.id; selectedLineIndex = previewLineIndex = 0; render(); });
+        item.classList.toggle("is-active", dialogue.id === selectedDialogueId); dialogueList.append(item);
+      }
+      if (!(working.dialogues ?? []).length) dialogueList.append(el("p", "会話がありません。「新しい会話」から作成してください。"));
+    }
+    function renderDialoguePreview() {
+      dialoguePreview.replaceChildren();
+      const dialogue = currentDialogue();
+      if (!dialogue) { dialoguePreview.append(el("p", "会話を選択してください。")); return; }
+      const sceneChoices = working.scenes ?? [];
+      if (!sceneChoices.some(entry => entry.id === previewSceneId)) previewSceneId = scene()?.id ?? sceneChoices[0]?.id ?? "";
+      const sceneSelect = selectField("プレビュー背景", previewSceneId, sceneChoices.map(entry => [entry.id, `${entry.name || entry.id} (${entry.id})`]), value => { previewSceneId = value; renderDialoguePreview(); });
+      dialoguePreview.append(sceneSelect);
+      const previewScene = sceneChoices.find(entry => entry.id === previewSceneId);
+      const stage = el("div", undefined, "goe-story-dialogue-stage");
+      if (previewScene?.background) { const bg = document.createElement("img"); bg.className = "goe-story-dialogue-background"; bg.src = previewScene.background; bg.alt = `背景：${previewScene.name || previewScene.id}`; stage.append(bg); }
+      const line = previewLineIndex < (dialogue.lines?.length ?? 0) ? dialogue.lines[previewLineIndex] : null;
+      if (line?.portrait) { const portrait = document.createElement("img"); portrait.className = "goe-story-dialogue-portrait"; portrait.src = assetUrls.get(line.portrait) ?? line.portrait; portrait.alt = line.speaker ? `${line.speaker}の立ち絵` : "立ち絵"; portrait.addEventListener("error", () => portrait.classList.add("is-missing")); stage.append(portrait); }
+      const box = el("div", undefined, "goe-story-dialogue-box");
+      if (line) { box.append(el("strong", line.speaker || ""), el("span", line.text || "")); }
+      else box.append(el("span", "この会話は終了です。"));
+      const next = button("▷", () => { previewLineIndex = previewLineIndex < (dialogue.lines?.length ?? 0) ? previewLineIndex + 1 : 0; renderDialoguePreview(); }, "goe-story-dialogue-next"); next.setAttribute("aria-label", previewLineIndex < (dialogue.lines?.length ?? 0) ? "次のセリフ" : "会話を最初から再生"); box.append(next); stage.append(box); dialoguePreview.append(stage);
+    }
+    function renderDialogueDetails() {
+      dialogueDetails.replaceChildren(); const dialogue = currentDialogue();
+      if (!dialogue) { dialogueDetails.append(el("p", "左側から会話を選ぶか、新しい会話を作成してください。")); return; }
+      dialogueDetails.append(el("h2", `会話：${dialogue.id}`), inputField("会話ID", dialogue.id, () => {}, "text", { readonly: "readonly" }));
+      const refs = dialogueReferences(working, dialogue.id);
+      dialogueDetails.append(el("p", refs.length ? `参照元：${refs.join("、")}` : "イベントからまだ参照されていません。イベントの dialogue 命令でこのIDを指定してください。", "goe-story-help"));
+      if (working.events?.length) {
+        if (!working.events.some(event => event.id === selectedEventId)) selectedEventId = refs.length ? working.events.find(event => refs.some(ref => ref.startsWith(`イベント ${event.id} `)))?.id ?? working.events[0].id : working.events[0].id;
+        dialogueDetails.append(selectField("会話を追加するイベント", selectedEventId, working.events.map(event => [event.id, `${event.id}${event.scene ? ` (${event.scene})` : ""}`]), value => { selectedEventId = value; }));
+        dialogueDetails.append(button("選択イベントにこの会話を追加", () => {
+          const event = working.events.find(entry => entry.id === selectedEventId); if (!event) return setStatus("追加先イベントが見つかりません。", true);
+          if ((event.actions ?? []).some(action => action?.type === "dialogue" && action.id === dialogue.id)) return setStatus(`イベント ${event.id} はすでにこの会話を呼び出しています。`);
+          replaceData(() => attachDialogue(working, event.id, dialogue.id));
+        }));
+      }
+      const endOptions = [["", "なし"], ...(working.events ?? []).map(event => [event.id, `${event.id}${event.scene ? ` (${event.scene})` : ""}`])];
+      dialogueDetails.append(selectField("会話終了時イベント", dialogue.onEnd ?? "", endOptions, value => replaceData(() => { if (value) dialogue.onEnd = value; else delete dialogue.onEnd; })));
+      const heading = el("h3", "セリフ一覧"); dialogueDetails.append(heading);
+      const lineActions = el("div", undefined, "goe-story-actions");
+      lineActions.append(button("セリフを追加", () => { replaceData(() => dialogue.lines.push({ speaker: dialogue.lines.at(-1)?.speaker ?? "", text: "" })); selectedLineIndex = dialogue.lines.length - 1; previewLineIndex = selectedLineIndex; render(); }));
+      const line = dialogue.lines?.[selectedLineIndex];
+      if (line && dialogue.lines.length > 1) lineActions.append(button("このセリフを削除", () => { replaceData(() => dialogue.lines.splice(selectedLineIndex, 1)); selectedLineIndex = Math.min(selectedLineIndex, dialogue.lines.length - 1); previewLineIndex = selectedLineIndex; render(); }));
+      dialogueDetails.append(lineActions);
+      const lineList = el("div", undefined, "goe-story-dialogue-lines");
+      for (const [index, entry] of (dialogue.lines ?? []).entries()) { const lineButton = button(`${index + 1}. ${entry.speaker || "（話者なし）"}｜${entry.text || "（セリフなし）"}`, () => { selectedLineIndex = index; previewLineIndex = index; render(); }); lineButton.classList.toggle("is-active", index === selectedLineIndex); lineList.append(lineButton); }
+      dialogueDetails.append(lineList);
+      if (!line) return;
+      dialogueDetails.append(inputField("話者名", line.speaker ?? "", value => replaceData(() => { line.speaker = value; }), "text"), inputField("セリフ", line.text ?? "", value => replaceData(() => { line.text = value; }), "text"));
+      dialogueDetails.append(inputField("立ち絵画像パス（任意）", line.portrait ?? "", value => replaceData(() => setDialoguePortrait(dialogue, selectedLineIndex, value)), "text", { placeholder: "./asset/story/person/person_x.webp" }));
+      const portraitActions = el("div", undefined, "goe-story-actions");
+      portraitActions.append(button("素材一覧から立ち絵を選ぶ", () => { const select = $(`[data-story-dialogue-asset-target]`); if (select) select.value = "portrait"; if (assetTarget) assetTarget.value = "portrait"; $(`[data-story-dialogue-assets]`)?.scrollIntoView({ block: "nearest" }); if (!assets.length) setStatus("先に素材フォルダーを選び、一覧から画像をクリックしてください。"); }), button("立ち絵を外す", () => { replaceData(() => setDialoguePortrait(dialogue, selectedLineIndex, "")); }));
+      dialogueDetails.append(portraitActions);
+    }
+    function renderDialogues() { renderDialogueList(); renderDialoguePreview(); renderDialogueDetails(); }
     function undo() { if (!working || !undoStack.length) return; redoStack.push(serialize(working)); working = parse(undoStack.pop()); selectedId = working.scenes.some(item => item.id === selectedId) ? selectedId : working.scenes[0]?.id; dirty = true; refreshSourceLabel(); render(); }
     function redoAction() { if (!working || !redoStack.length) return; undoStack.push(serialize(working)); working = parse(redoStack.pop()); dirty = true; refreshSourceLabel(); render(); }
     function renderDetails() {
@@ -366,11 +506,14 @@ const geneOrderStoryEditor = (() => {
       renderSceneControls(details, current); renderItemControls(details);
     }
     function render() {
+      sceneLayout.hidden = editorTab !== "scenes";
+      dialogueLayout.hidden = editorTab !== "dialogues";
+      if (editorTab === "dialogues") { renderDialogues(); return; }
       const sceneScroll = sceneList.scrollTop, itemScroll = $(".goe-story-item-list")?.scrollTop ?? 0;
       renderList(); renderCanvas(); renderDetails();
       sceneList.scrollTop = sceneScroll; const list = $(".goe-story-item-list"); if (list) list.scrollTop = itemScroll;
     }
-    function installData(data, label) { working = clone(data); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedItem = null; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件。元ファイルは変更されません。`); }
+    function installData(data, label) { working = clone(data); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedDialogueId = working.dialogues?.[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; previewSceneId = selectedId; selectedEventId = working.events?.[0]?.id ?? ""; selectedItem = null; editorTab = "scenes"; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件・会話 ${working.dialogues?.length ?? 0} 件。元ファイルは変更されません。`); }
     function mayReplace() { return !dirty || window.confirm("未保存の変更を破棄して別のストーリーデータを読み込みますか？"); }
     async function loadUrl(url, label) { if (!mayReplace()) return; try { const response = await fetch(url, { cache: "no-store" }); if (!response.ok) throw new Error(`HTTP ${response.status}`); installData(parse(await response.text()), label); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } }
     async function loadFile(file) { if (!file) return; try { const data = parse(await file.text()); if (mayReplace()) installData(data, `ファイル：${file.name}`); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } finally { fileInput.value = ""; } }
@@ -386,7 +529,7 @@ const geneOrderStoryEditor = (() => {
       try {
         const handle = await window.showDirectoryPicker({ mode: "read" }); assetHandles = [handle]; assets = []; const name = handle.name.toLowerCase();
         const base = name === "asset" ? "./asset" : ["character", "charactergif"].includes(name) ? `./asset/${handle.name}` : ["background", "gene", "object", "person", "event"].includes(name) ? `./asset/story/${handle.name}` : name === "story" ? "./asset/story" : null;
-        await enumerateDirectory(handle, "", base); renderAssetPanel(); setStatus(`素材 ${assets.length} 件を一覧化しました。プロジェクト内パスを確認できるフォルダーは選択できます。読み取り専用で参照しています。`);
+        await enumerateDirectory(handle, "", base); renderAssetPanel(); renderAssetPanel($("[data-story-dialogue-assets]")); setStatus(`素材 ${assets.length} 件を一覧化しました。プロジェクト内パスを確認できるフォルダーは選択できます。読み取り専用で参照しています。`);
       } catch (error) { if (error.name !== "AbortError") setStatus(`フォルダーを読み込めません。${error.message} 画像パスを直接入力できます。`, true); }
     }
     async function enumerateDirectory(handle, prefix, basePath) {
@@ -398,8 +541,8 @@ const geneOrderStoryEditor = (() => {
         }
       }
     }
-    function renderAssetPanel() {
-      const panel = $("[data-story-assets]"); if (!panel) return; panel.replaceChildren();
+    function renderAssetPanel(panel = $("[data-story-assets]")) {
+      if (!panel) return; panel.replaceChildren();
       panel.append(button("素材フォルダーを選択・再読込", chooseFolder));
       const filter = document.createElement("input"); filter.placeholder = "ファイル名検索"; filter.setAttribute("aria-label", "素材検索"); panel.append(filter);
       const usage = document.createElement("select"); usage.innerHTML = '<option value="all">すべて</option><option value="background">背景素材</option><option value="gene">探索GENE素材</option><option value="object">小物素材</option><option value="person">人物素材</option><option value="event">イベントCG</option><option value="character">戦闘用PNG</option><option value="characterGIF">戦闘用GIF</option><option value="png">PNG形式</option><option value="gif">GIF形式</option><option value="svg">SVG形式</option><option value="webp">WebP形式'; panel.append(usage);
@@ -408,7 +551,7 @@ const geneOrderStoryEditor = (() => {
           const name = asset.name.toLowerCase(), queryMatches = name.includes(filter.value.toLowerCase());
           return queryMatches && matchesAssetKind(asset, kind);
         }).slice(0, 120);
-        for (const asset of matches) { const item = button("", () => { if (!asset.path) return setStatus("このフォルダーの場所をプロジェクト相対パスへ対応付けられません。画像を正式な asset フォルダーへ配置するか、画像パスを直接入力してください。", true); const target = $("[data-story-asset-target]")?.value || "background"; if (target === "background") replaceData(() => { scene().background = asset.path; }); else if (selectedObject()) replaceData(() => { selectedObject().image = asset.path; selectedObject().imageMode = asset.type === "gif" ? "gif" : "static"; }); else return setStatus("先に一覧または背景上でオブジェクトを選択してください。"); render(); }); const label = el("span", asset.name); if (asset.type === "gif") item.append(el("span", "GIF（選択後のプレビューで再生）", "goe-story-asset-gif")); else { const img = document.createElement("img"); img.loading = "lazy"; if (!assetUrls.has(asset)) { asset.handle.getFile().then(file => { const url = URL.createObjectURL(file); assetUrls.set(asset, url); if (img.isConnected) img.src = url; }).catch(() => {}); } img.src = assetUrls.get(asset) ?? ""; img.alt = ""; item.append(img); } item.append(label); grid.append(item); }
+        for (const asset of matches) { const item = button("", () => { if (!asset.path) return setStatus("このフォルダーの場所をプロジェクト相対パスへ対応付けられません。画像を正式な asset フォルダーへ配置するか、画像パスを直接入力してください。", true); const target = $("[data-story-asset-target]")?.value || "background"; if (target === "background") replaceData(() => { scene().background = asset.path; }); else if (target === "portrait") { const dialogue = currentDialogue(); if (!dialogue?.lines?.[selectedLineIndex]) return setStatus("先に会話とセリフを選択してください。"); replaceData(() => setDialoguePortrait(dialogue, selectedLineIndex, asset.path)); } else if (selectedObject()) replaceData(() => { selectedObject().image = asset.path; selectedObject().imageMode = asset.type === "gif" ? "gif" : "static"; }); else return setStatus("先に一覧または背景上でオブジェクトを選択してください。"); render(); }); const label = el("span", asset.name); if (asset.type === "gif") item.append(el("span", "GIF（選択後のプレビューで再生）", "goe-story-asset-gif")); else { const img = document.createElement("img"); img.loading = "lazy"; if (!assetUrls.has(asset)) { asset.handle.getFile().then(file => { const url = URL.createObjectURL(file); assetUrls.set(asset, url); if (img.isConnected) img.src = url; }).catch(() => {}); } img.src = assetUrls.get(asset) ?? ""; img.alt = ""; item.append(img); } item.append(label); grid.append(item); }
         if (!matches.length) grid.append(el("p", assets.length ? "条件に合う素材がありません。" : "フォルダー未選択。画像パスは直接入力できます。"));
       }; filter.addEventListener("input", render); usage.addEventListener("change", render); render();
     }
@@ -419,10 +562,10 @@ const geneOrderStoryEditor = (() => {
     $("[data-story-main-load]").addEventListener("click", () => loadUrl("./data/story/story.json", "本編 data/story/story.json")); $("[data-story-dev-load]").addEventListener("click", () => loadUrl("./data/story/dev/s9d-integration.json", "開発検証 data/story/dev/s9d-integration.json"));
     $("[data-story-file-open]").addEventListener("click", () => fileInput.click()); $("[data-story-export]").addEventListener("click", exportData); fileInput.addEventListener("change", () => loadFile(fileInput.files?.[0])); search.addEventListener("input", renderList);
     $("[data-story-mode]").addEventListener("click", event => { mode = mode === "edit" ? "preview" : "edit"; event.currentTarget.textContent = mode === "edit" ? "プレビュー" : "編集モード"; render(); });
-    $("[data-story-assets]") && renderAssetPanel();
+    $("[data-story-assets]") && renderAssetPanel(); renderAssetPanel($("[data-story-dialogue-assets]"));
     window.addEventListener("keydown", event => { if (root.hidden || !working) return; if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redoAction() : undo(); } });
   }
-  return { parse, serialize, summarizeScene, clone, uniqueId, sceneReferences, objectReferences, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
+  return { parse, serialize, summarizeScene, clone, uniqueId, sceneReferences, objectReferences, dialogueReferences, attachDialogue, setDialoguePortrait, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = geneOrderStoryEditor;
 if (typeof document !== "undefined") geneOrderStoryEditor.init();

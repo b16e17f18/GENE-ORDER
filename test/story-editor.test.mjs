@@ -128,3 +128,39 @@ test("hotspot scene IDs stay strings and scene list changes preserve event data"
   assert.deepEqual(data.events[0].actions[0], { type: "setFlag", flag: "ready", value: true });
   assert.equal(editor.validate({ ...data, scenes: data.scenes.filter(scene => scene.id !== "forest_entrance") }).errors.some(message => message.includes("移動先がありません")), true);
 });
+
+test("dialogue portrait edits preserve script data and round-trip through the story JSON", () => {
+  const data = { start: "office", scenes: [{ id: "office", name: "Office", background: "./asset/bg.png", hotspots: [], objects: [] }],
+    dialogues: [{ id: "intro", lines: [{ speaker: "デイビッド", text: "調査を始めよう。", customLine: true }], customDialogue: "keep" }],
+    events: [{ id: "start", actions: [{ type: "dialogue", id: "intro" }] }] };
+  editor.setDialoguePortrait(data.dialogues[0], 0, "./asset/story/person/david.webp");
+  assert.equal(data.dialogues[0].lines[0].portrait, "./asset/story/person/david.webp");
+  assert.equal(data.dialogues[0].lines[0].customLine, true);
+  assert.equal(data.dialogues[0].customDialogue, "keep");
+  assert.deepEqual(editor.dialogueReferences(data, "intro"), ["イベント start 命令 1"]);
+  const roundTrip = editor.parse(editor.serialize(data));
+  assert.equal(roundTrip.dialogues[0].lines[0].portrait, "./asset/story/person/david.webp");
+  assert.equal(editor.attachDialogue(roundTrip, "start", "intro"), false);
+  assert.equal(roundTrip.events[0].actions.length, 1);
+  editor.setDialoguePortrait(roundTrip.dialogues[0], 0, "");
+  assert.equal(Object.hasOwn(roundTrip.dialogues[0].lines[0], "portrait"), false);
+  assert.throws(() => editor.setDialoguePortrait(roundTrip.dialogues[0], 0, "C:/outside.webp"), /asset/);
+});
+
+test("a new dialogue can be connected to an existing event once", () => {
+  const data = { dialogues: [{ id: "briefing", lines: [{ speaker: "デイビッド", text: "行こう。" }] }], events: [{ id: "mission", actions: [{ type: "setFlag", flag: "started", value: true }] }] };
+  assert.equal(editor.attachDialogue(data, "mission", "briefing"), true);
+  assert.deepEqual(data.events[0].actions.at(-1), { type: "dialogue", id: "briefing" });
+  assert.equal(editor.attachDialogue(data, "mission", "briefing"), false);
+  assert.throws(() => editor.attachDialogue(data, "missing", "briefing"), /ありません/);
+});
+
+test("dialogue validation detects duplicate IDs, missing references, and bad portrait paths", () => {
+  const data = { start: "office", scenes: [{ id: "office", background: "./asset/bg.png", hotspots: [], objects: [] }],
+    dialogues: [{ id: "intro", lines: [{ speaker: "A", text: "Hello", portrait: "../outside.png" }] }, { id: "intro", lines: [{ speaker: "B", text: "Again" }] }],
+    events: [{ id: "start", actions: [{ type: "dialogue", id: "missing" }] }] };
+  const result = editor.validate(data);
+  assert.ok(result.errors.some(message => message.includes("会話IDが不正または重複")));
+  assert.ok(result.errors.some(message => message.includes("立ち絵パスが不正")));
+  assert.ok(result.errors.some(message => message.includes("存在しない会話")));
+});

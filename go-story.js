@@ -140,9 +140,9 @@ const geneOrderStory = (() => {
         <button type="button" class="go-theme-button" data-owned>所有GENE</button>
         <button type="button" class="go-theme-button" data-go-page="title"><span>タイトルへ</span></button>
       </header>
-      <div class="go-story-viewport"><div class="go-story-stage"></div></div>
+      <div class="go-story-viewport"><div class="go-story-stage"></div><img class="go-story-portrait" alt="" hidden></div>
       <button type="button" class="go-story-talk" hidden>
-        <strong></strong><span aria-live="polite"></span><small>次へ ▼</small>
+        <strong></strong><span aria-live="polite"></span><small aria-hidden="true">▷</small>
       </button>
       <footer>
         <p role="status"></p>
@@ -167,6 +167,7 @@ const geneOrderStory = (() => {
           <button type="button" class="go-theme-button" data-team-confirm>編成を確定</button></div>
       </dialog>`;
     const stage = view.querySelector(".go-story-stage");
+    const portrait = view.querySelector(".go-story-portrait");
     const title = view.querySelector("h1");
     const back = view.querySelector("[data-back]");
     const debug = view.querySelector("input");
@@ -957,6 +958,8 @@ async function enter(scene, signal) {
         let index = 0;
         function close() {
           talk.hidden = true;
+          portrait.hidden = true;
+          portrait.removeAttribute("src");
           talk.onclick = null;
           signal.removeEventListener("abort", cancel);
           title.focus({ preventScroll: true });
@@ -974,7 +977,13 @@ async function enter(scene, signal) {
           const line = lines[index++];
           talk.querySelector("strong").textContent = line.speaker;
           talk.querySelector("span").textContent = line.text;
-          talk.querySelector("small").textContent = index + " / " + lines.length + " ▼";
+          talk.querySelector("small").textContent = "▷";
+          if (typeof line.portrait === "string" && line.portrait.startsWith("./asset/") && !line.portrait.includes("..")) {
+            portrait.src = line.portrait;
+            portrait.alt = line.speaker ? `${line.speaker}の立ち絵` : "立ち絵";
+            portrait.hidden = false;
+            portrait.onerror = () => { portrait.hidden = true; };
+          } else { portrait.hidden = true; portrait.removeAttribute("src"); }
         }
         signal.addEventListener("abort", cancel, { once: true });
         talk.hidden = false;

@@ -138,10 +138,26 @@
 }
 .go-story input { width: 18px; height: 18px; accent-color: var(--go-color-accent); }
 .go-story-viewport {
+  position: relative;
   display: grid;
   place-items: center;
   container-type: size;
 }
+.go-story-portrait {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 0;
+  width: auto;
+  height: 94%;
+  max-width: 46%;
+  object-fit: contain;
+  object-position: bottom;
+  transform: translateX(-50%);
+  pointer-events: none;
+  filter: drop-shadow(0 3px 12px #0009);
+}
+.go-story-portrait[hidden] { display: none; }
 .go-story-stage {
   position: relative;
   width: min(100cqw, 100cqh * var(--scene-ratio, 1.777778));
@@ -229,6 +245,8 @@
 }
 #go-app .go-story-talk {
   all: unset;
+  position: relative;
+  z-index: 3;
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;

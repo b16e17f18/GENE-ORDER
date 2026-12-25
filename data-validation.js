@@ -67,16 +67,19 @@ function characterImagePath(imageName) {
   const name = imageName?.trim();
   if (!name || name === "none" || /[\\/]/.test(name) || name === "." || name === "..") return "";
   const folder = /\.gif$/i.test(name) ? "characterGIF" : "character";
-  return `./asset/${folder}/${encodeURIComponent(/\.[a-z0-9]+$/i.test(name) ? name : name + ".png")}`;
+  const file = /\.[a-z0-9]+$/i.test(name) ? name : name + (folder === "characterGIF" ? ".gif" : ".webp");
+  return `./asset/${folder}/${encodeURIComponent(file)}`;
 }
 
-// An explicit extension selects that file. Bare image IDs prefer an animated GIF,
-// then the original PNG. Each form resolves its own image ID independently.
+// Static GENE art prefers WebP and retains PNG fallback. Animated GIF references stay explicit.
 function characterImageCandidates(imageName) {
-  const original = characterImagePath(imageName);
-  if (!original) return [];
+  if (typeof imageName !== "string") return [];
   const name = imageName.trim();
-  return /\.[a-z0-9]+$/i.test(name) ? [original] : [characterImagePath(name + ".gif"), original];
+  if (!characterImagePath(name)) return [];
+  if (/\.gif$/i.test(name)) return [characterImagePath(name)];
+  if (!/\.[a-z0-9]+$/i.test(name)) return [...new Set([characterImagePath(name + ".gif"), characterImagePath(name + ".webp"), characterImagePath(name + ".png")])];
+  const stem = name.replace(/\.(?:png|webp)$/i, "");
+  return [...new Set([characterImagePath(stem + ".webp"), characterImagePath(stem + ".png")])];
 }
 
 async function resolveCharacterImage(imageName, canLoad) {
