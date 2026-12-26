@@ -81,6 +81,85 @@ const geneOrderStoryEditor = (() => {
     if (from < 0 || to < 0 || from === to) return [...scenes];
     const ordered = [...scenes], [moved] = ordered.splice(from, 1); ordered.splice(to, 0, moved); return ordered;
   }
+  function ensureEditorMetadata(data) {
+    if (!object(data)) throw new Error("ストーリーデータが不正です。");
+    // _goe is editor-only metadata. The runtime reads scenes/events but never uses this namespace.
+    if (!Object.hasOwn(data, "_goe")) data._goe = { schemaVersion: 1, sceneFolders: [], sceneFolderById: {} };
+    const metadata = data._goe;
+    if (!object(metadata)) throw new Error("_goe 編集メタデータの形式が不正です。元データを保持しました。");
+    metadata.schemaVersion ??= 1;
+    metadata.sceneFolders ??= [];
+    metadata.sceneFolderById ??= {};
+    if (!Array.isArray(metadata.sceneFolders) || !object(metadata.sceneFolderById)) throw new Error("_goe フォルダー情報の形式が不正です。元データを保持しました。");
+    return metadata;
+  }
+  function editorFolder(data, folderId) { return ensureEditorMetadata(data).sceneFolders.find(folder => folder.id === folderId) ?? null; }
+  function sceneFolderId(data, sceneId) {
+    const metadata = ensureEditorMetadata(data), folderId = metadata.sceneFolderById[sceneId];
+    return folderId && metadata.sceneFolders.some(folder => folder.id === folderId) ? folderId : null;
+  }
+  function createSceneFolder(data, name, parentId = null) {
+    const metadata = ensureEditorMetadata(data);
+    if (parentId !== null && !editorFolder(data, parentId)) throw new Error("親フォルダーがありません。");
+    const label = String(name ?? "").trim(); if (!label) throw new Error("フォルダー名を入力してください。");
+    const base = `folder_${label}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "folder_new";
+    const id = uniqueId(base, new Set(metadata.sceneFolders.map(folder => folder.id)));
+    const order = metadata.sceneFolders.filter(folder => (folder.parentId ?? null) === parentId).length;
+    metadata.sceneFolders.push({ id, name: label, parentId, order }); return id;
+  }
+  function renameSceneFolder(data, folderId, name) {
+    const folder = editorFolder(data, folderId), label = String(name ?? "").trim();
+    if (!folder) throw new Error("フォルダーがありません。"); if (!label) throw new Error("フォルダー名を入力してください。");
+    folder.name = label; return folder;
+  }
+  function moveSceneToFolder(data, sceneId, folderId = null) {
+    const metadata = ensureEditorMetadata(data);
+    if (!data.scenes.some(scene => scene.id === sceneId)) throw new Error("移動するシーンがありません。");
+    if (folderId !== null && !metadata.sceneFolders.some(folder => folder.id === folderId)) throw new Error("移動先フォルダーがありません。");
+    if (folderId === null) delete metadata.sceneFolderById[sceneId]; else metadata.sceneFolderById[sceneId] = folderId;
+    return folderId;
+  }
+  function moveSceneBefore(data, sceneId, targetSceneId) {
+    const source = data.scenes.find(scene => scene.id === sceneId), target = data.scenes.find(scene => scene.id === targetSceneId);
+    if (!source || !target) throw new Error("並べ替えるシーンがありません。");
+    moveSceneToFolder(data, sceneId, sceneFolderId(data, targetSceneId));
+    data.scenes = reorderScenes(data.scenes, sceneId, targetSceneId); return data.scenes;
+  }
+  function moveSceneFolder(data, folderId, targetFolderId) {
+    const metadata = ensureEditorMetadata(data), folder = editorFolder(data, folderId), target = editorFolder(data, targetFolderId);
+    if (!folder || !target || folderId === targetFolderId) return false;
+    for (let parent = target; parent; parent = parent.parentId ? editorFolder(data, parent.parentId) : null) if (parent.id === folderId) throw new Error("親フォルダーを子フォルダー内へ移動できません。");
+    folder.parentId = targetFolderId;
+    folder.order = metadata.sceneFolders.filter(entry => entry.id !== folderId && (entry.parentId ?? null) === targetFolderId).length;
+    return true;
+  }
+  function moveSceneFolderToRoot(data, folderId) {
+    const metadata = ensureEditorMetadata(data), folder = editorFolder(data, folderId);
+    if (!folder) throw new Error("移動するフォルダーがありません。");
+    folder.parentId = null;
+    folder.order = metadata.sceneFolders.filter(entry => entry.id !== folderId && entry.parentId == null).length;
+    return true;
+  }
+  function reorderSceneFolder(data, folderId, targetFolderId) {
+    const metadata = ensureEditorMetadata(data), folder = editorFolder(data, folderId), target = editorFolder(data, targetFolderId);
+    if (!folder || !target || folderId === targetFolderId || (folder.parentId ?? null) !== (target.parentId ?? null)) return false;
+    const siblings = metadata.sceneFolders.filter(entry => (entry.parentId ?? null) === (folder.parentId ?? null)).sort((a, b) => a.order - b.order);
+    const ordered = reorderScenes(siblings, folderId, targetFolderId);
+    ordered.forEach((entry, index) => { entry.order = index; }); return true;
+  }
+  function deleteSceneFolder(data, folderId) {
+    const metadata = ensureEditorMetadata(data), folder = editorFolder(data, folderId);
+    if (!folder) throw new Error("削除するフォルダーがありません。");
+    const parentId = folder.parentId ?? null, movedScenes = Object.values(metadata.sceneFolderById).filter(id => id === folderId).length;
+    for (const child of metadata.sceneFolders) if (child.parentId === folderId) child.parentId = parentId;
+    for (const [sceneId, assignedId] of Object.entries(metadata.sceneFolderById)) if (assignedId === folderId) {
+      if (parentId === null) delete metadata.sceneFolderById[sceneId]; else metadata.sceneFolderById[sceneId] = parentId;
+    }
+    metadata.sceneFolders = metadata.sceneFolders.filter(entry => entry.id !== folderId);
+    const siblings = metadata.sceneFolders.filter(entry => (entry.parentId ?? null) === parentId).sort((a, b) => a.order - b.order);
+    siblings.forEach((entry, index) => { entry.order = index; });
+    return { folderId, movedScenes, parentId };
+  }
   function translateGroup(items, dx, dy) {
     if (!Array.isArray(items) || !items.length) return [];
     const minX = Math.min(...items.map(item => item.x)), maxX = Math.max(...items.map(item => item.x));
@@ -192,6 +271,26 @@ const geneOrderStoryEditor = (() => {
     }
     for (const event of data.events ?? []) if (event?.scene && !scenes.has(event.scene)) errors.push(`イベント ${event.id ?? "IDなし"} の所属シーンがありません：${event.scene}`);
     for (const scene of data.scenes) for (const spot of scene.hotspots ?? []) if (spot.to && !scenes.has(spot.to)) errors.push(`${scene.id}/${spot.id} の移動先がありません：${spot.to}`);
+    if (data._goe !== undefined) {
+      const metadata = data._goe;
+      if (!object(metadata) || !Array.isArray(metadata.sceneFolders) || !object(metadata.sceneFolderById)) errors.push("GOEフォルダーメタデータの形式が不正です。");
+      else {
+        const folderMap = new Map();
+        for (const folder of metadata.sceneFolders) {
+          if (!isId(folder?.id) || folderMap.has(folder.id) || typeof folder.name !== "string" || !folder.name.trim() || folder.parentId !== null && folder.parentId !== undefined && typeof folder.parentId !== "string" || !Number.isSafeInteger(folder.order) || folder.order < 0) errors.push(`GOEフォルダー定義が不正または重複しています：${folder?.id ?? "未設定"}`);
+          else folderMap.set(folder.id, folder);
+        }
+        for (const folder of folderMap.values()) if (folder.parentId !== null && folder.parentId !== undefined && !folderMap.has(folder.parentId)) errors.push(`GOE親フォルダーがありません：${folder.id} → ${folder.parentId}`);
+        for (const folder of folderMap.values()) {
+          const visited = new Set([folder.id]); let parentId = folder.parentId;
+          while (parentId && folderMap.has(parentId)) { if (visited.has(parentId)) { errors.push(`GOEフォルダーの親子関係が循環しています：${folder.id}`); break; } visited.add(parentId); parentId = folderMap.get(parentId).parentId; }
+        }
+        for (const [sceneId, folderId] of Object.entries(metadata.sceneFolderById)) {
+          if (!scenes.has(sceneId)) errors.push(`GOEフォルダーが存在しないシーンを参照しています：${sceneId}`);
+          if (typeof folderId !== "string" || !folderMap.has(folderId)) errors.push(`GOEシーンの格納先フォルダーがありません：${sceneId} → ${folderId}`);
+        }
+      }
+    }
     return { errors, warnings };
   }
 
@@ -203,7 +302,7 @@ const geneOrderStoryEditor = (() => {
     const editorHelp = root.querySelector(".goe-story-help");
     if (editorHelp) editorHelp.textContent = "配置はキャンバスでドラッグ、右下の丸で拡大縮小。Shift／Ctrl＋クリックで複数選択してまとめて移動できます。Ctrl+C／Vでコピー＆貼り付け、Ctrl+Dで複製、Deleteで削除、Ctrl+Z／Yで元に戻す・やり直し。シーン一覧もドラッグで並べ替えできます。";
     const sceneList = root.querySelector("[data-story-scenes]"), details = root.querySelector("[data-story-details]"), search = root.querySelector("[data-story-search]"), fileInput = root.querySelector("[data-story-file]");
-    let working = null, source = "", selectedId = "", selectedItem = null, selectedItems = [], copiedItems = [], suppressNextClick = false, multiSelectMode = false, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null, hotspotCreationArmed = false, hotspotDisplayPending = "transparent";
+    let working = null, source = "", selectedId = "", selectedFolderId = null, folderFocused = false, collapsedFolderIds = new Set(), selectedItem = null, selectedItems = [], copiedItems = [], suppressNextClick = false, multiSelectMode = false, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null, hotspotCreationArmed = false, hotspotDisplayPending = "transparent";
     const $ = selector => root.querySelector(selector);
     const canvasHost = $ ("[data-story-preview]");
     const sceneLayout = $(".goe-story-layout");
@@ -305,22 +404,70 @@ const geneOrderStoryEditor = (() => {
     updateActionBar();
     function renderList() {
       sceneList.replaceChildren(); if (!working) return;
-      const query = search.value.trim().toLocaleLowerCase();
-      for (const entry of working.scenes.filter(item => `${item.id} ${item.name ?? ""}`.toLocaleLowerCase().includes(query))) {
-        const b = button("", () => { selectedId = entry.id; clearItemSelection(); hotspotCreationArmed = false; render(); }, "goe-story-scene-card");
-        b.draggable = true; b.dataset.sceneId = entry.id;
-        b.addEventListener("dragstart", event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", entry.id); b.classList.add("is-dragging"); });
-        b.addEventListener("dragend", () => b.classList.remove("is-dragging"));
-        b.addEventListener("dragover", event => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; b.classList.add("is-drop-target"); });
-        b.addEventListener("dragleave", () => b.classList.remove("is-drop-target"));
-        b.addEventListener("drop", event => { event.preventDefault(); b.classList.remove("is-drop-target"); reorderScene(event.dataTransfer.getData("text/plain"), entry.id); });
+      const metadata = ensureEditorMetadata(working), query = search.value.trim().toLocaleLowerCase();
+      const folderMatches = folderId => working.scenes.some(item => sceneFolderId(working, item.id) === folderId && `${item.id} ${item.name ?? ""}`.toLocaleLowerCase().includes(query)) || metadata.sceneFolders.some(folder => folder.parentId === folderId && folderMatches(folder.id));
+      const addDragTarget = (node, kind, id, onDrop) => {
+        node.draggable = true;
+        node.addEventListener("dragstart", event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", `${kind}:${id}`); node.classList.add("is-dragging"); });
+        node.addEventListener("dragend", () => node.classList.remove("is-dragging"));
+        node.addEventListener("dragover", event => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; node.classList.add("is-drop-target"); });
+        node.addEventListener("dragleave", () => node.classList.remove("is-drop-target"));
+        node.addEventListener("drop", event => { event.preventDefault(); event.stopPropagation(); node.classList.remove("is-drop-target"); onDrop(event.dataTransfer.getData("text/plain")); });
+      };
+      const renderScene = (entry, folderId, depth, host = sceneList) => {
+        if (query && !`${entry.id} ${entry.name ?? ""}`.toLocaleLowerCase().includes(query)) return;
+        const b = button("", () => { selectedId = entry.id; selectedFolderId = folderId; folderFocused = false; clearItemSelection(); hotspotCreationArmed = false; render(); }, "goe-story-scene-card");
+        b.style.marginInlineStart = `${Math.min(depth, 8) * 12}px`;
+        addDragTarget(b, "scene", entry.id, source => {
+          const [kind, id] = source.split(":", 2);
+          if (kind === "scene" && id !== entry.id) { selectedFolderId = folderId; folderFocused = false; replaceData(() => moveSceneBefore(working, id, entry.id)); }
+          else if (kind === "folder" && id !== folderId) setStatus("フォルダーは別のフォルダー行へドロップして移動してください。", true);
+        });
         const thumb = el("span", undefined, "goe-story-scene-thumb");
         if (entry.background) { const image = document.createElement("img"); image.src = entry.background; image.alt = ""; image.loading = "lazy"; image.addEventListener("error", () => image.remove()); thumb.append(image); }
         else thumb.append(el("span", "背景未設定", "goe-story-scene-thumb-empty"));
         const labels = el("span", undefined, "goe-story-scene-labels"); labels.append(el("strong", entry.name || "名称未設定"), el("small", entry.id)); b.append(thumb, labels);
-        b.classList.toggle("is-active", entry.id === selectedId); sceneList.append(b);
-      }
-      if (!sceneList.children.length) sceneList.append(el("p", "一致するシーンがありません。"));
+        b.classList.toggle("is-active", entry.id === selectedId && selectedFolderId === folderId); host.append(b);
+      };
+      const renderFolder = (folder, depth = 0, host = sceneList) => {
+        if (query && !folderMatches(folder.id)) return;
+        const row = el("div", undefined, "goe-story-folder-row"); row.style.marginInlineStart = `${Math.min(depth, 8) * 12}px`;
+        const open = query ? true : !collapsedFolderIds.has(folder.id);
+        const toggle = button(`${open ? "▾" : "▸"}　📁 ${folder.name}`, () => { selectedFolderId = folder.id; folderFocused = true; if (collapsedFolderIds.has(folder.id)) collapsedFolderIds.delete(folder.id); else collapsedFolderIds.add(folder.id); render(); }, "goe-story-folder-card");
+        toggle.title = `フォルダー：${folder.name}`; toggle.classList.toggle("is-active", selectedFolderId === folder.id);
+        addDragTarget(toggle, "folder", folder.id, source => {
+          const [kind, id] = source.split(":", 2); if (kind === "scene") { selectedFolderId = folder.id; folderFocused = true; if (sceneFolderId(working, id) !== folder.id) replaceData(() => moveSceneToFolder(working, id, folder.id)); else render(); }
+          else if (kind === "folder" && id !== folder.id) {
+            const dragged = editorFolder(working, id);
+            if (!dragged) return;
+            try {
+              selectedFolderId = id; folderFocused = true;
+              if ((dragged.parentId ?? null) === (folder.parentId ?? null)) replaceData(() => reorderSceneFolder(working, id, folder.id));
+              else replaceData(() => moveSceneFolder(working, id, folder.id));
+              } catch (error) { undoStack.pop(); setStatus(error.message, true); }
+          }
+        });
+        row.append(toggle);
+        if (open) {
+          const children = el("div", undefined, "goe-story-folder-children");
+          for (const child of metadata.sceneFolders.filter(item => item.parentId === folder.id).sort((a, b) => a.order - b.order)) renderFolder(child, depth + 1, children);
+          for (const entry of working.scenes.filter(item => sceneFolderId(working, item.id) === folder.id)) renderScene(entry, folder.id, depth + 1, children);
+          row.append(children);
+        }
+        host.append(row);
+      };
+      for (const folder of metadata.sceneFolders.filter(item => item.parentId == null).sort((a, b) => a.order - b.order)) renderFolder(folder);
+      const rootGroup = el("div", undefined, "goe-story-root-scenes");
+      const rootLabel = el("strong", "📁 ルート（未分類）", "goe-story-root-label"); rootGroup.append(rootLabel);
+      addDragTarget(rootLabel, "root", "root", source => {
+        const [kind, id] = source.split(":", 2);
+        if (kind === "scene" && sceneFolderId(working, id)) { selectedFolderId = null; folderFocused = false; replaceData(() => moveSceneToFolder(working, id, null)); }
+        else if (kind === "folder") { try { selectedFolderId = id; folderFocused = true; replaceData(() => moveSceneFolderToRoot(working, id)); } catch (error) { undoStack.pop(); setStatus(error.message, true); } }
+      });
+      rootLabel.draggable = false;
+      for (const entry of working.scenes.filter(item => !sceneFolderId(working, item.id))) renderScene(entry, null, 0, rootGroup);
+      if (!query || rootGroup.children.length > 1) sceneList.append(rootGroup);
+      if (query && !sceneList.children.length) sceneList.append(el("p", "一致するシーンがありません。"));
     }
     function reorderScene(sourceId, targetId) {
       if (!working || !sourceId || sourceId === targetId) return;
@@ -331,13 +478,42 @@ const geneOrderStoryEditor = (() => {
     function getCharacterRows() { try { return typeof db !== "undefined" && Array.isArray(db.character?.rows) ? db.character.rows : []; } catch { return []; } }
     function characterImage(id, gif = false) { return `./asset/${gif ? "characterGIF" : "character"}/${id}.${gif ? "gif" : "webp"}`; }
     function setupSceneActions(toolbar) {
-      toolbar.append(button("複製", duplicateScene), button("削除", deleteScene), button("開始シーンにする", () => replaceData(() => { working.start = selectedId; })));
+      const folder = folderFocused && selectedFolderId ? editorFolder(working, selectedFolderId) : null;
+      if (folder) toolbar.append(button("＋ ルートフォルダー", () => createFolder(null)), button("＋ サブフォルダー", () => createFolder(folder.id)), button("名前変更", () => renameFolder(folder.id)), button("フォルダー削除", () => removeFolder(folder.id)));
+      else {
+        toolbar.append(button("＋ フォルダー", () => createFolder(null)));
+        if (scene()) toolbar.append(button("シーン複製", duplicateScene), button("シーン削除", deleteScene), button("開始シーンにする", () => replaceData(() => { working.start = selectedId; })));
+      }
+    }
+    function createFolder(parentId = null) {
+      if (!working) return;
+      const name = window.prompt(parentId ? "サブフォルダー名" : "フォルダー名", "新しいフォルダー"); if (name === null) return;
+      let id;
+      replaceData(() => { id = createSceneFolder(working, name, parentId); });
+      selectedFolderId = id; folderFocused = true; if (parentId) collapsedFolderIds.delete(parentId); collapsedFolderIds.delete(id); render();
+    }
+    function renameFolder(folderId) {
+      const folder = editorFolder(working, folderId); if (!folder) return;
+      const name = window.prompt("フォルダー名", folder.name); if (name === null) return;
+      replaceData(() => renameSceneFolder(working, folderId, name)); selectedFolderId = folderId; folderFocused = true; render();
+    }
+    function removeFolder(folderId) {
+      const folder = editorFolder(working, folderId); if (!folder) return;
+      const allFolders = ensureEditorMetadata(working).sceneFolders, descendants = new Set([folderId]);
+      let found = true; while (found) { found = false; for (const item of allFolders) if (item.parentId && descendants.has(item.parentId) && !descendants.has(item.id)) { descendants.add(item.id); found = true; } }
+      const nestedCount = descendants.size - 1;
+      const sceneCount = working.scenes.filter(item => descendants.has(sceneFolderId(working, item.id))).length;
+      if (!window.confirm(`「${folder.name}」を削除しますか？中のシーン ${sceneCount} 件とサブフォルダー ${nestedCount} 件は親フォルダーへ移動します。シーン自体は削除されません。`)) return;
+      const parentId = folder.parentId ?? null;
+      replaceData(() => deleteSceneFolder(working, folderId)); for (const id of descendants) collapsedFolderIds.delete(id); selectedFolderId = parentId; folderFocused = parentId !== null; render();
+      setStatus(`フォルダーを削除しました。シーン ${sceneCount} 件とサブフォルダー ${nestedCount} 件は保持して移動しました。`);
     }
     function createScene() {
       if (!working) return;
       const name = window.prompt("シーン名を入力してください。", "新しいシーン"); if (name === null) return;
       const id = uniqueId("scene_new", new Set(working.scenes.map(item => item.id)));
-      replaceData(() => working.scenes.push({ id, name: name || id, background: scene()?.background ?? "", hint: "", hotspots: [], objects: [] })); selectedId = id; clearItemSelection(); render();
+      const folderId = selectedFolderId && editorFolder(working, selectedFolderId) ? selectedFolderId : sceneFolderId(working, selectedId);
+      replaceData(() => { working.scenes.push({ id, name: name || id, background: scene()?.background ?? "", hint: "", hotspots: [], objects: [] }); if (folderId) moveSceneToFolder(working, id, folderId); }); selectedId = id; selectedFolderId = folderId; folderFocused = false; if (folderId) collapsedFolderIds.delete(folderId); clearItemSelection(); render();
     }
     function duplicateScene() {
       const current = scene(); if (!current) return;
@@ -349,14 +525,15 @@ const geneOrderStoryEditor = (() => {
       if ((copy.objects ?? []).some(item => item.event)) warnings.push("オブジェクトのクリックイベント");
       if ((copy.hotspots ?? []).some(item => item.event)) warnings.push("領域のイベント");
       if (copy.back || (copy.hotspots ?? []).some(item => item.to)) warnings.push("戻り先・移動先シーン");
-      replaceData(() => working.scenes.splice(working.scenes.indexOf(current) + 1, 0, copy)); selectedId = id; clearItemSelection(); render();
+      const folderId = sceneFolderId(working, current.id);
+      replaceData(() => { working.scenes.splice(working.scenes.indexOf(current) + 1, 0, copy); if (folderId) moveSceneToFolder(working, id, folderId); }); selectedId = id; selectedFolderId = folderId; folderFocused = false; if (folderId) collapsedFolderIds.delete(folderId); clearItemSelection(); render();
       setStatus(warnings.length ? `シーンを複製しました。${warnings.join("、")}は元シーンと共有されています。参照を確認してください。` : "シーンを複製しました。参照設定は複製元の値を保っています。");
     }
     function deleteScene() {
       const current = scene(); if (!current) return;
       const refs = sceneReferences(working, current.id); if (refs.length) return setStatus(`削除できません。参照元：${refs.join("、")}`, true);
       if (!window.confirm(`シーン「${current.name || current.id}」を削除しますか？関連イベントは削除しません。`)) return;
-      replaceData(() => working.scenes.splice(working.scenes.indexOf(current), 1)); selectedId = working.scenes[0]?.id ?? ""; clearItemSelection(); render();
+      replaceData(() => { working.scenes.splice(working.scenes.indexOf(current), 1); delete ensureEditorMetadata(working).sceneFolderById[current.id]; }); selectedId = working.scenes[0]?.id ?? ""; selectedFolderId = sceneFolderId(working, selectedId); folderFocused = false; clearItemSelection(); render();
     }
     function renderSceneControls(panel, current) {
       panel.append(inputField("シーン名", current.name, value => replaceData(() => { current.name = value; })));
@@ -694,7 +871,7 @@ const geneOrderStoryEditor = (() => {
       renderList(); renderCanvas(); renderDetails();
       sceneList.scrollTop = sceneScroll; const list = $(".goe-story-item-list"); if (list) list.scrollTop = itemScroll;
     }
-    function installData(data, label) { hotspotCreationArmed = false; working = clone(data); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedDialogueId = working.dialogues?.[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; previewSceneId = selectedId; selectedEventId = working.events?.[0]?.id ?? ""; clearItemSelection(); copiedItems = []; editorTab = "scenes"; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件・会話 ${working.dialogues?.length ?? 0} 件。元ファイルは変更されません。`); }
+    function installData(data, label) { hotspotCreationArmed = false; working = clone(data); ensureEditorMetadata(working); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedFolderId = sceneFolderId(working, selectedId); folderFocused = false; collapsedFolderIds = new Set(); selectedDialogueId = working.dialogues?.[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; previewSceneId = selectedId; selectedEventId = working.events?.[0]?.id ?? ""; clearItemSelection(); copiedItems = []; editorTab = "scenes"; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件・会話 ${working.dialogues?.length ?? 0} 件。元ファイルは変更されません。`); }
     function mayReplace() { return !dirty || window.confirm("未保存の変更を破棄して別のストーリーデータを読み込みますか？"); }
     async function loadUrl(url, label) { if (!mayReplace()) return; try { const response = await fetch(url, { cache: "no-store" }); if (!response.ok) throw new Error(`HTTP ${response.status}`); installData(parse(await response.text()), label); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } }
     async function loadFile(file) { if (!file) return; try { const data = parse(await file.text()); if (mayReplace()) installData(data, `ファイル：${file.name}`); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } finally { fileInput.value = ""; } }
@@ -798,7 +975,7 @@ const geneOrderStoryEditor = (() => {
       else if (!command && (key === "delete" || key === "backspace") && selectedItems.length) { event.preventDefault(); removeSelected(); }
     });
   }
-  return { parse, serialize, summarizeScene, clone, uniqueId, reorderScenes, reorderLayers, translateGroup, clonePlacedItems, sceneReferences, objectReferences, dialogueReferences, attachDialogue, setDialoguePortrait, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
+  return { parse, serialize, summarizeScene, clone, uniqueId, reorderScenes, reorderLayers, translateGroup, clonePlacedItems, ensureEditorMetadata, editorFolder, sceneFolderId, createSceneFolder, renameSceneFolder, moveSceneToFolder, moveSceneBefore, moveSceneFolder, moveSceneFolderToRoot, reorderSceneFolder, deleteSceneFolder, sceneReferences, objectReferences, dialogueReferences, attachDialogue, setDialoguePortrait, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = geneOrderStoryEditor;
 if (typeof document !== "undefined") geneOrderStoryEditor.init();

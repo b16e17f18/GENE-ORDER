@@ -18,6 +18,8 @@
 .goe-story-scenes button.is-active,.goe-story-item-list button.is-active{border-color:#79cce7;background:#243c52}
 .goe-story-quick-toolbar button.is-active{border-color:#a785ff;background:#32264a;box-shadow:0 0 0 1px #a785ff}
 .goe-story-scene-card{cursor:grab}.goe-story-scene-card.is-dragging{opacity:.45;cursor:grabbing}.goe-story-scene-card.is-drop-target{outline:2px dashed #d4bdff;outline-offset:1px}
+.goe-story-folder-row{display:grid;gap:3px;min-width:0}.goe-story-folder-card{width:100%;min-height:36px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:grab}.goe-story-folder-card.is-dragging{opacity:.45}.goe-story-folder-card.is-drop-target{outline:2px dashed #d4bdff;outline-offset:1px}.goe-story-folder-children{display:grid;gap:4px;margin-inline-start:8px;padding-inline-start:5px;border-inline-start:1px solid #4a3a70}
+.goe-story-root-scenes{display:grid;gap:4px;margin-top:8px;padding-top:6px;border-top:1px solid #40516b}.goe-story-root-label{padding:5px 7px;color:#bbc8d8;font-size:12px}.goe-story-root-label.is-drop-target{outline:2px dashed #d4bdff;outline-offset:1px}
 .goe-story-layer-actions{display:flex;flex-wrap:wrap;gap:5px}.goe-story-layer-actions button{flex:1 1 auto}
 .goe-story-search,.goe-story-pane input,.goe-story-pane select,.goe-story-pane textarea{max-width:100%;box-sizing:border-box}
 .goe-story-preview{min-height:230px;display:grid;place-items:center;overflow:auto;border-radius:8px;background:#0b111a;border:1px solid #43546a;padding:8px}

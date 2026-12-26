@@ -226,3 +226,91 @@ test("layer actions support front, back, forward, and backward while preserving 
   assert.deepEqual(editor.reorderLayers(items, ["c"], "backward").map(item => item.id), ["a", "c", "b", "d"]);
   assert.equal(editor.reorderLayers(items, ["a"], "front").at(-1).future, "a");
 });
+
+test("scene folders migrate old data, preserve stable scene links, and round-trip through shared JSON", () => {
+  const data = { start: "office", future: { retained: true }, scenes: [
+    { id: "office", name: "Office", background: "./asset/office.png", hotspots: [{ id: "door", label: "Door", x: .1, y: .1, width: .2, height: .2, to: "forest" }], objects: [] }, { id: "forest", name: "Forest", background: "./asset/forest.png", hotspots: [], objects: [] }
+  ], events: [{ id: "leave", scene: "office", actions: [{ type: "changeScene", to: "forest" }] }] };
+  const metadata = editor.ensureEditorMetadata(data);
+  const institute = editor.createSceneFolder(data, "Institute");
+  const dWing = editor.createSceneFolder(data, "D Wing", institute);
+  editor.moveSceneToFolder(data, "office", dWing);
+  editor.moveSceneToFolder(data, "forest", institute);
+  editor.renameSceneFolder(data, dWing, "D棟");
+  assert.equal(editor.sceneFolderId(data, "office"), dWing);
+  assert.equal(editor.sceneFolderId(data, "forest"), institute);
+  assert.equal(data.start, "office");
+  assert.equal(data.scenes[0].hotspots[0].to, "forest");
+  assert.equal(data.events[0].actions[0].to, "forest");
+  const restored = editor.parse(editor.serialize(data));
+  assert.deepEqual(restored._goe, metadata);
+  assert.equal(editor.editorFolder(restored, dWing).name, "D棟");
+  assert.deepEqual(editor.validate(restored).errors, []);
+});
+
+test("scene folder reorder and move preserve folder IDs and reject parent cycles", () => {
+  const data = { start: "a", scenes: [{ id: "a", name: "A", background: "./asset/a.png", hotspots: [], objects: [] }], events: [] };
+  const root = editor.createSceneFolder(data, "Root");
+  const first = editor.createSceneFolder(data, "First", root);
+  const second = editor.createSceneFolder(data, "Second", root);
+  const nested = editor.createSceneFolder(data, "Nested", first);
+  assert.equal(editor.reorderSceneFolder(data, second, first), true);
+  assert.deepEqual(data._goe.sceneFolders.filter(folder => folder.parentId === root).sort((a, b) => a.order - b.order).map(folder => folder.id), [second, first]);
+  assert.throws(() => editor.moveSceneFolder(data, root, nested), /子フォルダー/);
+  assert.equal(editor.moveSceneFolder(data, nested, second), true);
+  assert.equal(editor.editorFolder(data, nested).parentId, second);
+  assert.equal(editor.moveSceneFolderToRoot(data, nested), true);
+  assert.equal(editor.editorFolder(data, nested).parentId, null);
+  assert.deepEqual(editor.validate(data).errors, []);
+});
+
+test("scene drag ordering can move a scene between folders without changing start or links", () => {
+  const data = { start: "office", scenes: [
+    { id: "office", name: "Office", background: "./asset/office.png", hotspots: [{ id: "door", label: "Door", x: .1, y: .1, width: .2, height: .2, to: "forest" }], objects: [] },
+    { id: "forest", name: "Forest", background: "./asset/forest.png", hotspots: [], objects: [] }
+  ], events: [{ id: "leave", scene: "office", actions: [{ type: "changeScene", to: "forest" }] }] };
+  const office = editor.createSceneFolder(data, "Office"), forest = editor.createSceneFolder(data, "Forest");
+  editor.moveSceneToFolder(data, "office", office); editor.moveSceneToFolder(data, "forest", forest);
+  editor.moveSceneBefore(data, "forest", "office");
+  assert.deepEqual(data.scenes.map(scene => scene.id), ["forest", "office"]);
+  assert.equal(editor.sceneFolderId(data, "forest"), office);
+  assert.equal(data.start, "office");
+  assert.equal(data.scenes[1].hotspots[0].to, "forest");
+  assert.equal(data.events[0].actions[0].to, "forest");
+  assert.deepEqual(editor.validate(data).errors, []);
+});
+
+test("deleting a folder keeps its scenes and subfolders by promoting them to the parent", () => {
+  const data = { start: "a", scenes: [{ id: "a", name: "A", background: "./asset/a.png", hotspots: [], objects: [] }], events: [] };
+  const parent = editor.createSceneFolder(data, "Parent");
+  const child = editor.createSceneFolder(data, "Child", parent);
+  const grandchild = editor.createSceneFolder(data, "Grandchild", child);
+  editor.moveSceneToFolder(data, "a", child);
+  const result = editor.deleteSceneFolder(data, child);
+  assert.deepEqual(result, { folderId: child, movedScenes: 1, parentId: parent });
+  assert.equal(data.scenes.length, 1);
+  assert.equal(editor.sceneFolderId(data, "a"), parent);
+  assert.equal(editor.editorFolder(data, grandchild).parentId, parent);
+  assert.equal(editor.editorFolder(data, child), null);
+  assert.deepEqual(editor.validate(data).errors, []);
+});
+
+test("deleting a root folder unfiles scenes and promotes child folders without deleting content", () => {
+  const data = { start: "a", scenes: [{ id: "a", name: "A", background: "./asset/a.png", hotspots: [], objects: [] }], events: [] };
+  const root = editor.createSceneFolder(data, "Root"), child = editor.createSceneFolder(data, "Child", root);
+  editor.moveSceneToFolder(data, "a", root);
+  editor.deleteSceneFolder(data, root);
+  assert.equal(data.scenes.length, 1);
+  assert.equal(editor.sceneFolderId(data, "a"), null);
+  assert.equal(editor.editorFolder(data, child).parentId, null);
+  assert.deepEqual(editor.validate(data).errors, []);
+});
+
+test("folder metadata validator detects missing scene and parent references", () => {
+  const data = { start: "a", scenes: [{ id: "a", name: "A", background: "./asset/a.png", hotspots: [], objects: [] }],
+    _goe: { schemaVersion: 1, sceneFolders: [{ id: "folder_a", name: "A", parentId: "missing", order: 0 }], sceneFolderById: { missing_scene: "folder_a", a: "missing_folder" } } };
+  const errors = editor.validate(data).errors.join(" ");
+  assert.match(errors, /親フォルダーがありません/);
+  assert.match(errors, /存在しないシーン/);
+  assert.match(errors, /格納先フォルダーがありません/);
+});
