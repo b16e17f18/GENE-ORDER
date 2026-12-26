@@ -191,3 +191,38 @@ test("dialogue validation detects duplicate IDs, missing references, and bad por
   assert.ok(result.errors.some(message => message.includes("立ち絵パスが不正")));
   assert.ok(result.errors.some(message => message.includes("存在しない会話")));
 });
+
+test("scene reorder changes display order only and preserves stable scene IDs and references", () => {
+  const scenes = [{ id: "office", name: "Office" }, { id: "forest", name: "Forest" }, { id: "deep", name: "Deep" }];
+  const reordered = editor.reorderScenes(scenes, "deep", "office");
+  assert.deepEqual(reordered.map(scene => scene.id), ["deep", "office", "forest"]);
+  assert.deepEqual(scenes.map(scene => scene.id), ["office", "forest", "deep"]);
+  const data = { start: "office", scenes: reordered, events: [{ id: "go", actions: [{ type: "changeScene", to: "forest" }] }] };
+  assert.equal(data.start, "office");
+  assert.equal(data.events[0].actions[0].to, "forest");
+});
+
+test("group movement preserves spacing, clamps as a group, and duplicate IDs are renewed while fields survive", () => {
+  const moved = editor.translateGroup([{ id: "a", x: .2, y: .3 }, { id: "b", x: .8, y: .7 }], .4, -.5);
+  assert.ok(Math.abs(moved[0].x - .4) < 1e-9);
+  assert.equal(moved[0].y, 0);
+  assert.equal(moved[1].x, 1);
+  assert.ok(Math.abs(moved[1].y - .4) < 1e-9);
+  const copies = editor.clonePlacedItems([
+    { kind: "object", item: { id: "gene_1", type: "gene", characterId: "char_1", x: .2, y: .4, future: { keep: true }, event: "inspect" } },
+    { kind: "hotspot", item: { id: "door", x: .5, y: .5, to: "forest" } }
+  ], ["gene_char_1", "hotspot"]);
+  assert.deepEqual(copies.map(({ copy }) => copy.id), ["gene_char_1_2", "hotspot_2"]);
+  assert.deepEqual(copies[0].copy.future, { keep: true });
+  assert.equal(copies[0].copy.event, "inspect");
+  assert.equal(copies[1].copy.to, "forest");
+});
+
+test("layer actions support front, back, forward, and backward while preserving item data", () => {
+  const items = [{ id: "a", layer: 1, future: "a" }, { id: "b", layer: 2 }, { id: "c", layer: 3 }, { id: "d", layer: 4 }];
+  assert.deepEqual(editor.reorderLayers(items, ["b"], "front").map(item => item.id), ["a", "c", "d", "b"]);
+  assert.deepEqual(editor.reorderLayers(items, ["c"], "back").map(item => item.id), ["c", "a", "b", "d"]);
+  assert.deepEqual(editor.reorderLayers(items, ["b"], "forward").map(item => item.id), ["a", "c", "b", "d"]);
+  assert.deepEqual(editor.reorderLayers(items, ["c"], "backward").map(item => item.id), ["a", "c", "b", "d"]);
+  assert.equal(editor.reorderLayers(items, ["a"], "front").at(-1).future, "a");
+});

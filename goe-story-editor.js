@@ -57,6 +57,45 @@ const geneOrderStoryEditor = (() => {
     let n = 2; while (ids.has(`${stem}_${n}`)) n++;
     return `${stem}_${n}`;
   }
+  function reorderLayers(items, selectedIds, direction) {
+    if (!Array.isArray(items) || !Array.isArray(selectedIds) || !["front", "back", "forward", "backward"].includes(direction)) throw new Error("レイヤー操作の指定が不正です。");
+    const selected = new Set(selectedIds);
+    const ordered = items.map((item, index) => ({ item, index, selected: selected.has(item.id) }))
+      .sort((a, b) => (Number(a.item.layer ?? 0) - Number(b.item.layer ?? 0)) || a.index - b.index);
+    if (direction === "front") {
+      const moving = ordered.filter(entry => entry.selected), staying = ordered.filter(entry => !entry.selected);
+      ordered.splice(0, ordered.length, ...staying, ...moving);
+    } else if (direction === "back") {
+      const moving = ordered.filter(entry => entry.selected), staying = ordered.filter(entry => !entry.selected);
+      ordered.splice(0, ordered.length, ...moving, ...staying);
+    } else if (direction === "forward") {
+      for (let index = ordered.length - 2; index >= 0; index--) if (ordered[index].selected && !ordered[index + 1].selected) [ordered[index], ordered[index + 1]] = [ordered[index + 1], ordered[index]];
+    } else {
+      for (let index = 1; index < ordered.length; index++) if (ordered[index].selected && !ordered[index - 1].selected) [ordered[index], ordered[index - 1]] = [ordered[index - 1], ordered[index]];
+    }
+    return ordered.map(({ item }, index) => ({ ...item, layer: index + 1 }));
+  }
+  function reorderScenes(scenes, sourceId, targetId) {
+    if (!Array.isArray(scenes)) throw new Error("シーン一覧が不正です。");
+    const from = scenes.findIndex(entry => entry.id === sourceId), to = scenes.findIndex(entry => entry.id === targetId);
+    if (from < 0 || to < 0 || from === to) return [...scenes];
+    const ordered = [...scenes], [moved] = ordered.splice(from, 1); ordered.splice(to, 0, moved); return ordered;
+  }
+  function translateGroup(items, dx, dy) {
+    if (!Array.isArray(items) || !items.length) return [];
+    const minX = Math.min(...items.map(item => item.x)), maxX = Math.max(...items.map(item => item.x));
+    const minY = Math.min(...items.map(item => item.y)), maxY = Math.max(...items.map(item => item.y));
+    const moveX = Math.max(-minX, Math.min(1 - maxX, dx)), moveY = Math.max(-minY, Math.min(1 - maxY, dy));
+    return items.map(item => ({ ...item, x: item.x + moveX, y: item.y + moveY }));
+  }
+  function clonePlacedItems(entries, existingIds, offset = 0.04) {
+    const used = new Set(existingIds), copies = [];
+    for (const { kind, item } of entries) {
+      const copy = clone(item), prefix = kind === "hotspot" ? "hotspot" : item.type === "gene" ? `gene_${item.characterId}` : "object";
+      copy.id = uniqueId(prefix, used); used.add(copy.id); copy.x = Math.max(0, Math.min(1, Number(copy.x ?? 0) + offset)); copy.y = Math.max(0, Math.min(1, Number(copy.y ?? 0) + offset)); copies.push({ kind, copy });
+    }
+    return copies;
+  }
   function sceneReferences(data, id) {
     const refs = [];
     if (data.start === id) refs.push("開始シーン");
@@ -162,9 +201,9 @@ const geneOrderStoryEditor = (() => {
     const csvParts = ["csv-actions", "dropzone", "loaded", "msg", "tabs", "main"].map(id => document.getElementById(id)).filter(Boolean);
     const status = root.querySelector("[data-story-status]"), sourceLabel = root.querySelector("[data-story-source]");
     const editorHelp = root.querySelector(".goe-story-help");
-    if (editorHelp) editorHelp.textContent = "編集モードではGENE・オブジェクトをドラッグできます。移動・調査領域を作成するには右側の作成ボタンを押してから、背景上をドラッグします。プレビューではテキスト付きボタンの見た目を確認できます。";
+    if (editorHelp) editorHelp.textContent = "配置はキャンバスでドラッグ、右下の丸で拡大縮小。Shift／Ctrl＋クリックで複数選択してまとめて移動できます。Ctrl+C／Vでコピー＆貼り付け、Ctrl+Dで複製、Deleteで削除、Ctrl+Z／Yで元に戻す・やり直し。シーン一覧もドラッグで並べ替えできます。";
     const sceneList = root.querySelector("[data-story-scenes]"), details = root.querySelector("[data-story-details]"), search = root.querySelector("[data-story-search]"), fileInput = root.querySelector("[data-story-file]");
-    let working = null, source = "", selectedId = "", selectedItem = null, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null, hotspotCreationArmed = false;
+    let working = null, source = "", selectedId = "", selectedItem = null, selectedItems = [], copiedItems = [], suppressNextClick = false, multiSelectMode = false, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null, hotspotCreationArmed = false, hotspotDisplayPending = "transparent";
     const $ = selector => root.querySelector(selector);
     const canvasHost = $ ("[data-story-preview]");
     const sceneLayout = $(".goe-story-layout");
@@ -180,6 +219,7 @@ const geneOrderStoryEditor = (() => {
     editorTabs.append(sceneTabButton, dialogueTabButton);
     $("[data-story-mode]").before(editorTabs);
     const assetTarget = $("[data-story-asset-target]");
+    if (assetTarget && ![...assetTarget.options].some(option => option.value === "newObject")) assetTarget.add(new Option("新しい画像を追加", "newObject"));
     if (assetTarget && ![...assetTarget.options].some(option => option.value === "portrait")) assetTarget.add(new Option("選択中の会話立ち絵", "portrait"));
     const dialogueAssetTarget = $("[data-story-dialogue-asset-target]");
     dialogueAssetTarget?.addEventListener("change", () => { if (assetTarget) assetTarget.value = dialogueAssetTarget.value; });
@@ -201,6 +241,14 @@ const geneOrderStoryEditor = (() => {
     };
     const selectedObject = () => scene()?.objects?.find(item => item.id === selectedItem?.id) ?? null;
     const selectedHotspot = () => scene()?.hotspots?.find(item => item.id === selectedItem?.id) ?? null;
+    const isSelected = (kind, id) => selectedItems.some(entry => entry.kind === kind && entry.id === id);
+    const clearItemSelection = () => { selectedItem = null; selectedItems = []; };
+    const selectItem = target => { selectedItem = target; selectedItems = target ? [{ ...target }] : []; };
+    function toggleItemSelection(target) {
+      const index = selectedItems.findIndex(entry => entry.kind === target.kind && entry.id === target.id);
+      if (index >= 0) selectedItems.splice(index, 1); else selectedItems.push({ ...target });
+      selectedItem = selectedItems.at(-1) ?? null;
+    }
     const nextItemId = prefix => uniqueId(prefix, new Set([...(scene()?.objects ?? []), ...(scene()?.hotspots ?? [])].map(item => item.id)));
     const el = (tag, text, className) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node; };
     const button = (text, fn, className = "") => { const node = el("button", text, className); node.type = "button"; node.addEventListener("click", fn); return node; };
@@ -214,57 +262,109 @@ const geneOrderStoryEditor = (() => {
       for (const [key, text] of options) { const option = el("option", text); option.value = key; select.append(option); }
       select.value = value ?? ""; select.addEventListener("change", () => update(select.value)); label.append(select); return label;
     };
+    const assetPane = $ ("[data-story-assets]");
+    const assetTargetLabel = assetPane?.previousElementSibling;
+    const assetHeading = assetTargetLabel?.previousElementSibling;
+    const assetDetails = document.createElement("details"); assetDetails.className = "goe-story-asset-details";
+    const assetSummary = el("summary", "素材ライブラリ（クリックして開く）");
+    if (assetPane && assetHeading?.tagName === "H2") { assetHeading.replaceWith(assetDetails); assetDetails.append(assetSummary, assetTargetLabel, assetPane); }
+    const sceneActions = el("div", undefined, "goe-story-actions goe-story-scene-actions");
+    sceneList.before(sceneActions);
+    function openAssets(target, kind = "all") {
+      if (editorTab !== "scenes") setEditorTab("scenes");
+      renderAssetPanel();
+      if (assetTarget) assetTarget.value = target;
+      if (target === "newObject") clearItemSelection();
+      assetDetails.open = true;
+      const usage = assetPane?.querySelector("[data-story-asset-kind]");
+      if (usage) { usage.value = kind; usage.dispatchEvent(new Event("change")); }
+      assetDetails.scrollIntoView({ block: "nearest" });
+      if (!assets.length && window.showDirectoryPicker) { void chooseFolder(kind); return; }
+      if (!assets.length) setStatus("素材ライブラリを一度選択すると、以後はこの一覧から選べます。");
+    }
+    const actionBar = el("div", undefined, "goe-story-quick-toolbar");
+    actionBar.setAttribute("aria-label", "シーン編集ツール");
+    const addSceneButton = button("＋ シーン", createScene);
+    const backgroundButton = button("背景", () => openAssets("background", "background"));
+    const personButton = button("人物画像", () => openAssets("newObject", "person"));
+    const geneButton = button("GENE", addGene);
+    const imageButton = button("画像", () => openAssets("newObject", "all"));
+    const buttonAreaButton = button("ボタン", () => createHotspot("button"));
+    const clickAreaButton = button("クリック領域", () => createHotspot("transparent"));
+    const multiSelectButton = button("複数選択", () => { multiSelectMode = !multiSelectMode; updateActionBar(); setStatus(multiSelectMode ? "複数選択中です。対象をタップして選択し、完了後にもう一度押して配置をまとめて動かします。" : "複数選択を終了しました。選択中の配置をまとめて動かせます。"); });
+    const undoButton = button("元に戻す", undo), redoButton = button("やり直す", redoAction);
+    actionBar.append(addSceneButton, backgroundButton, personButton, geneButton, imageButton, buttonAreaButton, clickAreaButton, multiSelectButton, undoButton, redoButton);
+    editorTabs.before(actionBar);
+    function updateActionBar() {
+      buttonAreaButton.textContent = hotspotCreationArmed && hotspotDisplayPending === "button" ? "キャンバスをドラッグしてボタン" : "ボタン";
+      clickAreaButton.textContent = hotspotCreationArmed && hotspotDisplayPending === "transparent" ? "キャンバスをドラッグして領域" : "クリック領域";
+      multiSelectButton.classList.toggle("is-active", multiSelectMode); multiSelectButton.setAttribute("aria-pressed", String(multiSelectMode));
+      for (const control of [backgroundButton, personButton, geneButton, imageButton, buttonAreaButton, clickAreaButton, multiSelectButton, undoButton, redoButton]) control.disabled = !working || (control === undoButton && !undoStack.length) || (control === redoButton && !redoStack.length) || ([buttonAreaButton, clickAreaButton, multiSelectButton].includes(control) && mode !== "edit");
+      addSceneButton.disabled = !working;
+    }
+    updateActionBar();
     function renderList() {
       sceneList.replaceChildren(); if (!working) return;
       const query = search.value.trim().toLocaleLowerCase();
       for (const entry of working.scenes.filter(item => `${item.id} ${item.name ?? ""}`.toLocaleLowerCase().includes(query))) {
-        const b = button(`${entry.name || "名称未設定"}　${entry.id}`, () => { selectedId = entry.id; selectedItem = null; hotspotCreationArmed = false; render(); });
+        const b = button("", () => { selectedId = entry.id; clearItemSelection(); hotspotCreationArmed = false; render(); }, "goe-story-scene-card");
+        b.draggable = true; b.dataset.sceneId = entry.id;
+        b.addEventListener("dragstart", event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", entry.id); b.classList.add("is-dragging"); });
+        b.addEventListener("dragend", () => b.classList.remove("is-dragging"));
+        b.addEventListener("dragover", event => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; b.classList.add("is-drop-target"); });
+        b.addEventListener("dragleave", () => b.classList.remove("is-drop-target"));
+        b.addEventListener("drop", event => { event.preventDefault(); b.classList.remove("is-drop-target"); reorderScene(event.dataTransfer.getData("text/plain"), entry.id); });
+        const thumb = el("span", undefined, "goe-story-scene-thumb");
+        if (entry.background) { const image = document.createElement("img"); image.src = entry.background; image.alt = ""; image.loading = "lazy"; image.addEventListener("error", () => image.remove()); thumb.append(image); }
+        else thumb.append(el("span", "背景未設定", "goe-story-scene-thumb-empty"));
+        const labels = el("span", undefined, "goe-story-scene-labels"); labels.append(el("strong", entry.name || "名称未設定"), el("small", entry.id)); b.append(thumb, labels);
         b.classList.toggle("is-active", entry.id === selectedId); sceneList.append(b);
       }
       if (!sceneList.children.length) sceneList.append(el("p", "一致するシーンがありません。"));
     }
+    function reorderScene(sourceId, targetId) {
+      if (!working || !sourceId || sourceId === targetId) return;
+      if (!working.scenes.some(entry => entry.id === sourceId) || !working.scenes.some(entry => entry.id === targetId)) return;
+      replaceData(() => { working.scenes = reorderScenes(working.scenes, sourceId, targetId); });
+      setStatus("シーンの表示順を変更しました。開始シーンと参照先は変更していません。");
+    }
     function getCharacterRows() { try { return typeof db !== "undefined" && Array.isArray(db.character?.rows) ? db.character.rows : []; } catch { return []; } }
     function characterImage(id, gif = false) { return `./asset/${gif ? "characterGIF" : "character"}/${id}.${gif ? "gif" : "webp"}`; }
     function setupSceneActions(toolbar) {
-      toolbar.append(button("新規シーン", createScene), button("複製", duplicateScene), button("削除", deleteScene), button("開始シーンにする", () => replaceData(() => { working.start = selectedId; })));
-      const undoButton = button("元に戻す", undo, ""); undoButton.disabled = !undoStack.length;
-      const redoButton = button("やり直す", redoAction, ""); redoButton.disabled = !redoStack.length;
-      toolbar.append(undoButton, redoButton);
+      toolbar.append(button("複製", duplicateScene), button("削除", deleteScene), button("開始シーンにする", () => replaceData(() => { working.start = selectedId; })));
     }
     function createScene() {
       if (!working) return;
-      const proposed = uniqueId("new_scene", new Set(working.scenes.map(item => item.id)));
-      const id = window.prompt("新しいシーンIDを入力してください。", proposed); if (id === null) return;
-      if (!isId(id) || working.scenes.some(item => item.id === id)) return setStatus("IDは英数字・_・-で始まり、他と重複しない値にしてください。", true);
       const name = window.prompt("シーン名を入力してください。", "新しいシーン"); if (name === null) return;
-      replaceData(() => working.scenes.push({ id, name: name || id, background: scene()?.background ?? "", hint: "", hotspots: [], objects: [] })); selectedId = id; selectedItem = null; render();
+      const id = uniqueId("scene_new", new Set(working.scenes.map(item => item.id)));
+      replaceData(() => working.scenes.push({ id, name: name || id, background: scene()?.background ?? "", hint: "", hotspots: [], objects: [] })); selectedId = id; clearItemSelection(); render();
     }
     function duplicateScene() {
       const current = scene(); if (!current) return;
-      const proposed = uniqueId(`${current.id}_copy`, new Set(working.scenes.map(item => item.id)));
-      const id = window.prompt("複製先のシーンIDを入力してください。", proposed); if (id === null) return;
-      if (!isId(id) || working.scenes.some(item => item.id === id)) return setStatus("IDは英数字・_・-で始まり、他と重複しない値にしてください。", true);
       const name = window.prompt("複製シーン名を入力してください。", `${current.name || current.id}（複製）`); if (name === null) return;
+      const id = uniqueId(`${current.id}_copy`, new Set(working.scenes.map(item => item.id)));
       const copy = clone(current); copy.id = id; copy.name = name || id;
       const warnings = [];
       if (copy.onEnter) warnings.push(`進入イベント ${copy.onEnter}`);
       if ((copy.objects ?? []).some(item => item.event)) warnings.push("オブジェクトのクリックイベント");
       if ((copy.hotspots ?? []).some(item => item.event)) warnings.push("領域のイベント");
       if (copy.back || (copy.hotspots ?? []).some(item => item.to)) warnings.push("戻り先・移動先シーン");
-      replaceData(() => working.scenes.splice(working.scenes.indexOf(current) + 1, 0, copy)); selectedId = id; selectedItem = null; render();
+      replaceData(() => working.scenes.splice(working.scenes.indexOf(current) + 1, 0, copy)); selectedId = id; clearItemSelection(); render();
       setStatus(warnings.length ? `シーンを複製しました。${warnings.join("、")}は元シーンと共有されています。参照を確認してください。` : "シーンを複製しました。参照設定は複製元の値を保っています。");
     }
     function deleteScene() {
       const current = scene(); if (!current) return;
       const refs = sceneReferences(working, current.id); if (refs.length) return setStatus(`削除できません。参照元：${refs.join("、")}`, true);
       if (!window.confirm(`シーン「${current.name || current.id}」を削除しますか？関連イベントは削除しません。`)) return;
-      replaceData(() => working.scenes.splice(working.scenes.indexOf(current), 1)); selectedId = working.scenes[0]?.id ?? ""; selectedItem = null; render();
+      replaceData(() => working.scenes.splice(working.scenes.indexOf(current), 1)); selectedId = working.scenes[0]?.id ?? ""; clearItemSelection(); render();
     }
     function renderSceneControls(panel, current) {
-      const toolbar = el("div", undefined, "goe-story-actions"); setupSceneActions(toolbar); panel.append(toolbar);
-      panel.append(inputField("シーンID（変更不可）", current.id, () => {}, "text", { readonly: "readonly" }), inputField("シーン名", current.name, value => replaceData(() => { current.name = value; })),
-        inputField("背景画像パス（直接編集も可）", current.background, value => replaceData(() => { current.background = value; }), "text", { placeholder: "素材一覧から選ぶと自動入力されます" }), inputField("ヒント", current.hint ?? "", value => replaceData(() => { current.hint = value; }), "text"));
-      const bgActions = el("div", undefined, "goe-story-actions"); bgActions.append(button("背景フォルダーを選ぶ", chooseFolder), button("読み込んだ背景一覧へ", () => chooseAsset("background")), button("プレビュー更新", () => renderCanvas())); panel.append(bgActions);
+      panel.append(inputField("シーン名", current.name, value => replaceData(() => { current.name = value; })));
+      const advanced = el("details", undefined, "goe-story-advanced"); advanced.append(el("summary", "詳細設定"));
+      advanced.append(inputField("シーンID（自動生成・変更不可）", current.id, () => {}, "text", { readonly: "readonly" }),
+        inputField("背景画像パス", current.background, value => replaceData(() => { current.background = value; }), "text", { placeholder: "素材ライブラリから選べます" }),
+        inputField("ヒント", current.hint ?? "", value => replaceData(() => { current.hint = value; }), "text"));
+      panel.append(advanced);
       const hint = el("p", `オブジェクト ${current.objects?.length ?? 0} 件 / 領域 ${current.hotspots?.length ?? 0} 件 / 関連イベント ${relatedEventIds(working, current).size} 件`); panel.append(hint);
     }
     function renderCanvas() {
@@ -282,10 +382,10 @@ const geneOrderStoryEditor = (() => {
         const img = document.createElement("img"); img.alt = ""; img.draggable = false; img.src = assetUrls.get(assetPath) ?? assetPath; img.style.transform = item.flipX ? "scaleX(-1)" : ""; img.addEventListener("error", () => { if (item.type === "gene" && !item.image && item.characterId && img.src.endsWith(".webp")) { img.src = `./asset/character/${item.characterId}.png`; return; } if (assetPath) visual.classList.add("image-missing"); }); visual.append(img);
         const label = el("span", item.label || getCharacterRows().find(row => row.character_id === item.characterId)?.name || item.id, "goe-story-placement-label"); visual.append(label);
         if (mode === "edit") {
-          visual.classList.toggle("is-selected", selectedItem?.kind === "object" && selectedItem.id === item.id);
+          visual.classList.toggle("is-selected", isSelected("object", item.id));
           const handle = el("i", undefined, "goe-story-resize"); visual.append(handle);
           visual.addEventListener("pointerdown", event => startDrag(event, "object", item, stage, handle));
-          visual.addEventListener("click", event => { if (!drag?.moved) { event.stopPropagation(); selectedItem = { kind: "object", id: item.id }; render(); } });
+          visual.addEventListener("click", event => { event.stopPropagation(); if (suppressNextClick) { suppressNextClick = false; render(); return; } selectItem({ kind: "object", id: item.id }); render(); });
         }
         stage.append(visual);
       }
@@ -293,9 +393,9 @@ const geneOrderStoryEditor = (() => {
         const area = el("div", spot.display === "button" ? spot.text || "テキスト未設定" : spot.label || spot.id, "goe-story-hotspot-edit"); area.dataset.itemId = spot.id;
         area.classList.toggle("is-button", spot.display === "button");
         Object.assign(area.style, { left: `${spot.x * 100}%`, top: `${spot.y * 100}%`, width: `${spot.width * 100}%`, height: `${spot.height * 100}%` });
-        area.classList.toggle("is-selected", selectedItem?.kind === "hotspot" && selectedItem.id === spot.id);
+        area.classList.toggle("is-selected", isSelected("hotspot", spot.id));
         const handle = el("i", undefined, "goe-story-resize"); area.append(handle); area.addEventListener("pointerdown", event => startDrag(event, "hotspot", spot, stage, handle));
-        area.addEventListener("click", event => { if (!drag?.moved) { event.stopPropagation(); selectedItem = { kind: "hotspot", id: spot.id }; render(); } }); stage.append(area);
+        area.addEventListener("click", event => { event.stopPropagation(); if (suppressNextClick) { suppressNextClick = false; render(); return; } selectItem({ kind: "hotspot", id: spot.id }); render(); }); stage.append(area);
       }
       else for (const spot of current.hotspots ?? []) if (spot.display === "button") {
         const previewButton = el("div", spot.text || "テキスト未設定", "goe-story-hotspot-preview");
@@ -310,8 +410,14 @@ const geneOrderStoryEditor = (() => {
     }
     function startDrag(event, kind, item, stage, handle) {
       if (mode !== "edit" || event.button !== 0) return; event.preventDefault(); event.stopPropagation();
-      selectedItem = { kind, id: item.id };
-      const rect = stage.getBoundingClientRect(); drag = { kind, item, resizing: event.target === handle, startX: event.clientX, startY: event.clientY, rect, before: clone(item), beforeData: serialize(working), moved: false };
+      const target = { kind, id: item.id }, resize = event.target === handle;
+      if (multiSelectMode && !resize) { toggleItemSelection(target); suppressNextClick = true; setTimeout(() => { suppressNextClick = false; }, 750); return; }
+      if (resize || !isSelected(kind, item.id)) selectItem(target);
+      else selectedItem = target;
+      if (event.ctrlKey || event.metaKey || event.shiftKey) { toggleItemSelection(target); suppressNextClick = true; setTimeout(() => { suppressNextClick = false; }, 750); return; }
+      const rect = stage.getBoundingClientRect();
+      const group = kind === "object" && !resize ? selectedItems.filter(entry => entry.kind === "object").map(entry => scene()?.objects?.find(candidate => candidate.id === entry.id)).filter(Boolean) : [item];
+      drag = { kind, item, group, resizing: resize, startX: event.clientX, startY: event.clientY, rect, before: clone(item), beforeGroup: group.map(clone), beforeData: serialize(working), moved: false };
       stage.setPointerCapture(event.pointerId);
     }
     function updateDrag(event, stage) {
@@ -323,10 +429,19 @@ const geneOrderStoryEditor = (() => {
         Object.assign(preview.style, { left: `${(x - rect.left) / rect.width * 100}%`, top: `${(y - rect.top) / rect.height * 100}%`, width: `${Math.abs(dx) * 100}%`, height: `${Math.abs(dy) * 100}%` }); return;
       }
       const item = drag.item;
-      if (drag.resizing) { item.width = clamp(drag.before.width + dx * (drag.kind === "object" && drag.before.anchor !== "top-left" ? 2 : 1), 0.01, 1); if (drag.kind === "hotspot") item.height = clamp(drag.before.height + dy, 0.01, 1); }
-      else { item.x = clamp(drag.before.x + dx, 0, 1); item.y = clamp(drag.before.y + dy, 0, 1); }
-      const node = stage.querySelector(`[data-item-id="${CSS.escape(item.id)}"]`);
-      if (node) Object.assign(node.style, { left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, ...(drag.kind === "hotspot" ? { height: `${item.height * 100}%` } : {}) });
+      if (drag.resizing) {
+        item.width = clamp(drag.before.width + dx * (drag.kind === "object" && drag.before.anchor !== "top-left" ? 2 : 1), 0.01, 1);
+        if (drag.kind === "hotspot") item.height = clamp(drag.before.height + dy, 0.01, 1);
+      } else {
+        const movedGroup = translateGroup(drag.beforeGroup, dx, dy);
+        for (const before of drag.beforeGroup) {
+          const currentItem = drag.group.find(entry => entry.id === before.id), movedItem = movedGroup.find(entry => entry.id === before.id); currentItem.x = movedItem.x; currentItem.y = movedItem.y;
+        }
+      }
+      for (const movedItem of drag.group) {
+        const node = stage.querySelector(`[data-item-id="${CSS.escape(movedItem.id)}"]`);
+        if (node) Object.assign(node.style, { left: `${movedItem.x * 100}%`, top: `${movedItem.y * 100}%`, width: `${movedItem.width * 100}%`, ...(drag.kind === "hotspot" ? { height: `${movedItem.height * 100}%` } : {}) });
+      }
       updateSelectedInputs(item);
     }
     function finishDrag(event, stage) {
@@ -336,45 +451,62 @@ const geneOrderStoryEditor = (() => {
         drag.preview?.remove(); const { startX, startY, rect } = drag, x = Math.min(startX, event.clientX), y = Math.min(startY, event.clientY), width = Math.abs(event.clientX - startX) / rect.width, height = Math.abs(event.clientY - startY) / rect.height;
         drag = null; hotspotCreationArmed = false; if (width < 0.015 || height < 0.015) { render(); return; }
         const point = relativePoint(x, y, rect);
-        const id = nextItemId("hotspot"), target = working.scenes.find(entry => entry.id !== selectedId)?.id ?? selectedId;
-        replaceData(() => { const current = scene(); current.hotspots ??= []; current.hotspots.push({ id, label: "新しい領域", display: "transparent", x: clamp(point.x, 0, 1), y: clamp(point.y, 0, 1), width: clamp(width, 0.01, 1), height: clamp(height, 0.01, 1), to: target }); }); selectedItem = { kind: "hotspot", id }; render(); setStatus("領域を作成しました。右側で表示形式とクリック時の処理を設定してください。"); return;
+        const id = nextItemId("hotspot"), target = working.scenes.find(entry => entry.id !== selectedId)?.id ?? selectedId, display = hotspotDisplayPending;
+        replaceData(() => { const current = scene(); current.hotspots ??= []; current.hotspots.push({ id, label: display === "button" ? "ボタン" : "新しい領域", ...(display === "button" ? { display: "button", text: "ボタン" } : { display: "transparent" }), x: clamp(point.x, 0, 1), y: clamp(point.y, 0, 1), width: clamp(width, 0.01, 1), height: clamp(height, 0.01, 1), to: target }); }); selectItem({ kind: "hotspot", id }); render(); setStatus("領域を作成しました。右側で移動先などを設定してください。"); return;
       }
       const changed = drag.moved, beforeData = drag.beforeData; drag = null;
-      if (changed) { undoStack.push(beforeData); if (undoStack.length > 40) undoStack.shift(); redoStack = []; markDirty(); }
+      if (changed) { undoStack.push(beforeData); if (undoStack.length > 40) undoStack.shift(); redoStack = []; markDirty(); suppressNextClick = true; setTimeout(() => { suppressNextClick = false; }, 750); }
       render();
     }
     function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
     function updateSelectedInputs(item) { const panel = $("[data-story-details]"); for (const input of panel.querySelectorAll("[data-prop]")) if (input.dataset.prop in item && document.activeElement !== input) input.value = ["x", "y", "width", "height"].includes(input.dataset.prop) ? Number(item[input.dataset.prop] * 100).toFixed(1) : item[input.dataset.prop]; }
     function removeSelected() {
-      if (!selectedItem) return; const item = selectedObject() ?? selectedHotspot(); if (!item) return;
-      const refs = selectedItem.kind === "object" ? objectReferences(working, selectedId, item.id) : [];
-      if (refs.length) return setStatus(`削除できません。参照元：${refs.join("、")}`, true);
-      if (!window.confirm(`「${item.label || item.id}」を削除しますか？`)) return;
-      replaceData(() => { const current = scene(); const key = selectedItem.kind === "object" ? "objects" : "hotspots"; current[key] = (current[key] ?? []).filter(entry => entry.id !== item.id); }); selectedItem = null; render();
+      if (!selectedItems.length) return;
+      const refs = selectedItems.flatMap(entry => entry.kind === "object" ? objectReferences(working, selectedId, entry.id) : []);
+      if (refs.length) return setStatus(`参照中の配置は削除できません。参照元：${refs.join("、")}`, true);
+      if (!window.confirm(`${selectedItems.length}件の選択を削除しますか？`)) return;
+      const removals = selectedItems.map(entry => ({ ...entry }));
+      replaceData(() => { const current = scene(); for (const entry of removals) { const key = entry.kind === "object" ? "objects" : "hotspots"; current[key] = (current[key] ?? []).filter(item => item.id !== entry.id); } }); clearItemSelection(); render();
+    }
+    function applyLayerAction(direction) {
+      const ids = selectedItems.filter(entry => entry.kind === "object").map(entry => entry.id); if (!ids.length) return;
+      replaceData(() => { const current = scene(); current.objects = reorderLayers(current.objects ?? [], ids, direction); });
+    }
+    function layerActions(panel) {
+      const controls = el("div", undefined, "goe-story-actions goe-story-layer-actions");
+      controls.append(button("最背面", () => applyLayerAction("back")), button("背面へ", () => applyLayerAction("backward")), button("前面へ", () => applyLayerAction("forward")), button("最前面", () => applyLayerAction("front")));
+      panel.append(controls);
     }
     function renderItemControls(panel) {
       const current = scene(), obj = selectedObject(), spot = selectedHotspot(); if (!current) return;
       const list = el("div", undefined, "goe-story-item-list");
       for (const item of [...(current.objects ?? []).map(value => ({ ...value, kind: "object" })), ...(current.hotspots ?? []).map(value => ({ ...value, kind: "hotspot" }))]) {
-        const b = button(`${item.kind === "object" ? "◆" : "▱"} ${item.label || item.id}　${item.id}`, () => { selectedItem = { kind: item.kind, id: item.id }; render(); });
+        const b = button(`${item.kind === "object" ? "◆" : "▱"} ${item.label || item.id}　${item.id}`, event => { const target = { kind: item.kind, id: item.id }; if (event.ctrlKey || event.metaKey || event.shiftKey) toggleItemSelection(target); else if (!isSelected(target.kind, target.id) || selectedItems.length > 1) selectItem(target); render(); });
         b.textContent = `${item.kind === "object" ? item.type === "gene" ? "GENE" : "画像" : "領域"} ${item.label || item.id}｜${item.image || item.characterId || (item.to ? `移動先 ${item.to}` : item.map === "floor" ? "所属棟MAP" : item.event ? `イベント ${item.event}` : "調査範囲")}｜${item.kind === "object" ? `${item.visible === false ? "非表示" : "表示"}・L${item.layer ?? 1}` : item.display === "button" ? "テキストボタン" : "透明領域"}｜${item.id}`;
-        b.classList.toggle("is-active", selectedItem?.id === item.id); list.append(b);
+        b.classList.toggle("is-active", isSelected(item.kind, item.id)); list.append(b);
       }
       panel.append(el("h3", "配置一覧"), list);
-      const actions = el("div", undefined, "goe-story-actions"); actions.append(button("GENEを配置", addGene), button("汎用画像を配置", addObject), button(hotspotCreationArmed ? "領域作成をキャンセル" : "移動・調査領域を作成", createHotspot), button("選択を複製", duplicateItem), button("選択を削除", removeSelected)); panel.append(actions);
-      if (!obj && !spot) { panel.append(el("p", "一覧または背景上で配置を選択してください。")); return; }
+      if (!selectedItems.length || !obj && !spot) { panel.append(el("p", "配置を選択すると、関連する設定がここに表示されます。")); return; }
+      const actions = el("div", undefined, "goe-story-actions"); actions.append(button("選択を複製", () => duplicateItem(true)), button("選択を削除", removeSelected)); panel.append(actions);
+      if (selectedItems.length > 1) {
+        panel.append(el("h3", `${selectedItems.length}件を選択中`));
+        if (selectedItems.every(entry => entry.kind === "object")) layerActions(panel);
+        panel.append(el("p", "複数選択中は共通操作のみ表示されます。Shift／Ctrl＋クリックで選択を追加・解除できます。")); return;
+      }
       const item = obj ?? spot; panel.append(el("h3", `${obj ? "配置オブジェクト" : "領域"}：${item.id}`));
-      const edit = (key, labelText, type = "number", min = 0, max = 1, step = "0.01") => {
-        const field = inputField(labelText, item[key], value => { if (!Number.isFinite(value) || value < min || value > max) return; replaceData(() => { item[key] = value; }); }, type, type === "number" ? { min, max, step, "data-prop": key } : { "data-prop": key });
-        if (type === "text") field.querySelector("input").dataset.prop = key; panel.append(field);
+      const edit = (key, labelText, type = "number", min = 0, max = 1, step = "0.01", container = panel) => {
+        const field = inputField(labelText, item[key], value => { if (type === "number" && (!Number.isFinite(value) || value < min || value > max)) return; replaceData(() => { item[key] = value; }); }, type, type === "number" ? { min, max, step, "data-prop": key } : { "data-prop": key });
+        if (type === "text") field.querySelector("input").dataset.prop = key; container.append(field);
       };
-      const ratioEdit = (key, labelText, minimum = 0) => {
-        const field = inputField(labelText, Number(item[key] ?? 0) * 100, value => { if (!Number.isFinite(value) || value < minimum || value > 100) return; replaceData(() => { item[key] = value / 100; }); }, "number", { min: minimum, max: 100, step: 1, "data-prop": key, inputmode: "decimal" }); panel.append(field);
+      const ratioEdit = (key, labelText, minimum = 0, container = panel) => {
+        const field = inputField(labelText, Number(item[key] ?? 0) * 100, value => { if (!Number.isFinite(value) || value < minimum || value > 100) return; replaceData(() => { item[key] = value / 100; }); }, "number", { min: minimum, max: 100, step: 1, "data-prop": key, inputmode: "decimal" }); container.append(field);
       };
-      edit("label", "表示名", "text"); ratioEdit("x", "X位置（背景の左から％）"); ratioEdit("y", "Y位置（背景の上から％）"); ratioEdit("width", "表示幅（背景幅の％）", 1);
+      const placementAdvanced = el("details", undefined, "goe-story-advanced"); placementAdvanced.append(el("summary", "位置・サイズなどの詳細設定")); panel.append(placementAdvanced);
+      if (obj) layerActions(placementAdvanced);
+      edit("label", "表示名", "text", 0, 1, "0.01", placementAdvanced); ratioEdit("x", "X位置（背景の左から％）", 0, placementAdvanced); ratioEdit("y", "Y位置（背景の上から％）", 0, placementAdvanced); ratioEdit("width", "表示幅（背景幅の％）", 1, placementAdvanced);
       if (spot) {
         const settingsStart = panel.childElementCount;
-        ratioEdit("height", "領域の高さ（背景高さの％）", 1);
+        ratioEdit("height", "領域の高さ（背景高さの％）", 1, placementAdvanced);
         panel.append(selectField("表示形式", item.display ?? "transparent", [["transparent", "透明なクリック領域"], ["button", "テキスト付きボタン"]], value => replaceData(() => { item.display = value; if (value === "button" && !item.text) item.text = item.label; })));
         if (item.display === "button") edit("text", "ボタンに表示するテキスト", "text");
         const actionType = item.map === "floor" ? "floorMap" : item.event ? "event" : "scene";
@@ -392,11 +524,11 @@ const geneOrderStoryEditor = (() => {
         while (panel.children.length > settingsStart) settings.append(panel.children[settingsStart]);
         panel.append(settings);
       } else {
-        panel.append(selectField("アンカー", item.anchor ?? "bottom-center", anchors.map(value => [value, value]), value => replaceData(() => { item.anchor = value; })),
+        placementAdvanced.append(selectField("アンカー", item.anchor ?? "bottom-center", anchors.map(value => [value, value]), value => replaceData(() => { item.anchor = value; })),
           inputField("レイヤー", item.layer ?? 1, value => replaceData(() => { if (Number.isSafeInteger(value) && value >= 0) item.layer = value; }), "number", { min: 0, step: 1, "data-prop": "layer" }),
           inputField("透明度", item.opacity ?? 1, value => replaceData(() => { if (value >= 0 && value <= 1) item.opacity = value; }), "number", { min: 0, max: 1, step: 0.05, "data-prop": "opacity" }));
-        for (const [label, key] of [["左右反転", "flipX"], ["初期表示", "visible"], ["クリック可能", "clickable"]]) { const wrapper = el("label", undefined, "goe-story-check"); const input = document.createElement("input"); input.type = "checkbox"; input.checked = item[key] ?? (key === "visible"); input.addEventListener("change", () => replaceData(() => { item[key] = input.checked; })); wrapper.append(input, document.createTextNode(label)); panel.append(wrapper); }
-        panel.append(inputField("キャラクターID（GENE）", item.characterId ?? "", value => replaceData(() => { if (value) { item.type = "gene"; item.characterId = value; } else delete item.characterId; }), "text"),
+        for (const [label, key] of [["左右反転", "flipX"], ["初期表示", "visible"], ["クリック可能", "clickable"]]) { const wrapper = el("label", undefined, "goe-story-check"); const input = document.createElement("input"); input.type = "checkbox"; input.checked = item[key] ?? (key === "visible"); input.addEventListener("change", () => replaceData(() => { item[key] = input.checked; })); wrapper.append(input, document.createTextNode(label)); placementAdvanced.append(wrapper); }
+        placementAdvanced.append(inputField("キャラクターID（GENE）", item.characterId ?? "", value => replaceData(() => { if (value) { item.type = "gene"; item.characterId = value; } else delete item.characterId; }), "text"),
           inputField("画像パス（空欄で既存GENE画像へ復帰）", item.image ?? "", value => replaceData(() => { if (value) item.image = value; else delete item.image; }), "text"),
           selectField("静止画・GIF", item.imageMode ?? "static", [["static", "PNG / 静止画"], ["gif", "GIF"], ["", "画像指定を解除" ]], value => replaceData(() => { if (value) item.imageMode = value; else delete item.imageMode; })));
         panel.append(selectField("クリックイベント", item.event ?? "", [["", "なし"], ...(working.events ?? []).map(event => [event.id, event.id])], value => replaceData(() => { if (value) item.event = value; else delete item.event; })));
@@ -405,6 +537,7 @@ const geneOrderStoryEditor = (() => {
     }
     function addGene() {
       const rows = getCharacterRows(); if (!rows.length) return setStatus("GENE一覧を読み込めません。GOEでcharacter.csvを読み込んでください。", true);
+      assetDetails.open = true;
       const host = $("[data-story-assets]"); host.replaceChildren(el("h3", "配置するGENEを選択"));
       const filter = document.createElement("input"); filter.placeholder = "名前・ID検索"; filter.setAttribute("aria-label", "GENE検索"); host.append(filter);
       const list = el("div", undefined, "goe-story-gene-picker"); host.append(list, button("選択を閉じる", renderAssetPanel));
@@ -425,20 +558,34 @@ const geneOrderStoryEditor = (() => {
       filter.addEventListener("input", render); render(); host.scrollIntoView({ block: "nearest" });
     }
     function addObject() {
-      const path = window.prompt("プロジェクト相対画像パスを入力してください。", "./asset/story/object/"); if (path === null) return;
-      const id = nextItemId("object"); replaceData(() => { const current = scene(); current.objects ??= []; current.objects.push({ id, type: "object", label: id, image: path, imageMode: "static", x: 0.5, y: 0.75, width: 0.12, anchor: "bottom-center", layer: 2, visible: true, flipX: false, opacity: 1, clickable: true }); }); selectedItem = { kind: "object", id }; render();
+      openAssets("newObject", "all");
     }
-    function createHotspot() {
+    function createHotspot(display = "transparent") {
       if (mode !== "edit") { mode = "edit"; $("[data-story-mode]").textContent = "プレビュー"; }
+      hotspotDisplayPending = display;
       hotspotCreationArmed = !hotspotCreationArmed;
       render();
       setStatus(hotspotCreationArmed ? "背景プレビュー上をドラッグして領域を作成してください。もう一度ボタンを押すとキャンセルします。" : "領域の作成をキャンセルしました。");
     }
-    function duplicateItem() {
-      const item = selectedObject() ?? selectedHotspot(); if (!item) return;
-      if ((item.event || item.to) && !window.confirm(`複製すると参照も引き継がれます。${item.event ? `イベント ${item.event} ` : ""}${item.to ? `移動先 ${item.to} ` : ""}を複製先でも共有します。続けますか？`)) return;
-      const copy = clone(item), id = nextItemId(item.type === "gene" ? `gene_${item.characterId}` : selectedItem.kind === "hotspot" ? "hotspot" : "object"); copy.id = id; copy.x = clamp(copy.x + 0.04, 0, 1); copy.y = clamp(copy.y + 0.04, 0, 1);
-      replaceData(() => { const current = scene(), key = selectedItem.kind === "object" ? "objects" : "hotspots"; current[key] ??= []; current[key].push(copy); }); selectedItem.id = id; render();
+    function duplicateItem(ask = false) {
+      const sources = selectedItems.map(entry => ({ ...entry, item: entry.kind === "object" ? scene()?.objects?.find(item => item.id === entry.id) : scene()?.hotspots?.find(item => item.id === entry.id) })).filter(entry => entry.item);
+      if (!sources.length) return;
+      if (ask && sources.some(({ item }) => item.event || item.to) && !window.confirm("複製先もイベント・移動先の設定を引き継ぎます。続けますか？")) return;
+      const usedIds = [...(scene()?.objects ?? []), ...(scene()?.hotspots ?? [])].map(item => item.id);
+      const copies = clonePlacedItems(sources, usedIds);
+      replaceData(() => { const current = scene(); for (const { kind, copy } of copies) { const key = kind === "object" ? "objects" : "hotspots"; current[key] ??= []; current[key].push(copy); } });
+      selectedItems = copies.map(({ kind, copy }) => ({ kind, id: copy.id })); selectedItem = selectedItems.at(-1) ?? null; render();
+    }
+    function copySelection() {
+      copiedItems = selectedItems.map(entry => ({ kind: entry.kind, item: clone(entry.kind === "object" ? scene()?.objects?.find(item => item.id === entry.id) : scene()?.hotspots?.find(item => item.id === entry.id)) })).filter(entry => entry.item);
+      if (copiedItems.length) setStatus(`${copiedItems.length}件をコピーしました。Ctrl+Vでこのシーンに貼り付けます。`);
+    }
+    function pasteSelection() {
+      if (!copiedItems.length || !scene()) return;
+      const usedIds = [...(scene().objects ?? []), ...(scene().hotspots ?? [])].map(item => item.id);
+      const copies = clonePlacedItems(copiedItems, usedIds);
+      replaceData(() => { const current = scene(); for (const { kind, copy } of copies) { const key = kind === "object" ? "objects" : "hotspots"; current[key] ??= []; current[key].push(copy); } });
+      selectedItems = copies.map(({ kind, copy }) => ({ kind, id: copy.id })); selectedItem = selectedItems.at(-1) ?? null; render();
     }
     const currentDialogue = () => (working?.dialogues ?? []).find(dialogue => dialogue.id === selectedDialogueId) ?? null;
     function setEditorTab(tab) {
@@ -540,12 +687,14 @@ const geneOrderStoryEditor = (() => {
     function render() {
       sceneLayout.hidden = editorTab !== "scenes";
       dialogueLayout.hidden = editorTab !== "dialogues";
+      updateActionBar();
       if (editorTab === "dialogues") { renderDialogues(); return; }
       const sceneScroll = sceneList.scrollTop, itemScroll = $(".goe-story-item-list")?.scrollTop ?? 0;
+      sceneActions.replaceChildren(); if (working) setupSceneActions(sceneActions);
       renderList(); renderCanvas(); renderDetails();
       sceneList.scrollTop = sceneScroll; const list = $(".goe-story-item-list"); if (list) list.scrollTop = itemScroll;
     }
-    function installData(data, label) { hotspotCreationArmed = false; working = clone(data); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedDialogueId = working.dialogues?.[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; previewSceneId = selectedId; selectedEventId = working.events?.[0]?.id ?? ""; selectedItem = null; editorTab = "scenes"; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件・会話 ${working.dialogues?.length ?? 0} 件。元ファイルは変更されません。`); }
+    function installData(data, label) { hotspotCreationArmed = false; working = clone(data); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedDialogueId = working.dialogues?.[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; previewSceneId = selectedId; selectedEventId = working.events?.[0]?.id ?? ""; clearItemSelection(); copiedItems = []; editorTab = "scenes"; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件・会話 ${working.dialogues?.length ?? 0} 件。元ファイルは変更されません。`); }
     function mayReplace() { return !dirty || window.confirm("未保存の変更を破棄して別のストーリーデータを読み込みますか？"); }
     async function loadUrl(url, label) { if (!mayReplace()) return; try { const response = await fetch(url, { cache: "no-store" }); if (!response.ok) throw new Error(`HTTP ${response.status}`); installData(parse(await response.text()), label); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } }
     async function loadFile(file) { if (!file) return; try { const data = parse(await file.text()); if (mayReplace()) installData(data, `ファイル：${file.name}`); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } finally { fileInput.value = ""; } }
@@ -556,12 +705,22 @@ const geneOrderStoryEditor = (() => {
       if (result.warnings.length && !window.confirm(`確認できない画像があります。警告付きでJSONを出力しますか？\n${result.warnings.join("\n")}`)) return;
       const blob = new Blob([serialize(working)], { type: "application/json;charset=utf-8" }), link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = source.includes("開発検証") || source.includes("s9d") ? "story-dev-edited.json" : "story-edited.json"; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1200); setStatus(`JSONを出力しました。${result.warnings.length ? `画像確認警告 ${result.warnings.length} 件。` : ""}作業コピーは維持しています。`);
     }
-    async function chooseFolder() {
+    async function chooseFolder(preferredKind = "all") {
       if (!window.showDirectoryPicker) return setStatus("このブラウザーではフォルダー参照が使えません。画像パスを直接入力してください。", true);
       try {
-        const handle = await window.showDirectoryPicker({ mode: "read" }); assetHandles = [handle]; assets = []; const name = handle.name.toLowerCase();
-        const base = name === "asset" ? "./asset" : ["character", "charactergif"].includes(name) ? `./asset/${handle.name}` : ["background", "gene", "object", "person", "event"].includes(name) ? `./asset/story/${handle.name}` : name === "story" ? "./asset/story" : null;
-        await enumerateDirectory(handle, "", base); renderAssetPanel(); renderAssetPanel($("[data-story-dialogue-assets]")); setStatus(`素材 ${assets.length} 件を一覧化しました。プロジェクト内パスを確認できるフォルダーは選択できます。読み取り専用で参照しています。`);
+        let handle = null;
+        try {
+          const remembered = await readRememberedAssetDirectory();
+          if (remembered) {
+            let permission = await remembered.queryPermission?.({ mode: "read" });
+            if (permission !== "granted") permission = await remembered.requestPermission?.({ mode: "read" });
+            if (permission === "granted") handle = remembered;
+          }
+        } catch { /* 利用不能なハンドルは通常のフォルダー選択へ */ }
+        handle ??= await window.showDirectoryPicker({ mode: "read" });
+        await useAssetDirectory(handle, preferredKind);
+        try { await rememberAssetDirectory(handle); setStatus(`素材 ${assets.length} 件を一覧化しました。次回以降の再選択を簡略化できます。読み取り専用で参照しています。`); }
+        catch { setStatus(`素材 ${assets.length} 件を一覧化しました。ブラウザーがフォルダー選択の保存を許可しないため、次回は再選択が必要です。`); }
       } catch (error) { if (error.name !== "AbortError") setStatus(`フォルダーを読み込めません。${error.message} 画像パスを直接入力できます。`, true); }
     }
     async function enumerateDirectory(handle, prefix, basePath) {
@@ -573,17 +732,48 @@ const geneOrderStoryEditor = (() => {
         }
       }
     }
+    function openAssetDirectoryDb() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error("IndexedDBを利用できません。"));
+        const request = window.indexedDB.open("gene-order-goe-assets", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("folders");
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+    }
+    async function readRememberedAssetDirectory() {
+      const dbHandle = await openAssetDirectoryDb();
+      return new Promise((resolve, reject) => { const request = dbHandle.transaction("folders", "readonly").objectStore("folders").get("story-assets"); request.onsuccess = () => { dbHandle.close(); resolve(request.result ?? null); }; request.onerror = () => { dbHandle.close(); reject(request.error); }; });
+    }
+    async function rememberAssetDirectory(handle) {
+      const dbHandle = await openAssetDirectoryDb();
+      return new Promise((resolve, reject) => { const transaction = dbHandle.transaction("folders", "readwrite"); transaction.objectStore("folders").put(handle, "story-assets"); transaction.oncomplete = () => { dbHandle.close(); resolve(); }; transaction.onerror = () => { dbHandle.close(); reject(transaction.error); }; });
+    }
+    function assetDirectoryBase(handle) {
+      const name = handle.name.toLowerCase();
+      return name === "asset" ? "./asset" : ["character", "charactergif"].includes(name) ? `./asset/${handle.name}` : ["background", "gene", "object", "person", "event"].includes(name) ? `./asset/story/${handle.name}` : name === "story" ? "./asset/story" : null;
+    }
+    async function useAssetDirectory(handle, preferredKind = "all") {
+      assetHandles = [handle]; assets = [];
+      await enumerateDirectory(handle, "", assetDirectoryBase(handle));
+      renderAssetPanel(); renderAssetPanel($("[data-story-dialogue-assets]"));
+      const usage = assetPane?.querySelector("[data-story-asset-kind]"); if (usage) { usage.value = preferredKind; usage.dispatchEvent(new Event("change")); }
+    }
+    async function restoreAssetDirectory() {
+      if (!window.showDirectoryPicker || !window.indexedDB) return;
+      try { const handle = await readRememberedAssetDirectory(); if (handle && await handle.queryPermission?.({ mode: "read" }) === "granted") await useAssetDirectory(handle); }
+      catch { /* 手動フォルダー選択を利用 */ }
+    }
     function renderAssetPanel(panel = $("[data-story-assets]")) {
       if (!panel) return; panel.replaceChildren();
-      panel.append(button("素材フォルダーを選択・再読込", chooseFolder));
+      panel.append(button("素材フォルダーを選択・再読込", () => chooseFolder()));
       const filter = document.createElement("input"); filter.placeholder = "ファイル名検索"; filter.setAttribute("aria-label", "素材検索"); panel.append(filter);
-      const usage = document.createElement("select"); usage.innerHTML = '<option value="all">すべて</option><option value="background">背景素材</option><option value="gene">探索GENE素材</option><option value="object">小物素材</option><option value="person">人物素材</option><option value="event">イベントCG</option><option value="character">戦闘用PNG</option><option value="characterGIF">戦闘用GIF</option><option value="png">PNG形式</option><option value="gif">GIF形式</option><option value="svg">SVG形式</option><option value="webp">WebP形式'; panel.append(usage);
+      const usage = document.createElement("select"); usage.dataset.storyAssetKind = ""; usage.setAttribute("aria-label", "素材の種類"); usage.innerHTML = '<option value="all">すべて</option><option value="background">背景素材</option><option value="gene">探索GENE素材</option><option value="object">小物素材</option><option value="person">人物素材</option><option value="event">イベントCG</option><option value="character">戦闘用PNG</option><option value="characterGIF">戦闘用GIF</option><option value="png">PNG形式</option><option value="gif">GIF形式</option><option value="svg">SVG形式</option><option value="webp">WebP形式'; panel.append(usage);
       const grid = el("div", undefined, "goe-story-assets-grid"); panel.append(grid);
       const render = () => { grid.replaceChildren(); const kind = usage.value; const matches = assets.filter(asset => {
           const name = asset.name.toLowerCase(), queryMatches = name.includes(filter.value.toLowerCase());
           return queryMatches && matchesAssetKind(asset, kind);
         }).slice(0, 120);
-        for (const asset of matches) { const item = button("", () => { if (!asset.path) return setStatus("このフォルダーの場所をプロジェクト相対パスへ対応付けられません。画像を正式な asset フォルダーへ配置するか、画像パスを直接入力してください。", true); const target = $("[data-story-asset-target]")?.value || "background"; if (target === "background") replaceData(() => { scene().background = asset.path; }); else if (target === "portrait") { const dialogue = currentDialogue(); if (!dialogue?.lines?.[selectedLineIndex]) return setStatus("先に会話とセリフを選択してください。"); replaceData(() => setDialoguePortrait(dialogue, selectedLineIndex, asset.path)); } else if (selectedObject()) replaceData(() => { selectedObject().image = asset.path; selectedObject().imageMode = asset.type === "gif" ? "gif" : "static"; }); else return setStatus("先に一覧または背景上でオブジェクトを選択してください。"); render(); }); const label = el("span", asset.name); if (asset.type === "gif") item.append(el("span", "GIF（選択後のプレビューで再生）", "goe-story-asset-gif")); else { const img = document.createElement("img"); img.loading = "lazy"; if (!assetUrls.has(asset)) { asset.handle.getFile().then(file => { const url = URL.createObjectURL(file); assetUrls.set(asset, url); if (img.isConnected) img.src = url; }).catch(() => {}); } img.src = assetUrls.get(asset) ?? ""; img.alt = ""; item.append(img); } item.append(label); grid.append(item); }
+        for (const asset of matches) { const item = button("", () => { if (!asset.path) return setStatus("このフォルダーの場所をプロジェクト相対パスへ対応付けられません。画像を正式な asset フォルダーへ配置するか、画像パスを直接入力してください。", true); const target = $("[data-story-asset-target]")?.value || "background"; if (target === "background") replaceData(() => { scene().background = asset.path; }); else if (target === "portrait") { const dialogue = currentDialogue(); if (!dialogue?.lines?.[selectedLineIndex]) return setStatus("先に会話とセリフを選択してください。"); replaceData(() => setDialoguePortrait(dialogue, selectedLineIndex, asset.path)); } else if (selectedObject()) replaceData(() => { selectedObject().image = asset.path; selectedObject().imageMode = asset.type === "gif" ? "gif" : "static"; }); else if (target === "newObject") { const id = nextItemId("image"), label = asset.name.replace(/\.[^.]+$/, ""); replaceData(() => { const current = scene(); current.objects ??= []; current.objects.push({ id, type: "object", label, image: asset.path, imageMode: asset.type === "gif" ? "gif" : "static", x: 0.5, y: 0.75, width: 0.14, anchor: "bottom-center", layer: 2, visible: true, flipX: false, opacity: 1, clickable: true }); }); selectedItem = { kind: "object", id }; } else return setStatus("先に一覧または背景上でオブジェクトを選択してください。"); render(); }); const label = el("span", asset.name); if (asset.type === "gif") item.append(el("span", "GIF（選択後のプレビューで再生）", "goe-story-asset-gif")); else { const img = document.createElement("img"); img.loading = "lazy"; if (!assetUrls.has(asset)) { asset.handle.getFile().then(file => { const url = URL.createObjectURL(file); assetUrls.set(asset, url); if (img.isConnected) img.src = url; }).catch(() => {}); } img.src = assetUrls.get(asset) ?? ""; img.alt = ""; item.append(img); } item.append(label); grid.append(item); }
         if (!matches.length) grid.append(el("p", assets.length ? "条件に合う素材がありません。" : "フォルダー未選択。画像パスは直接入力できます。"));
       }; filter.addEventListener("input", render); usage.addEventListener("change", render); render();
     }
@@ -593,11 +783,22 @@ const geneOrderStoryEditor = (() => {
     openButton.addEventListener("click", show); $("[data-story-close]").addEventListener("click", hide);
     $("[data-story-main-load]").addEventListener("click", () => loadUrl("./data/story/story.json", "本編 data/story/story.json")); $("[data-story-dev-load]").addEventListener("click", () => loadUrl("./data/story/dev/s9d-integration.json", "開発検証 data/story/dev/s9d-integration.json"));
     $("[data-story-file-open]").addEventListener("click", () => fileInput.click()); $("[data-story-export]").addEventListener("click", exportData); fileInput.addEventListener("change", () => loadFile(fileInput.files?.[0])); search.addEventListener("input", renderList);
-    $("[data-story-mode]").addEventListener("click", event => { mode = mode === "edit" ? "preview" : "edit"; hotspotCreationArmed = false; event.currentTarget.textContent = mode === "edit" ? "プレビュー" : "編集モード"; render(); });
-    $("[data-story-assets]") && renderAssetPanel(); renderAssetPanel($("[data-story-dialogue-assets]"));
-    window.addEventListener("keydown", event => { if (root.hidden || !working) return; if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redoAction() : undo(); } });
+    $("[data-story-mode]").addEventListener("click", event => { mode = mode === "edit" ? "preview" : "edit"; hotspotCreationArmed = false; if (mode !== "edit") multiSelectMode = false; event.currentTarget.textContent = mode === "edit" ? "プレビュー" : "編集モード"; render(); });
+    $("[data-story-assets]") && renderAssetPanel(); renderAssetPanel($("[data-story-dialogue-assets]")); void restoreAssetDirectory();
+    window.addEventListener("keydown", event => {
+      if (root.hidden || !working) return;
+      if (event.target?.closest?.("input, textarea, select, [contenteditable='true'], [role='textbox']")) return;
+      const command = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
+      if (command && key === "z") { event.preventDefault(); event.shiftKey ? redoAction() : undo(); return; }
+      if (command && key === "y") { event.preventDefault(); redoAction(); return; }
+      if (editorTab !== "scenes" || mode !== "edit") return;
+      if (command && key === "c" && selectedItems.length) { event.preventDefault(); copySelection(); }
+      else if (command && key === "v" && copiedItems.length) { event.preventDefault(); pasteSelection(); }
+      else if (command && key === "d" && selectedItems.length) { event.preventDefault(); duplicateItem(false); }
+      else if (!command && (key === "delete" || key === "backspace") && selectedItems.length) { event.preventDefault(); removeSelected(); }
+    });
   }
-  return { parse, serialize, summarizeScene, clone, uniqueId, sceneReferences, objectReferences, dialogueReferences, attachDialogue, setDialoguePortrait, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
+  return { parse, serialize, summarizeScene, clone, uniqueId, reorderScenes, reorderLayers, translateGroup, clonePlacedItems, sceneReferences, objectReferences, dialogueReferences, attachDialogue, setDialoguePortrait, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = geneOrderStoryEditor;
 if (typeof document !== "undefined") geneOrderStoryEditor.init();
