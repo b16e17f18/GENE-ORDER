@@ -254,8 +254,8 @@ const geneOrderStoryEditor = (() => {
     function renderSceneControls(panel, current) {
       const toolbar = el("div", undefined, "goe-story-actions"); setupSceneActions(toolbar); panel.append(toolbar);
       panel.append(inputField("シーンID（変更不可）", current.id, () => {}, "text", { readonly: "readonly" }), inputField("シーン名", current.name, value => replaceData(() => { current.name = value; })),
-        inputField("背景画像パス", current.background, value => replaceData(() => { current.background = value; }), "text"), inputField("ヒント", current.hint ?? "", value => replaceData(() => { current.hint = value; }), "text"));
-      const bgActions = el("div", undefined, "goe-story-actions"); bgActions.append(button("素材から背景を選ぶ", () => chooseAsset("background")), button("画像パスを適用", () => renderCanvas())); panel.append(bgActions);
+        inputField("背景画像パス（直接編集も可）", current.background, value => replaceData(() => { current.background = value; }), "text", { placeholder: "素材一覧から選ぶと自動入力されます" }), inputField("ヒント", current.hint ?? "", value => replaceData(() => { current.hint = value; }), "text"));
+      const bgActions = el("div", undefined, "goe-story-actions"); bgActions.append(button("背景フォルダーを選ぶ", chooseFolder), button("読み込んだ背景一覧へ", () => chooseAsset("background")), button("プレビュー更新", () => renderCanvas())); panel.append(bgActions);
       const hint = el("p", `オブジェクト ${current.objects?.length ?? 0} 件 / 領域 ${current.hotspots?.length ?? 0} 件 / 関連イベント ${relatedEventIds(working, current).size} 件`); panel.append(hint);
     }
     function renderCanvas() {
@@ -337,7 +337,7 @@ const geneOrderStoryEditor = (() => {
       render();
     }
     function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
-    function updateSelectedInputs(item) { const panel = $("[data-story-details]"); for (const input of panel.querySelectorAll("[data-prop]")) if (input.dataset.prop in item && document.activeElement !== input) input.value = item[input.dataset.prop]; }
+    function updateSelectedInputs(item) { const panel = $("[data-story-details]"); for (const input of panel.querySelectorAll("[data-prop]")) if (input.dataset.prop in item && document.activeElement !== input) input.value = ["x", "y", "width", "height"].includes(input.dataset.prop) ? Number(item[input.dataset.prop] * 100).toFixed(1) : item[input.dataset.prop]; }
     function removeSelected() {
       if (!selectedItem) return; const item = selectedObject() ?? selectedHotspot(); if (!item) return;
       const refs = selectedItem.kind === "object" ? objectReferences(working, selectedId, item.id) : [];
@@ -361,9 +361,12 @@ const geneOrderStoryEditor = (() => {
         const field = inputField(labelText, item[key], value => { if (!Number.isFinite(value) || value < min || value > max) return; replaceData(() => { item[key] = value; }); }, type, type === "number" ? { min, max, step, "data-prop": key } : { "data-prop": key });
         if (type === "text") field.querySelector("input").dataset.prop = key; panel.append(field);
       };
-      edit("label", "表示名", "text"); edit("x", "X（背景比）"); edit("y", "Y（背景比）"); edit("width", "幅（背景比）");
+      const ratioEdit = (key, labelText, minimum = 0) => {
+        const field = inputField(labelText, Number(item[key] ?? 0) * 100, value => { if (!Number.isFinite(value) || value < minimum || value > 100) return; replaceData(() => { item[key] = value / 100; }); }, "number", { min: minimum, max: 100, step: 1, "data-prop": key, inputmode: "decimal" }); panel.append(field);
+      };
+      edit("label", "表示名", "text"); ratioEdit("x", "X位置（背景の左から％）"); ratioEdit("y", "Y位置（背景の上から％）"); ratioEdit("width", "表示幅（背景幅の％）", 1);
       if (spot) {
-        edit("height", "高さ（背景比）");
+        ratioEdit("height", "領域の高さ（背景高さの％）", 1);
         panel.append(selectField("移動先", item.to ?? "", [["", "調査領域（移動なし）"], ...working.scenes.filter(entry => entry.id !== selectedId).map(entry => [entry.id, `${entry.name} (${entry.id})`])], value => replaceData(() => { if (value) item.to = value; else delete item.to; })));
         const eventIds = (working.events ?? []).map(event => [event.id, event.id]); panel.append(selectField("既存イベント", item.event ?? "", [["", "なし"], ...eventIds], value => replaceData(() => { if (value) { delete item.to; item.event = value; } else delete item.event; })));
       } else {
@@ -413,6 +416,7 @@ const geneOrderStoryEditor = (() => {
     const currentDialogue = () => (working?.dialogues ?? []).find(dialogue => dialogue.id === selectedDialogueId) ?? null;
     function setEditorTab(tab) {
       editorTab = tab;
+      if (assetTarget) assetTarget.value = tab === "dialogues" ? dialogueAssetTarget?.value ?? "portrait" : "background";
       sceneLayout.hidden = tab !== "scenes";
       dialogueLayout.hidden = tab !== "dialogues";
       sceneTabButton.classList.toggle("is-active", tab === "scenes");
