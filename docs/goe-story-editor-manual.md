@@ -28,6 +28,42 @@ JSONを使う前にGOE本体でCSVを読み込んでおく。GENE一覧には少
 
 パスを直接入力してもよい。背景パスは画像ファイルを指す必要があり、フォルダーだけの `./asset/story/background/` は画像として表示できない。
 
+## 研究所MAP・ストーリー進行のJSON指定
+
+研究所MAPの定義は `data/story/institute-map.json` にあります。棟と部屋の `visitable` は既定の訪問可否、`enabledIf` は進行条件です。条件は既存イベントと同じフラグ・実行済みイベント・シーンに加えて、日数を使えます。例：
+
+```json
+{ "enabledIf": { "all": [{ "flag": "lab_open" }, { "dayAtLeast": 2 }] } }
+```
+
+条件の種類は `{ "flag": "flag_id" }`、`{ "done": "event_id" }`、`{ "scene": "scene_id" }`、`{ "day": 2 }`、`{ "dayAtLeast": 2 }`、`{ "dayAtMost": 4 }` です。`all`、`any`、`not` で組み合わせます。棟の `enabledIf` はその棟全体、部屋の `enabledIf` はその部屋に適用されます。目標マーカーが表示されても、訪問条件を満たさない場所へは移動できません。
+
+イベント命令で日数と目標地点を更新できます。目標は到着しても自動解除されません。
+
+```json
+{ "type": "setDay", "day": 2 }
+{ "type": "advanceDay", "amount": 1 }
+{ "type": "setMapTarget", "buildingId": "D", "roomId": "special_office" }
+{ "type": "clearMapTarget" }
+```
+
+`setMapTarget` の `roomId` は省略または `null` にすると棟が目標になります。`initialDay` は省略時に1です。日数、目標地点、イベント完了、フラグ、人物配置・表示状態、報酬処理IDはストーリーセーブに含まれます。
+
+移動途中イベントは `institute-map.json` の `routes` に追加します。`from` と `to` は既存シーンID、`eventId` は既存イベントIDです。イベントの `scene` を廊下などの一時シーンにしておくと、MAP移動時にそのイベントだけを実行し、終了後に `to` へ移動します。通常のMAP移動はイベントの `onEnter` や自動イベントを実行しません。
+
+```json
+{
+  "from": "reagent_room",
+  "to": "special_office",
+  "eventId": "kathryn_corridor",
+  "when": { "flag": "kathryn_intercept_pending" }
+}
+```
+
+イベント条件・命令の全種類やMAPルートを編集する汎用UIはGOEにありません。既存シーン、人物配置、会話、イベントの基本編集はGOEを使い、上記の新しい条件・命令・ルートはストーリーJSON / MAP JSONで編集してください。`once: true` と一意な `grantId` は再実行・報酬重複を防ぎます。戦闘を必須勝利にする既存の `mustWin: true` は敗北後の再挑戦を表示し、敗北結果で勝利報酬を確定しません。通常の会話イベントは `once` を付けずに繰り返し可能にできます。
+
+既定の `data/story/story.json` はこの機能のために変更していません。新しい脚本やルートは開発用データとMAP定義で検証してください。
+
 ## GENE・画像配置
 
 右側詳細の「配置一覧」から追加する。

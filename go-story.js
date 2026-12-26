@@ -25,7 +25,7 @@ const geneOrderStory = (() => {
     }
   }
 
-  function validate(data, characterMap, skillMap, learnsetRows = [], equipmentMap = new Map()) {
+  function validate(data, characterMap, skillMap, learnsetRows = [], equipmentMap = new Map(), mapData = null) {
     if (!Array.isArray(data?.scenes)) throw new Error("場所一覧がありません。");
     const growth = geneOrderStoryGrowth.compile(data.growth);
     const scenes = new Map();
@@ -121,6 +121,41 @@ const geneOrderStory = (() => {
     }
     const compiled = geneOrderStoryEvents.compile({ events: [], dialogues: [], flags: [], ...data }, scenes,
       (object, changes) => validateObject({ ...defaults, ...object, ...changes }, characterMap), characterMap, skillMap, canLearnSkill, equipmentMap);
+    if (!Number.isSafeInteger(compiled.initialDay) || compiled.initialDay < 1 || compiled.initialDay > 1000000) throw new Error("開始日数が不正です。");
+    const validateMapCondition = expr => {
+      if (expr === undefined) return true;
+      if (!expr || typeof expr !== "object" || Array.isArray(expr) || Object.keys(expr).length !== 1) return false;
+      const [key, value] = Object.entries(expr)[0];
+      if (key === "all" || key === "any") return Array.isArray(value) && value.length > 0 && value.every(validateMapCondition);
+      if (key === "not") return validateMapCondition(value);
+      if (["day", "dayAtLeast", "dayAtMost"].includes(key)) return Number.isSafeInteger(value) && value >= 1;
+      if (key === "flag") return compiled.flags.has(value);
+      if (key === "done") return compiled.events.has(value);
+      if (key === "scene") return scenes.has(value);
+      return false;
+    };
+    if (!mapData || !Array.isArray(mapData.campus?.buildings) || !mapData.buildings || typeof mapData.buildings !== "object") throw new Error("研究所マップ定義が不正です。");
+    const buildingIds = new Set();
+    const roomIds = new Map();
+    const validPoints = points => Array.isArray(points) && points.length >= 3 && points.every(point => Array.isArray(point) && point.length === 2 && point.every(value => Number.isFinite(value) && value >= 0 && value <= 1));
+    for (const building of mapData.campus.buildings) {
+      if (!nonempty(building?.id) || buildingIds.has(building.id) || !validPoints(building.points) || !mapData.buildings[building.id]) throw new Error("研究所棟の定義が不正です。");
+      buildingIds.add(building.id);
+      const floor = mapData.buildings[building.id];
+      if (!Array.isArray(floor.rooms) || !validateMapCondition(building.enabledIf) || !validateMapCondition(floor.enabledIf)) throw new Error(building.id + "棟のフロア定義が不正です。");
+      const ids = new Set();
+      for (const room of floor.rooms) {
+        if (!nonempty(room.id) || ids.has(room.id) || !validPoints(room.points) || typeof room.visitable !== "boolean" || !validateMapCondition(room.enabledIf) || room.sceneId !== null && room.sceneId !== undefined && !scenes.has(room.sceneId)) throw new Error(building.id + "棟の部屋定義が不正です。");
+        ids.add(room.id);
+        if (room.sceneId) roomIds.set(room.sceneId, { buildingId: building.id, roomId: room.id });
+      }
+    }
+    for (const event of compiled.events.values()) for (const action of event.actions) if (action.type === "setMapTarget") {
+      const floor = mapData.buildings[action.buildingId];
+      if (!floor || action.roomId !== undefined && action.roomId !== null && !floor.rooms.some(room => room.id === action.roomId)) throw new Error(event.id + " のMAP目標が存在しません。");
+    }
+    if (mapData.routes !== undefined && (!Array.isArray(mapData.routes) || mapData.routes.some(route => !scenes.has(route?.from) || !scenes.has(route?.to) || route.from === route.to || !compiled.events.has(route.eventId) || !validateMapCondition(route.when)))) throw new Error("MAP途中イベントの定義が不正です。");
+    compiled.roomLocations = roomIds;
     compiled.growth = growth;
     return compiled;
   }
@@ -138,6 +173,8 @@ const geneOrderStory = (() => {
         <button type="button" class="go-theme-button" data-back><span>戻る</span></button>
         <h1 tabindex="-1" aria-live="polite"></h1>
         <button type="button" class="go-theme-button" data-owned>所有GENE</button>
+        <button type="button" class="go-theme-button" data-institute-map>研究所MAP</button>
+        <button type="button" class="go-theme-button" data-room-map hidden>所属棟MAP</button>
         <button type="button" class="go-theme-button" data-go-page="title"><span>タイトルへ</span></button>
       </header>
       <div class="go-story-viewport"><div class="go-story-stage"></div><img class="go-story-portrait" alt="" hidden></div>
@@ -170,6 +207,8 @@ const geneOrderStory = (() => {
     const portrait = view.querySelector(".go-story-portrait");
     const title = view.querySelector("h1");
     const back = view.querySelector("[data-back]");
+    const instituteMapButton = view.querySelector("[data-institute-map]");
+    const roomMapButton = view.querySelector("[data-room-map]");
     const debug = view.querySelector("input");
     const status = view.querySelector("p");
     const talk = view.querySelector(".go-story-talk");
@@ -189,6 +228,9 @@ const geneOrderStory = (() => {
     const environments = new Map();
     let current, engine, session, selectedIndividualId = null, notice = "";
     let suspended = false;
+    let instituteMap = null;
+    let sceneMap = null;
+    let mapMode = null;
     let teamSelection = null;
 
     function saveState(engineState) {
@@ -206,7 +248,7 @@ const geneOrderStory = (() => {
       return result.ok;
     }
 
-    function validateSaveState(state, story) {
+    function validateSaveState(state, story, mapData = instituteMap) {
       if (!state || typeof state !== "object" || Array.isArray(state) ||
           !state.engine || typeof state.engine !== "object" || !state.objects || typeof state.objects !== "object" ||
           Array.isArray(state.objects) || !state.environments || typeof state.environments !== "object" || Array.isArray(state.environments)) {
@@ -269,6 +311,8 @@ const geneOrderStory = (() => {
         growthCheck.summary(individual.individualId);
       }
       trainingCheck.validateOwners();
+      const target = state.engine.mapTarget;
+      if (target && (!mapData?.buildings?.[target.buildingId] || target.roomId !== null && !mapData.buildings[target.buildingId].rooms.some(room => room.id === target.roomId))) throw new Error("保存されたMAP目標が存在しません。");
       for (const [sceneId, objectStates] of Object.entries(state.objects)) {
         const scene = story.scenes.get(sceneId);
         if (!scene || !objectStates || typeof objectStates !== "object" || Array.isArray(objectStates)) {
@@ -334,8 +378,11 @@ const geneOrderStory = (() => {
         const tables = await getTrainingTables();
         trainingTables = tables;
         equipmentMap = await geneOrderStoryEquipment.load();
-        const story = validate(await response.json(), characterMap, skillMap, tables.learnsetRows, equipmentMap);
-        validateSaveState(prepareSavedState(state, story), story);
+        const mapResponse = await fetch(mapDataUrl);
+        if (!mapResponse.ok) throw new Error("研究所マップを読み込めません。");
+        const mapData = await mapResponse.json();
+        const story = validate(await response.json(), characterMap, skillMap, tables.learnsetRows, equipmentMap, mapData);
+        validateSaveState(prepareSavedState(state, story), story, mapData);
         return { ok: true };
       } catch (error) {
         return { ok: false, error: error.message || "セーブデータを読み込めません。" };
@@ -818,8 +865,119 @@ const geneOrderStory = (() => {
       }
     });
 
+    function mapPolygon(points) {
+      return points.map(([x, y]) => (x * 1000) + "," + (y * 1000)).join(" ");
+    }
+    function renderMapCampus() {
+      if (!instituteMap || !current || engine?.busy) return;
+      mapMode = "campus";
+      title.textContent = "研究所全体マップ";
+      const image = new Image(); image.alt = "研究所全体マップ"; image.draggable = false;
+      image.src = instituteMap.campus.images?.[instituteMap.campus.timeOfDay] ?? instituteMap.campus.image;
+      const overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      overlay.setAttribute("viewBox", "0 0 1000 1000"); overlay.setAttribute("preserveAspectRatio", "none");
+      overlay.classList.add("go-story-map-overlay"); overlay.setAttribute("aria-label", "棟を選択");
+      for (const building of instituteMap.campus.buildings) {
+        const polygon = document.createElementNS(overlay.namespaceURI, "polygon");
+        polygon.setAttribute("points", mapPolygon(building.points)); polygon.setAttribute("tabindex", "0");
+        polygon.setAttribute("role", "button"); polygon.setAttribute("aria-label", building.id + "棟 " + building.name);
+        polygon.classList.add("go-story-map-target");
+        const floor = instituteMap.buildings[building.id];
+        const allowed = floor?.visitable !== false && building.visitable !== false && engine.matches(floor?.enabledIf) && engine.matches(building.enabledIf);
+        polygon.classList.add(allowed ? "is-available" : "is-locked");
+        polygon.setAttribute("aria-disabled", String(!allowed)); polygon.setAttribute("tabindex", allowed ? "0" : "-1");
+        if (engine.mapTarget?.buildingId === building.id) polygon.classList.add("is-goal");
+        if (currentBuildingId() === building.id) polygon.classList.add("is-current");
+        polygon.addEventListener("click", () => { if (allowed && !engine.busy) renderMapBuilding(building.id); });
+        polygon.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); polygon.click(); } });
+        overlay.append(polygon);
+      }
+      const marker = Object.values(instituteMap.buildings).flatMap(building => building.rooms)
+        .find(room => room.sceneId === current.id && room.marker);
+      if (marker) {
+        const building = Object.entries(instituteMap.buildings).find(([, value]) => value.rooms.includes(marker))?.[0];
+        const location = instituteMap.campus.buildings.find(item => item.id === building);
+        if (location) addMapMarker(overlay, polygonCenter(location.points), "current");
+      }
+      const targetBuilding = instituteMap.buildings[engine.mapTarget?.buildingId];
+      const targetOutline = instituteMap.campus.buildings.find(item => item.id === engine.mapTarget?.buildingId);
+      const targetRoom = targetBuilding?.rooms.find(room => room.id === engine.mapTarget?.roomId);
+      if (targetOutline) addMapMarker(overlay, distinctGoalPoint(targetRoom?.marker ?? polygonCenter(targetOutline.points), currentBuildingId() === targetOutline.id), "goal");
+      stage.replaceChildren(image, overlay);
+      stage.classList.add("is-map-view");
+      status.textContent = "研究所全体マップ：棟を選択してください。";
+    }
+    function polygonCenter(points) { return points.reduce((sum, [x,y]) => [sum[0] + x / points.length, sum[1] + y / points.length], [0,0]); }
+    function distinctGoalPoint(point, overlapsCurrent) { return overlapsCurrent ? [Math.min(.97, point[0] + .035), Math.max(.03, point[1] - .035)] : point; }
+    function currentBuildingId() { return Object.entries(instituteMap?.buildings ?? {}).find(([, building]) => building.rooms.some(room => room.sceneId === current?.id))?.[0] ?? null; }
+    function addMapMarker(overlay, point, kind) {
+      const marker = document.createElementNS(overlay.namespaceURI, "g"); marker.classList.add("go-story-map-marker", "is-" + kind);
+      const circle = document.createElementNS(overlay.namespaceURI, "circle");
+      circle.setAttribute("cx", String(point[0] * 1000)); circle.setAttribute("cy", String(point[1] * 1000));
+      circle.setAttribute("r", kind === "goal" ? "18" : "15"); marker.append(circle);
+      if (kind === "goal") { const icon = document.createElementNS(overlay.namespaceURI, "text"); icon.setAttribute("x", String(point[0] * 1000)); icon.setAttribute("y", String(point[1] * 1000 + 9)); icon.textContent = "！"; marker.append(icon); }
+      marker.setAttribute("aria-label", kind === "goal" ? "目標地点" : "現在地"); overlay.append(marker);
+    }
+    function renderMapBuilding(buildingId) {
+      const building = instituteMap?.buildings[buildingId];
+      if (!building || engine?.busy) return;
+      mapMode = "building";
+      title.textContent = building.name + "フロアマップ";
+      const image = new Image(); image.alt = building.name + "フロアマップ"; image.draggable = false; image.src = building.image;
+      const overlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      overlay.setAttribute("viewBox", "0 0 1000 1000"); overlay.setAttribute("preserveAspectRatio", "none");
+      overlay.classList.add("go-story-map-overlay"); overlay.setAttribute("aria-label", building.name + "の訪問可能な部屋");
+      const target = engine.mapTarget;
+      for (const room of building.rooms) {
+        const polygon = document.createElementNS(overlay.namespaceURI, "polygon");
+        polygon.setAttribute("points", mapPolygon(room.points)); polygon.setAttribute("tabindex", "0");
+        polygon.setAttribute("role", "button"); polygon.setAttribute("aria-label", room.floor + " " + room.name);
+        polygon.classList.add("go-story-map-target");
+        const allowed = room.visitable === true && building.visitable !== false && engine.matches(building.enabledIf) && engine.matches(room.enabledIf);
+        polygon.classList.add(allowed ? "is-available" : "is-locked");
+        polygon.setAttribute("aria-disabled", String(!allowed)); polygon.setAttribute("tabindex", allowed ? "0" : "-1");
+        if (room.sceneId === current?.id) polygon.classList.add("is-current");
+        if (target?.buildingId === buildingId && target.roomId === room.id) polygon.classList.add("is-goal");
+        polygon.addEventListener("click", () => {
+          if (!allowed || engine?.busy) return;
+          if (room.sceneId && sceneMap?.has(room.sceneId)) {
+            mapMode = null; stage.classList.remove("is-map-view");
+            const route = (instituteMap.routes ?? []).find(item => item.from === current?.id && item.to === room.sceneId && engine.matches(item.when));
+            if (route) void engine.travelViaEvent(room.sceneId, route.eventId);
+            else void engine.travel(room.sceneId);
+          } else status.textContent = room.name + "：ストーリーシーン未実装です。";
+        });
+        polygon.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); polygon.click(); } });
+        overlay.append(polygon);
+        if (room.sceneId === current?.id) addMapMarker(overlay, room.marker ?? polygonCenter(room.points), "current");
+        if (target?.buildingId === buildingId && target.roomId === room.id) addMapMarker(overlay, distinctGoalPoint(room.marker ?? polygonCenter(room.points), room.sceneId === current?.id), "goal");
+      }
+      const returnArea = document.createElementNS(overlay.namespaceURI, "polygon");
+      returnArea.setAttribute("points", "775,8 989,8 989,91 775,91"); returnArea.setAttribute("tabindex", "0");
+      returnArea.setAttribute("role", "button"); returnArea.setAttribute("aria-label", "研究所全体マップへ戻る");
+      returnArea.classList.add("go-story-map-return");
+      returnArea.addEventListener("click", renderMapCampus);
+      returnArea.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); returnArea.click(); } });
+      overlay.append(returnArea); stage.replaceChildren(image, overlay); stage.classList.add("is-map-view");
+      status.textContent = building.name + "：訪問可能な部屋を選択してください。";
+    }
+    function openInstituteMap() { if (engine && !engine.busy) renderMapCampus(); }
+    instituteMapButton.addEventListener("click", openInstituteMap);
+    roomMapButton.addEventListener("click", () => {
+      if (engine?.busy) return;
+      const entry = Object.entries(instituteMap?.buildings ?? {}).flatMap(([buildingId, building]) =>
+        building.rooms.filter(room => room.sceneId === current?.id).map(room => ({ buildingId, room }))).at(0);
+      if (entry) renderMapBuilding(entry.buildingId);
+    });
+    const mapDataUrl = "./data/story/institute-map.json";
+
     function refresh(busy, count, total) {
       stage.inert = busy;
+      instituteMapButton.disabled = busy;
+      roomMapButton.disabled = busy;
+      const currentRoom = Object.values(instituteMap?.buildings ?? {}).flatMap(building => building.rooms).find(room => room.sceneId === current?.id);
+      roomMapButton.hidden = !currentRoom;
+      instituteMapButton.hidden = !!currentRoom;
       back.disabled = busy || !current?.back || !engine.matches(current.backIf);
       if (!current) return;
       for (const [spot, node] of spots) {
@@ -913,6 +1071,7 @@ async function enter(scene, signal) {
       objects.clear();
       spots.clear();
       current = scene;
+      mapMode = null; stage.classList.remove("is-map-view");
       if (!saved.has(scene.id)) saved.set(scene.id, new Map());
       title.textContent = current.name;
       title.focus({ preventScroll: true });
@@ -1023,6 +1182,7 @@ async function enter(scene, signal) {
         choice.reject(new DOMException("探索を終了しました。", "AbortError"));
       }
       stage.replaceChildren();
+      stage.classList.remove("is-map-view"); mapMode = null; instituteMap = null;
       suspended = false;
       notice = "";
     }
@@ -1054,13 +1214,16 @@ async function enter(scene, signal) {
         const response = await fetch(dataUrl, { signal });
         if (!response.ok) throw new Error("HTTP " + response.status);
         const data = await response.json();
+        const mapResponse = await fetch(mapDataUrl, { signal });
+        if (!mapResponse.ok) throw new Error("研究所マップを読み込めません：" + mapResponse.status);
+        instituteMap = await mapResponse.json();
         signal.throwIfAborted();
         trainingTables = await getTrainingTables();
         signal.throwIfAborted();
         equipmentMap = await geneOrderStoryEquipment.load();
         signal.throwIfAborted();
-        const story = validate(data, characterMap, skillMap, trainingTables.learnsetRows, equipmentMap);
-        scenes = story.scenes;
+        const story = validate(data, characterMap, skillMap, trainingTables.learnsetRows, equipmentMap, instituteMap);
+        sceneMap = story.scenes;
         if (savedState) savedState = prepareSavedState(savedState, story);
         const canLearnSkill = (characterId, skillId) => characterMap.get(characterId)?.skillIds?.includes(skillId) === true ||
           geneOrderTraining.learnedSkills(trainingTables.learnsetRows, characterId).some(row => row.skill_id === skillId && skillMap.has(skillId));

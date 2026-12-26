@@ -1,0 +1,1416 @@
+{
+  "campus": {
+    "image": "./asset/story/background/modern_flora_fauna_research_institute_01.webp",
+    "buildings": [
+      {
+        "id": "A",
+        "name": "先端研究棟",
+        "points": [
+          [
+            0.203,
+            0.372
+          ],
+          [
+            0.322,
+            0.365
+          ],
+          [
+            0.352,
+            0.412
+          ],
+          [
+            0.333,
+            0.482
+          ],
+          [
+            0.256,
+            0.503
+          ],
+          [
+            0.209,
+            0.463
+          ]
+        ]
+      },
+      {
+        "id": "B",
+        "name": "本部棟",
+        "points": [
+          [
+            0.291,
+            0.458
+          ],
+          [
+            0.423,
+            0.462
+          ],
+          [
+            0.464,
+            0.523
+          ],
+          [
+            0.444,
+            0.573
+          ],
+          [
+            0.331,
+            0.553
+          ],
+          [
+            0.289,
+            0.514
+          ]
+        ]
+      },
+      {
+        "id": "C",
+        "name": "基礎研究・応用研究棟",
+        "points": [
+          [
+            0.164,
+            0.484
+          ],
+          [
+            0.324,
+            0.494
+          ],
+          [
+            0.367,
+            0.548
+          ],
+          [
+            0.346,
+            0.614
+          ],
+          [
+            0.212,
+            0.622
+          ],
+          [
+            0.164,
+            0.567
+          ]
+        ]
+      },
+      {
+        "id": "D",
+        "name": "調査・業務支援棟",
+        "points": [
+          [
+            0.07,
+            0.561
+          ],
+          [
+            0.218,
+            0.588
+          ],
+          [
+            0.258,
+            0.649
+          ],
+          [
+            0.238,
+            0.722
+          ],
+          [
+            0.102,
+            0.719
+          ],
+          [
+            0.061,
+            0.659
+          ]
+        ]
+      },
+      {
+        "id": "E",
+        "name": "陸棲生物研究棟",
+        "points": [
+          [
+            0.348,
+            0.553
+          ],
+          [
+            0.478,
+            0.553
+          ],
+          [
+            0.522,
+            0.612
+          ],
+          [
+            0.495,
+            0.681
+          ],
+          [
+            0.367,
+            0.651
+          ]
+        ]
+      },
+      {
+        "id": "F",
+        "name": "植物・環境管理棟",
+        "points": [
+          [
+            0.303,
+            0.45
+          ],
+          [
+            0.375,
+            0.429
+          ],
+          [
+            0.437,
+            0.462
+          ],
+          [
+            0.413,
+            0.513
+          ],
+          [
+            0.344,
+            0.528
+          ]
+        ]
+      },
+      {
+        "id": "G",
+        "name": "水棲生物研究棟",
+        "points": [
+          [
+            0.014,
+            0.475
+          ],
+          [
+            0.112,
+            0.492
+          ],
+          [
+            0.151,
+            0.548
+          ],
+          [
+            0.13,
+            0.63
+          ],
+          [
+            0.038,
+            0.616
+          ],
+          [
+            0.005,
+            0.556
+          ]
+        ]
+      }
+    ],
+    "timeOfDay": "day",
+    "images": {
+      "day": "./asset/story/background/modern_flora_fauna_research_institute_01.webp",
+      "evening": "./asset/story/background/modern_flora_fauna_research_institute_02.webp",
+      "night": "./asset/story/background/modern_flora_fauna_research_institute_03.webp"
+    }
+  },
+  "buildings": {
+    "A": {
+      "name": "先端研究棟",
+      "image": "./asset/story/floor_map/modern_floor_map_a.webp",
+      "rooms": [
+        {
+          "floor": "3F",
+          "id": "special_research_lab",
+          "name": "特命研究室",
+          "points": [
+            [
+              0.427,
+              0.172
+            ],
+            [
+              0.632,
+              0.172
+            ],
+            [
+              0.632,
+              0.344
+            ],
+            [
+              0.427,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": true,
+          "marker": [
+            0.53,
+            0.25
+          ]
+        },
+        {
+          "floor": "3F",
+          "id": "a3_preparation",
+          "name": "予備実験室",
+          "points": [
+            [
+              0.632,
+              0.172
+            ],
+            [
+              0.8,
+              0.172
+            ],
+            [
+              0.8,
+              0.344
+            ],
+            [
+              0.632,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "a3_storage",
+          "name": "保管庫",
+          "points": [
+            [
+              0.8,
+              0.172
+            ],
+            [
+              0.914,
+              0.172
+            ],
+            [
+              0.914,
+              0.344
+            ],
+            [
+              0.8,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "a2_control_research",
+          "name": "制御技術研究室",
+          "points": [
+            [
+              0.427,
+              0.45
+            ],
+            [
+              0.653,
+              0.45
+            ],
+            [
+              0.653,
+              0.594
+            ],
+            [
+              0.427,
+              0.594
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "a2_motion_testing",
+          "name": "動作試験室",
+          "points": [
+            [
+              0.653,
+              0.45
+            ],
+            [
+              0.8,
+              0.45
+            ],
+            [
+              0.8,
+              0.594
+            ],
+            [
+              0.653,
+              0.594
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "a2_machine",
+          "name": "機器室",
+          "points": [
+            [
+              0.8,
+              0.45
+            ],
+            [
+              0.914,
+              0.45
+            ],
+            [
+              0.914,
+              0.594
+            ],
+            [
+              0.8,
+              0.594
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "a1_regenerative",
+          "name": "再生医療研究室",
+          "points": [
+            [
+              0.427,
+              0.69
+            ],
+            [
+              0.647,
+              0.69
+            ],
+            [
+              0.647,
+              0.837
+            ],
+            [
+              0.427,
+              0.837
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "a1_cell_culture",
+          "name": "細胞培養室",
+          "points": [
+            [
+              0.647,
+              0.69
+            ],
+            [
+              0.799,
+              0.69
+            ],
+            [
+              0.799,
+              0.837
+            ],
+            [
+              0.647,
+              0.837
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "a1_specimen_storage",
+          "name": "検体保管室",
+          "points": [
+            [
+              0.799,
+              0.69
+            ],
+            [
+              0.914,
+              0.69
+            ],
+            [
+              0.914,
+              0.837
+            ],
+            [
+              0.799,
+              0.837
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        }
+      ],
+      "visitable": true
+    },
+    "B": {
+      "name": "本部棟",
+      "image": "./asset/story/floor_map/modern_floor_map_b.webp",
+      "rooms": [
+        {
+          "floor": "1F",
+          "id": "records_room",
+          "name": "資料管理室",
+          "points": [
+            [
+              0.69,
+              0.674
+            ],
+            [
+              0.914,
+              0.674
+            ],
+            [
+              0.914,
+              0.829
+            ],
+            [
+              0.69,
+              0.829
+            ]
+          ],
+          "sceneId": null,
+          "visitable": true,
+          "marker": [
+            0.8,
+            0.75
+          ]
+        },
+        {
+          "floor": "3F",
+          "id": "b3_director",
+          "name": "所長室",
+          "points": [
+            [
+              0.422,
+              0.172
+            ],
+            [
+              0.575,
+              0.172
+            ],
+            [
+              0.575,
+              0.342
+            ],
+            [
+              0.422,
+              0.342
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "b3_general_affairs",
+          "name": "総務課",
+          "points": [
+            [
+              0.575,
+              0.172
+            ],
+            [
+              0.748,
+              0.172
+            ],
+            [
+              0.748,
+              0.342
+            ],
+            [
+              0.575,
+              0.342
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "b3_legal",
+          "name": "法務課",
+          "points": [
+            [
+              0.748,
+              0.172
+            ],
+            [
+              0.914,
+              0.172
+            ],
+            [
+              0.914,
+              0.342
+            ],
+            [
+              0.748,
+              0.342
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "b2_strategy",
+          "name": "戦略情報室",
+          "points": [
+            [
+              0.422,
+              0.442
+            ],
+            [
+              0.69,
+              0.442
+            ],
+            [
+              0.69,
+              0.579
+            ],
+            [
+              0.422,
+              0.579
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "b2_server",
+          "name": "サーバー室",
+          "points": [
+            [
+              0.69,
+              0.442
+            ],
+            [
+              0.914,
+              0.442
+            ],
+            [
+              0.914,
+              0.579
+            ],
+            [
+              0.69,
+              0.579
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "b1_reception",
+          "name": "受付",
+          "points": [
+            [
+              0.422,
+              0.675
+            ],
+            [
+              0.55,
+              0.675
+            ],
+            [
+              0.55,
+              0.831
+            ],
+            [
+              0.422,
+              0.831
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "b1_waiting",
+          "name": "待合",
+          "points": [
+            [
+              0.55,
+              0.675
+            ],
+            [
+              0.687,
+              0.675
+            ],
+            [
+              0.687,
+              0.831
+            ],
+            [
+              0.55,
+              0.831
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        }
+      ],
+      "visitable": true
+    },
+    "C": {
+      "name": "基礎研究・応用研究棟",
+      "image": "./asset/story/floor_map/modern_floor_map_c.webp",
+      "rooms": [
+        {
+          "floor": "1F",
+          "id": "reagent_room",
+          "name": "薬剤室",
+          "points": [
+            [
+              0.588,
+              0.688
+            ],
+            [
+              0.782,
+              0.688
+            ],
+            [
+              0.782,
+              0.836
+            ],
+            [
+              0.588,
+              0.836
+            ]
+          ],
+          "sceneId": null,
+          "visitable": true,
+          "marker": [
+            0.68,
+            0.76
+          ]
+        },
+        {
+          "floor": "3F",
+          "id": "c3_gene_operations",
+          "name": "遺伝子操作研究室",
+          "points": [
+            [
+              0.422,
+              0.17
+            ],
+            [
+              0.634,
+              0.17
+            ],
+            [
+              0.634,
+              0.344
+            ],
+            [
+              0.422,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "c3_weather",
+          "name": "気象観測室",
+          "points": [
+            [
+              0.634,
+              0.17
+            ],
+            [
+              0.785,
+              0.17
+            ],
+            [
+              0.785,
+              0.344
+            ],
+            [
+              0.634,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "c3_analysis",
+          "name": "データ解析室",
+          "points": [
+            [
+              0.785,
+              0.17
+            ],
+            [
+              0.914,
+              0.17
+            ],
+            [
+              0.914,
+              0.344
+            ],
+            [
+              0.785,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "c2_energy",
+          "name": "エネルギー研究室",
+          "points": [
+            [
+              0.422,
+              0.444
+            ],
+            [
+              0.638,
+              0.444
+            ],
+            [
+              0.638,
+              0.585
+            ],
+            [
+              0.422,
+              0.585
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "c2_measurement",
+          "name": "物性測定室",
+          "points": [
+            [
+              0.638,
+              0.444
+            ],
+            [
+              0.785,
+              0.444
+            ],
+            [
+              0.785,
+              0.585
+            ],
+            [
+              0.638,
+              0.585
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "c2_equipment",
+          "name": "機器保管室",
+          "points": [
+            [
+              0.785,
+              0.444
+            ],
+            [
+              0.914,
+              0.444
+            ],
+            [
+              0.914,
+              0.585
+            ],
+            [
+              0.785,
+              0.585
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "c1_compound_analysis",
+          "name": "化合物分析室",
+          "points": [
+            [
+              0.422,
+              0.69
+            ],
+            [
+              0.588,
+              0.69
+            ],
+            [
+              0.588,
+              0.839
+            ],
+            [
+              0.422,
+              0.839
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "c1_reagent_storage",
+          "name": "試薬保管室",
+          "points": [
+            [
+              0.782,
+              0.69
+            ],
+            [
+              0.914,
+              0.69
+            ],
+            [
+              0.914,
+              0.839
+            ],
+            [
+              0.782,
+              0.839
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        }
+      ],
+      "visitable": true
+    },
+    "D": {
+      "name": "調査・業務支援棟",
+      "image": "./asset/story/floor_map/modern_floor_map_d.webp",
+      "rooms": [
+        {
+          "floor": "2F",
+          "id": "break_room",
+          "name": "休憩室",
+          "points": [
+            [
+              0.426,
+              0.172
+            ],
+            [
+              0.638,
+              0.172
+            ],
+            [
+              0.638,
+              0.41
+            ],
+            [
+              0.426,
+              0.41
+            ]
+          ],
+          "sceneId": null,
+          "visitable": true,
+          "marker": [
+            0.53,
+            0.28
+          ]
+        },
+        {
+          "floor": "1F",
+          "id": "special_office",
+          "name": "特命調査室",
+          "points": [
+            [
+              0.426,
+              0.566
+            ],
+            [
+              0.665,
+              0.566
+            ],
+            [
+              0.665,
+              0.8
+            ],
+            [
+              0.426,
+              0.8
+            ]
+          ],
+          "sceneId": "special_office",
+          "visitable": true,
+          "marker": [
+            0.54,
+            0.68
+          ]
+        },
+        {
+          "floor": "1F",
+          "id": "materials_section",
+          "name": "資材課",
+          "points": [
+            [
+              0.665,
+              0.566
+            ],
+            [
+              0.888,
+              0.566
+            ],
+            [
+              0.888,
+              0.8
+            ],
+            [
+              0.665,
+              0.8
+            ]
+          ],
+          "sceneId": null,
+          "visitable": true,
+          "marker": [
+            0.77,
+            0.68
+          ]
+        },
+        {
+          "floor": "2F",
+          "id": "d2_facilities",
+          "name": "施設管理室",
+          "points": [
+            [
+              0.638,
+              0.172
+            ],
+            [
+              0.887,
+              0.172
+            ],
+            [
+              0.887,
+              0.41
+            ],
+            [
+              0.638,
+              0.41
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        }
+      ],
+      "visitable": true
+    },
+    "E": {
+      "name": "陸棲生物研究棟",
+      "image": "./asset/story/floor_map/modern_floor_map_e.webp",
+      "rooms": [
+        {
+          "floor": "3F",
+          "id": "e3_biomechanical",
+          "name": "生体機械研究室",
+          "points": [
+            [
+              0.422,
+              0.172
+            ],
+            [
+              0.696,
+              0.172
+            ],
+            [
+              0.696,
+              0.344
+            ],
+            [
+              0.422,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "e3_power",
+          "name": "動力室",
+          "points": [
+            [
+              0.696,
+              0.172
+            ],
+            [
+              0.914,
+              0.172
+            ],
+            [
+              0.914,
+              0.344
+            ],
+            [
+              0.696,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "e2_insects",
+          "name": "昆虫研究室",
+          "points": [
+            [
+              0.422,
+              0.445
+            ],
+            [
+              0.696,
+              0.445
+            ],
+            [
+              0.696,
+              0.584
+            ],
+            [
+              0.422,
+              0.584
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "e2_feed",
+          "name": "飼育飼料室",
+          "points": [
+            [
+              0.696,
+              0.445
+            ],
+            [
+              0.914,
+              0.445
+            ],
+            [
+              0.914,
+              0.584
+            ],
+            [
+              0.696,
+              0.584
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "e1_terrestrial",
+          "name": "陸棲動物研究室",
+          "points": [
+            [
+              0.422,
+              0.69
+            ],
+            [
+              0.914,
+              0.69
+            ],
+            [
+              0.914,
+              0.839
+            ],
+            [
+              0.422,
+              0.839
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        }
+      ],
+      "visitable": true
+    },
+    "F": {
+      "name": "植物・環境管理棟",
+      "image": "./asset/story/floor_map/modern_floor_map_f.webp",
+      "rooms": [
+        {
+          "floor": "3F",
+          "id": "f3_security",
+          "name": "保安課",
+          "points": [
+            [
+              0.422,
+              0.172
+            ],
+            [
+              0.641,
+              0.172
+            ],
+            [
+              0.641,
+              0.344
+            ],
+            [
+              0.422,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "f3_waiting",
+          "name": "待機室",
+          "points": [
+            [
+              0.641,
+              0.172
+            ],
+            [
+              0.772,
+              0.172
+            ],
+            [
+              0.772,
+              0.344
+            ],
+            [
+              0.641,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "3F",
+          "id": "f3_equipment",
+          "name": "装備保管室",
+          "points": [
+            [
+              0.772,
+              0.172
+            ],
+            [
+              0.914,
+              0.172
+            ],
+            [
+              0.914,
+              0.344
+            ],
+            [
+              0.772,
+              0.344
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "f2_ecology",
+          "name": "生態環境管理室",
+          "points": [
+            [
+              0.422,
+              0.445
+            ],
+            [
+              0.71,
+              0.445
+            ],
+            [
+              0.71,
+              0.585
+            ],
+            [
+              0.422,
+              0.585
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "2F",
+          "id": "f2_monitoring",
+          "name": "環境監視室",
+          "points": [
+            [
+              0.71,
+              0.445
+            ],
+            [
+              0.914,
+              0.445
+            ],
+            [
+              0.914,
+              0.585
+            ],
+            [
+              0.71,
+              0.585
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "f1_plant",
+          "name": "植物研究室",
+          "points": [
+            [
+              0.422,
+              0.69
+            ],
+            [
+              0.711,
+              0.69
+            ],
+            [
+              0.711,
+              0.839
+            ],
+            [
+              0.422,
+              0.839
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "f1_seeds",
+          "name": "種子保管室",
+          "points": [
+            [
+              0.711,
+              0.69
+            ],
+            [
+              0.914,
+              0.69
+            ],
+            [
+              0.914,
+              0.839
+            ],
+            [
+              0.711,
+              0.839
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        }
+      ],
+      "visitable": true
+    },
+    "G": {
+      "name": "水棲生物研究棟",
+      "image": "./asset/story/floor_map/modern_floor_map_g.webp",
+      "rooms": [
+        {
+          "floor": "1F",
+          "id": "g1_aquatic",
+          "name": "水棲生物研究室",
+          "points": [
+            [
+              0.35,
+              0.314
+            ],
+            [
+              0.725,
+              0.314
+            ],
+            [
+              0.725,
+              0.674
+            ],
+            [
+              0.35,
+              0.674
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "g1_water_quality",
+          "name": "水質管理室",
+          "points": [
+            [
+              0.725,
+              0.314
+            ],
+            [
+              0.914,
+              0.314
+            ],
+            [
+              0.914,
+              0.45
+            ],
+            [
+              0.725,
+              0.45
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        },
+        {
+          "floor": "1F",
+          "id": "g1_intake",
+          "name": "取水設備室",
+          "points": [
+            [
+              0.725,
+              0.45
+            ],
+            [
+              0.914,
+              0.45
+            ],
+            [
+              0.914,
+              0.674
+            ],
+            [
+              0.725,
+              0.674
+            ]
+          ],
+          "sceneId": null,
+          "visitable": false
+        }
+      ],
+      "visitable": true
+    }
+  },
+  "routes": []
+}

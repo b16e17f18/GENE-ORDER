@@ -35,6 +35,7 @@ const geneOrderStoryEvents = (() => {
         check(Array.isArray(value) && value.length, where);
         for (const child of value) condition(child, where, depth + 1);
       } else if (key === "not") condition(value, where, depth + 1);
+      else if (["day", "dayAtLeast", "dayAtMost"].includes(key)) check(Number.isSafeInteger(value) && value >= 1 && value <= 1000000, where + " 日数条件");
       else check((key === "flag" && flags.has(value)) || (key === "done" && events.has(value)) ||
         (key === "scene" && scenes.has(value)), where + " 条件 " + key + " " + value);
     }
@@ -71,6 +72,7 @@ const geneOrderStoryEvents = (() => {
       unlockSkill: ["characterId", "skillId"], unlockGeneAssist: [], unlockEquipmentChange: [],
       grantEquipment: ["equipmentId", "quantity", "grantId"],
       environment: ["effect", "active", "intensity", "durationMs", "fadeMs", "wait"],
+      setMapTarget: ["buildingId", "roomId"], clearMapTarget: [], setDay: ["day"], advanceDay: ["amount"],
       moveObject: ["target", "x", "y", "ms"], changeImage: ["target", "image", "imageMode"],
       updateObject: ["target", "changes"], showObject: ["target"], hideObject: ["target"], resetObject: ["target"]
     };
@@ -110,6 +112,10 @@ const geneOrderStoryEvents = (() => {
           case "unlockEquipmentChange": break;
           case "changeScene": scene = scenes.get(a.to); check(scene, where + " " + a.to); break;
           case "setFlag": check(flags.has(a.flag) && typeof a.value === "boolean", where); break;
+          case "setMapTarget": check(text(a.buildingId) && (a.roomId === undefined || a.roomId === null || text(a.roomId)), where); break;
+          case "clearMapTarget": break;
+          case "setDay": check(Number.isSafeInteger(a.day) && a.day >= 1 && a.day <= 1000000, where); break;
+          case "advanceDay": check(Number.isSafeInteger(a.amount) && a.amount > 0 && a.amount <= 1000000, where); break;
           case "wait": check(duration(a.ms), where); break;
           case "environment":
             check(geneOrderStoryEnvironment.names.has(a.effect) &&
@@ -130,7 +136,7 @@ const geneOrderStoryEvents = (() => {
         }
       }
     }
-    return { scenes, events, dialogues, battles, flags, growthGrantIds, equipmentGrantIds };
+    return { scenes, events, dialogues, battles, flags, growthGrantIds, equipmentGrantIds, initialDay: data.initialDay ?? 1 };
   }
 
   function patch(a) {
@@ -144,19 +150,23 @@ const geneOrderStoryEvents = (() => {
     }
   }
 
-  function create({ scenes, events, dialogues, battles, flags: knownFlags = new Set(), growthGrantIds = new Set(), equipmentGrantIds = new Set() }, ui, signal) {
+  function create({ scenes, events, dialogues, battles, flags: knownFlags = new Set(), growthGrantIds = new Set(), equipmentGrantIds = new Set(), initialDay = 1 }, ui, signal) {
     const flags = new Set(), completed = new Set(), active = new Set(), processedGrants = new Set();
     const processedGrowthGrants = new Set();
     const processedEquipmentGrants = new Set();
     const flagNames = new Set(knownFlags);
     const grantIds = new Set([...events.values()].flatMap(event => event.actions.filter(action => action.type === "grantGene").map(action => action.grantId)));
     let scene, busy = false, pendingQueue = [], execution = null, battleState = null, lastOwnedTeamIds = [];
+    let day = initialDay, mapTarget = null, travelDestination = null;
     function matches(expr) {
       if (!expr) return true;
       if ("all" in expr) return expr.all.every(matches);
       if ("any" in expr) return expr.any.some(matches);
       if ("not" in expr) return !matches(expr.not);
       if ("flag" in expr) return flags.has(expr.flag);
+      if ("day" in expr) return day === expr.day;
+      if ("dayAtLeast" in expr) return day >= expr.dayAtLeast;
+      if ("dayAtMost" in expr) return day <= expr.dayAtMost;
       if ("done" in expr) return completed.has(expr.done);
       return scene?.id === expr.scene;
     }
@@ -171,7 +181,7 @@ const geneOrderStoryEvents = (() => {
 
     function snapshot() {
       return {
-        sceneId: scene?.id ?? null,
+        sceneId: scene?.id ?? null, day, mapTarget: mapTarget ? { ...mapTarget } : null, travelDestination,
         flags: [...flags],
         completedEvents: [...completed],
         activeAutoEvents: [...active],
@@ -187,6 +197,9 @@ const geneOrderStoryEvents = (() => {
 
     function restore(state) {
       check(record(state) && scenes.has(state.sceneId), "保存場所");
+      check(state.day === undefined || Number.isSafeInteger(state.day) && state.day >= 1 && state.day <= 1000000, "保存day");
+      check(state.mapTarget === undefined || state.mapTarget === null || record(state.mapTarget) && text(state.mapTarget.buildingId) && (state.mapTarget.roomId === null || text(state.mapTarget.roomId)), "保存mapTarget");
+      check(state.travelDestination === undefined || state.travelDestination === null || scenes.has(state.travelDestination), "保存travelDestination");
       for (const [name, values, known] of [
         ["flags", state.flags, flagNames],
         ["completedEvents", state.completedEvents, events],
@@ -255,6 +268,7 @@ const geneOrderStoryEvents = (() => {
       }
       scene = scenes.get(state.sceneId);
       flags.clear(); state.flags.forEach(value => flags.add(value));
+      day = state.day ?? initialDay; mapTarget = state.mapTarget ? { ...state.mapTarget } : null; travelDestination = state.travelDestination ?? null;
       completed.clear(); state.completedEvents.forEach(value => completed.add(value));
       active.clear(); state.activeAutoEvents.forEach(value => active.add(value));
       processedGrants.clear(); (state.processedGrants ?? []).forEach(value => processedGrants.add(value));
@@ -291,9 +305,63 @@ const geneOrderStoryEvents = (() => {
       } });
     }
 
+    // Map travel changes the active scene without starting GOE events or actions.
+    async function travel(sceneId) {
+      if (busy || signal.aborted || !scenes.has(sceneId)) return false;
+      const next = scenes.get(sceneId);
+      busy = true;
+      try {
+        refresh();
+        await ui.enter(next);
+        signal.throwIfAborted();
+        scene = next;
+        await ui.checkpoint?.(snapshot());
+        return true;
+      } catch (error) {
+        if (!signal.aborted) ui.error(error);
+        return false;
+      } finally {
+        busy = false;
+        if (!signal.aborted) refresh();
+      }
+    }
+
+    async function travelViaEvent(sceneId, eventId) {
+      const event = events.get(eventId), destination = scenes.get(sceneId);
+      if (busy || signal.aborted || !event || !destination) return false;
+      const interruption = scenes.get(event.scene);
+      if (!interruption) return false;
+      if (event.once && completed.has(eventId)) return travel(sceneId);
+      busy = true;
+      try {
+        travelDestination = sceneId;
+        pendingQueue = [eventId];
+        refresh();
+        await ui.enter(interruption);
+        signal.throwIfAborted();
+        scene = interruption;
+        await ui.checkpoint?.(snapshot());
+      } catch (error) {
+        travelDestination = null;
+        if (!signal.aborted) ui.error(error);
+        return false;
+      } finally {
+        busy = false;
+        if (!signal.aborted) refresh();
+      }
+      if (!available(eventId)) {
+        pendingQueue = [];
+        travelDestination = null;
+        return travel(sceneId);
+      }
+      await run({ event: eventId, suppressAuto: true });
+      return scene?.id === sceneId;
+    }
+
     // One input owns the whole chain. Automatic events fire on a rising edge.
-    async function run({ to, event, resume = false } = {}) {
+    async function run({ to, event, resume = false, suppressAuto = false } = {}) {
       if (busy || signal.aborted || (event && !available(event))) return;
+      if (resume && travelDestination) suppressAuto = true;
       busy = true;
       const visited = new Set();
       if (!resume) { pendingQueue = []; execution = null; }
@@ -301,6 +369,7 @@ const geneOrderStoryEvents = (() => {
         if (id && !visited.has(id) && !pendingQueue.includes(id)) pendingQueue.push(id);
       }
       function scan() {
+        if (suppressAuto) return;
         for (const e of events.values()) {
           if (!e.auto) continue;
           if (!available(e.id)) active.delete(e.id);
@@ -475,6 +544,10 @@ const geneOrderStoryEvents = (() => {
                 else flags.delete(a.flag);
                 scan();
                 break;
+              case "setMapTarget": mapTarget = { buildingId: a.buildingId, roomId: a.roomId ?? null }; break;
+              case "clearMapTarget": mapTarget = null; break;
+              case "setDay": day = a.day; scan(); break;
+              case "advanceDay": day += a.amount; check(Number.isSafeInteger(day) && day <= 1000000, "日数上限"); scan(); break;
               case "changeScene": await enter(a.to); break;
               case "wait": await ui.wait(a.ms); break;
               case "environment": await ui.environment(a, signal); break;
@@ -493,6 +566,14 @@ const geneOrderStoryEvents = (() => {
           scan();
           await ui.checkpoint?.(snapshot());
         }
+        if (travelDestination && !execution && !pendingQueue.length) {
+          const destination = scenes.get(travelDestination);
+          travelDestination = null;
+          await ui.enter(destination);
+          signal.throwIfAborted();
+          scene = destination;
+          await ui.checkpoint?.(snapshot());
+        }
       } catch (error) {
         if (!signal.aborted) {
           if (error?.code === "STORY_BATTLE_SELECTION_CANCELLED") {
@@ -505,6 +586,7 @@ const geneOrderStoryEvents = (() => {
             ui.error(error);
           }
           execution = null;
+          travelDestination = null;
         }
       } finally {
         busy = false;
@@ -525,7 +607,7 @@ const geneOrderStoryEvents = (() => {
       }
       return true;
     }
-    return { run, restore, snapshot, matches, available, updateBattleSelection, get busy() { return busy; } };
+    return { run, travel, travelViaEvent, restore, snapshot, matches, available, updateBattleSelection, get day() { return day; }, get mapTarget() { return mapTarget ? { ...mapTarget } : null; }, get busy() { return busy; } };
   }
   return { compile, create };
 })();
