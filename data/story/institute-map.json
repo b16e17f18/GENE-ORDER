@@ -239,7 +239,7 @@
               0.344
             ]
           ],
-          "sceneId": null,
+          "sceneId": "special_research_lab",
           "visitable": true,
           "marker": [
             0.53,
@@ -475,7 +475,7 @@
               0.829
             ]
           ],
-          "sceneId": null,
+          "sceneId": "records_room",
           "visitable": true,
           "marker": [
             0.8,
@@ -686,7 +686,7 @@
               0.836
             ]
           ],
-          "sceneId": null,
+          "sceneId": "reagent_room",
           "visitable": true,
           "marker": [
             0.68,
@@ -922,7 +922,7 @@
               0.41
             ]
           ],
-          "sceneId": null,
+          "sceneId": "break_room",
           "visitable": true,
           "marker": [
             0.53,
@@ -980,7 +980,7 @@
               0.8
             ]
           ],
-          "sceneId": null,
+          "sceneId": "materials_section",
           "visitable": true,
           "marker": [
             0.77,

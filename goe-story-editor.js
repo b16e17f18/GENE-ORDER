@@ -133,7 +133,14 @@ const geneOrderStoryEditor = (() => {
         for (const key of ["x", "y", ...(kind === "領域" ? ["width", "height"] : ["width"])]) if (!Number.isFinite(entry[key]) || entry[key] < 0 || entry[key] > 1 || key.startsWith("width") && entry[key] === 0) errors.push(`${scene.id}/${entry.id} の ${key} は0〜1の範囲で指定してください。`);
         if (kind === "領域" && entry.to && !data.scenes.some(target => target.id === entry.to)) errors.push(`${scene.id}/${entry.id} の移動先がありません：${entry.to}`);
         if (entry.event && !eventIds.has(entry.event)) errors.push(`${scene.id}/${entry.id} のイベントがありません：${entry.event}`);
-        if (kind === "領域" && (entry.event ? entry.to !== undefined : !entry.to)) errors.push(`${scene.id}/${entry.id} は移動先または既存イベントを1つ指定してください。`);
+        if (kind === "領域") {
+          const actions = [entry.to !== undefined, entry.event !== undefined, entry.map !== undefined].filter(Boolean).length;
+          if (actions !== 1 || entry.map !== undefined && entry.map !== "floor") errors.push(`${scene.id}/${entry.id} は移動先・所属棟MAP・既存イベントのいずれか1つを指定してください。`);
+          if (entry.event && !(data.events ?? []).some(event => event.id === entry.event && event.scene === scene.id)) errors.push(`${scene.id}/${entry.id} のイベントは同じシーンに所属する既存イベントを指定してください。`);
+          if (entry.display !== undefined && !["transparent", "button"].includes(entry.display)) errors.push(`${scene.id}/${entry.id} の表示形式が不正です。`);
+          if (entry.text !== undefined && (typeof entry.text !== "string" || entry.text.length > 80)) errors.push(`${scene.id}/${entry.id} の表示テキストが不正です。`);
+          if (entry.display === "button" && !entry.text?.trim()) errors.push(`${scene.id}/${entry.id} のボタン表示テキストがありません。`);
+        }
         if (kind === "領域" && Number.isFinite(entry.x) && Number.isFinite(entry.y) && Number.isFinite(entry.width) && Number.isFinite(entry.height) && (entry.x + entry.width > 1 || entry.y + entry.height > 1)) errors.push(`${scene.id}/${entry.id} の領域が背景画像の外にはみ出しています。`);
         if (kind === "オブジェクト" && entry.anchor && !anchors.includes(entry.anchor)) errors.push(`${scene.id}/${entry.id} のアンカーが未対応です。`);
         if (kind === "オブジェクト" && entry.layer !== undefined && (!Number.isSafeInteger(entry.layer) || entry.layer < 0)) errors.push(`${scene.id}/${entry.id} のレイヤーが不正です。`);
@@ -154,8 +161,10 @@ const geneOrderStoryEditor = (() => {
     if (!root || !openButton) return;
     const csvParts = ["csv-actions", "dropzone", "loaded", "msg", "tabs", "main"].map(id => document.getElementById(id)).filter(Boolean);
     const status = root.querySelector("[data-story-status]"), sourceLabel = root.querySelector("[data-story-source]");
+    const editorHelp = root.querySelector(".goe-story-help");
+    if (editorHelp) editorHelp.textContent = "編集モードではGENE・オブジェクトをドラッグできます。移動・調査領域を作成するには右側の作成ボタンを押してから、背景上をドラッグします。プレビューではテキスト付きボタンの見た目を確認できます。";
     const sceneList = root.querySelector("[data-story-scenes]"), details = root.querySelector("[data-story-details]"), search = root.querySelector("[data-story-search]"), fileInput = root.querySelector("[data-story-file]");
-    let working = null, source = "", selectedId = "", selectedItem = null, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null;
+    let working = null, source = "", selectedId = "", selectedItem = null, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null, hotspotCreationArmed = false;
     const $ = selector => root.querySelector(selector);
     const canvasHost = $ ("[data-story-preview]");
     const sceneLayout = $(".goe-story-layout");
@@ -209,7 +218,7 @@ const geneOrderStoryEditor = (() => {
       sceneList.replaceChildren(); if (!working) return;
       const query = search.value.trim().toLocaleLowerCase();
       for (const entry of working.scenes.filter(item => `${item.id} ${item.name ?? ""}`.toLocaleLowerCase().includes(query))) {
-        const b = button(`${entry.name || "名称未設定"}　${entry.id}`, () => { selectedId = entry.id; selectedItem = null; render(); });
+        const b = button(`${entry.name || "名称未設定"}　${entry.id}`, () => { selectedId = entry.id; selectedItem = null; hotspotCreationArmed = false; render(); });
         b.classList.toggle("is-active", entry.id === selectedId); sceneList.append(b);
       }
       if (!sceneList.children.length) sceneList.append(el("p", "一致するシーンがありません。"));
@@ -281,13 +290,20 @@ const geneOrderStoryEditor = (() => {
         stage.append(visual);
       }
       if (mode === "edit") for (const spot of current.hotspots ?? []) {
-        const area = el("div", spot.label || spot.id, "goe-story-hotspot-edit"); area.dataset.itemId = spot.id;
+        const area = el("div", spot.display === "button" ? spot.text || "テキスト未設定" : spot.label || spot.id, "goe-story-hotspot-edit"); area.dataset.itemId = spot.id;
+        area.classList.toggle("is-button", spot.display === "button");
         Object.assign(area.style, { left: `${spot.x * 100}%`, top: `${spot.y * 100}%`, width: `${spot.width * 100}%`, height: `${spot.height * 100}%` });
         area.classList.toggle("is-selected", selectedItem?.kind === "hotspot" && selectedItem.id === spot.id);
         const handle = el("i", undefined, "goe-story-resize"); area.append(handle); area.addEventListener("pointerdown", event => startDrag(event, "hotspot", spot, stage, handle));
         area.addEventListener("click", event => { if (!drag?.moved) { event.stopPropagation(); selectedItem = { kind: "hotspot", id: spot.id }; render(); } }); stage.append(area);
       }
-      stage.addEventListener("pointerdown", event => { if (event.target === stage || event.target === image) { drag = { creating: true, startX: event.clientX, startY: event.clientY, rect: stage.getBoundingClientRect() }; stage.setPointerCapture(event.pointerId); } });
+      else for (const spot of current.hotspots ?? []) if (spot.display === "button") {
+        const previewButton = el("div", spot.text || "テキスト未設定", "goe-story-hotspot-preview");
+        previewButton.setAttribute("role", "button"); previewButton.setAttribute("aria-label", spot.text || spot.label || spot.id);
+        previewButton.title = spot.map === "floor" ? "所属棟フロアMAPを開く" : spot.event ? `イベント ${spot.event} を実行` : `シーン ${spot.to ?? "未設定"} へ移動`;
+        Object.assign(previewButton.style, { left: `${spot.x * 100}%`, top: `${spot.y * 100}%`, width: `${spot.width * 100}%`, height: `${spot.height * 100}%` }); stage.append(previewButton);
+      }
+      stage.addEventListener("pointerdown", event => { if (mode === "edit" && hotspotCreationArmed && (event.target === stage || event.target === image)) { drag = { creating: true, startX: event.clientX, startY: event.clientY, rect: stage.getBoundingClientRect() }; stage.setPointerCapture(event.pointerId); } });
       stage.addEventListener("pointermove", event => updateDrag(event, stage));
       stage.addEventListener("pointerup", event => finishDrag(event, stage));
       canvasHost.append(stage);
@@ -318,19 +334,10 @@ const geneOrderStoryEditor = (() => {
       if (!drag.creating) updateDrag(event, stage);
       if (drag.creating) {
         drag.preview?.remove(); const { startX, startY, rect } = drag, x = Math.min(startX, event.clientX), y = Math.min(startY, event.clientY), width = Math.abs(event.clientX - startX) / rect.width, height = Math.abs(event.clientY - startY) / rect.height;
-        drag = null; if (width < 0.015 || height < 0.015) return;
-        const id = nextItemId("hotspot"), label = window.prompt("領域名", "調査・移動先"); if (label === null) return;
-        const targets = working.scenes.filter(entry => entry.id !== selectedId); let target = window.prompt(`移動先シーンIDを入力してください。調査イベント領域にする場合は空欄。\n${targets.map(entry => `${entry.id}：${entry.name}`).join("\n")}`, targets[0]?.id ?? "");
-        if (target === null || target && !targets.some(entry => entry.id === target)) return setStatus("選択した移動先が見つかりません。", true);
-        let event = "";
-        if (!target) {
-          const events = working.events ?? [];
-          if (!events.length) return setStatus("現在のJSONに既存イベントがないため、調査領域を作成できません。移動先シーンを指定するか、後続工程でイベントを用意してください。", true);
-          event = window.prompt(`既存イベントIDを指定してください。\n${events.map(item => `${item.id}：${item.scene ?? "共通"}`).join("\n")}`, events[0].id) ?? "";
-          if (!event || !events.some(item => item.id === event)) return setStatus("既存イベントを選択しなかったため、領域を作成しませんでした。", true);
-        }
+        drag = null; hotspotCreationArmed = false; if (width < 0.015 || height < 0.015) { render(); return; }
         const point = relativePoint(x, y, rect);
-        replaceData(() => { const current = scene(); current.hotspots ??= []; current.hotspots.push({ id, label: label || id, x: clamp(point.x, 0, 1), y: clamp(point.y, 0, 1), width: clamp(width, 0.01, 1), height: clamp(height, 0.01, 1), ...(target ? { to: target } : { event }) }); }); selectedItem = { kind: "hotspot", id }; render(); return;
+        const id = nextItemId("hotspot"), target = working.scenes.find(entry => entry.id !== selectedId)?.id ?? selectedId;
+        replaceData(() => { const current = scene(); current.hotspots ??= []; current.hotspots.push({ id, label: "新しい領域", display: "transparent", x: clamp(point.x, 0, 1), y: clamp(point.y, 0, 1), width: clamp(width, 0.01, 1), height: clamp(height, 0.01, 1), to: target }); }); selectedItem = { kind: "hotspot", id }; render(); setStatus("領域を作成しました。右側で表示形式とクリック時の処理を設定してください。"); return;
       }
       const changed = drag.moved, beforeData = drag.beforeData; drag = null;
       if (changed) { undoStack.push(beforeData); if (undoStack.length > 40) undoStack.shift(); redoStack = []; markDirty(); }
@@ -350,11 +357,11 @@ const geneOrderStoryEditor = (() => {
       const list = el("div", undefined, "goe-story-item-list");
       for (const item of [...(current.objects ?? []).map(value => ({ ...value, kind: "object" })), ...(current.hotspots ?? []).map(value => ({ ...value, kind: "hotspot" }))]) {
         const b = button(`${item.kind === "object" ? "◆" : "▱"} ${item.label || item.id}　${item.id}`, () => { selectedItem = { kind: item.kind, id: item.id }; render(); });
-        b.textContent = `${item.kind === "object" ? item.type === "gene" ? "GENE" : "画像" : "領域"} ${item.label || item.id}｜${item.image || item.characterId || (item.to ? `移動先 ${item.to}` : "調査範囲")}｜${item.kind === "object" ? `${item.visible === false ? "非表示" : "表示"}・L${item.layer ?? 1}` : "ホットスポット"}｜${item.id}`;
+        b.textContent = `${item.kind === "object" ? item.type === "gene" ? "GENE" : "画像" : "領域"} ${item.label || item.id}｜${item.image || item.characterId || (item.to ? `移動先 ${item.to}` : item.map === "floor" ? "所属棟MAP" : item.event ? `イベント ${item.event}` : "調査範囲")}｜${item.kind === "object" ? `${item.visible === false ? "非表示" : "表示"}・L${item.layer ?? 1}` : item.display === "button" ? "テキストボタン" : "透明領域"}｜${item.id}`;
         b.classList.toggle("is-active", selectedItem?.id === item.id); list.append(b);
       }
       panel.append(el("h3", "配置一覧"), list);
-      const actions = el("div", undefined, "goe-story-actions"); actions.append(button("GENEを配置", addGene), button("汎用画像を配置", addObject), button("移動・調査領域", createHotspot), button("選択を複製", duplicateItem), button("選択を削除", removeSelected)); panel.append(actions);
+      const actions = el("div", undefined, "goe-story-actions"); actions.append(button("GENEを配置", addGene), button("汎用画像を配置", addObject), button(hotspotCreationArmed ? "領域作成をキャンセル" : "移動・調査領域を作成", createHotspot), button("選択を複製", duplicateItem), button("選択を削除", removeSelected)); panel.append(actions);
       if (!obj && !spot) { panel.append(el("p", "一覧または背景上で配置を選択してください。")); return; }
       const item = obj ?? spot; panel.append(el("h3", `${obj ? "配置オブジェクト" : "領域"}：${item.id}`));
       const edit = (key, labelText, type = "number", min = 0, max = 1, step = "0.01") => {
@@ -366,9 +373,24 @@ const geneOrderStoryEditor = (() => {
       };
       edit("label", "表示名", "text"); ratioEdit("x", "X位置（背景の左から％）"); ratioEdit("y", "Y位置（背景の上から％）"); ratioEdit("width", "表示幅（背景幅の％）", 1);
       if (spot) {
+        const settingsStart = panel.childElementCount;
         ratioEdit("height", "領域の高さ（背景高さの％）", 1);
-        panel.append(selectField("移動先", item.to ?? "", [["", "調査領域（移動なし）"], ...working.scenes.filter(entry => entry.id !== selectedId).map(entry => [entry.id, `${entry.name} (${entry.id})`])], value => replaceData(() => { if (value) item.to = value; else delete item.to; })));
-        const eventIds = (working.events ?? []).map(event => [event.id, event.id]); panel.append(selectField("既存イベント", item.event ?? "", [["", "なし"], ...eventIds], value => replaceData(() => { if (value) { delete item.to; item.event = value; } else delete item.event; })));
+        panel.append(selectField("表示形式", item.display ?? "transparent", [["transparent", "透明なクリック領域"], ["button", "テキスト付きボタン"]], value => replaceData(() => { item.display = value; if (value === "button" && !item.text) item.text = item.label; })));
+        if (item.display === "button") edit("text", "ボタンに表示するテキスト", "text");
+        const actionType = item.map === "floor" ? "floorMap" : item.event ? "event" : "scene";
+        panel.append(selectField("クリック時の処理", actionType, [["scene", "指定シーンへ移動"], ["floorMap", "所属棟フロアMAPを開く"], ["event", "指定イベントを実行"]], value => replaceData(() => {
+          delete item.to; delete item.event; delete item.map;
+          if (value === "floorMap") item.map = "floor";
+          else if (value === "scene") item.to = working.scenes.find(entry => entry.id !== selectedId)?.id ?? selectedId;
+          else item.event = working.events?.find(event => event.scene === selectedId)?.id ?? "";
+        })));
+        if (actionType === "scene") panel.append(selectField("移動先シーン", item.to ?? "", working.scenes.filter(entry => entry.id !== selectedId).map(entry => [entry.id, `${entry.name} (${entry.id})`]), value => replaceData(() => { item.to = value; })));
+        if (actionType === "event") panel.append(selectField("実行イベント", item.event ?? "", (working.events ?? []).filter(event => event.scene === selectedId).map(event => [event.id, `${event.id} (${event.scene})`]), value => replaceData(() => { item.event = value; })));
+        if (actionType === "floorMap") panel.append(el("p", "このシーンが現在の部屋としてMAPデータに登録されている場合、所属棟のフロアMAPを開きます。"));
+        const settings = el("section", undefined, "goe-story-control-group");
+        settings.append(el("h4", "表示とクリック動作"), el("p", "背景上のボタン表示と、押したときの処理をまとめて設定します。"));
+        while (panel.children.length > settingsStart) settings.append(panel.children[settingsStart]);
+        panel.append(settings);
       } else {
         panel.append(selectField("アンカー", item.anchor ?? "bottom-center", anchors.map(value => [value, value]), value => replaceData(() => { item.anchor = value; })),
           inputField("レイヤー", item.layer ?? 1, value => replaceData(() => { if (Number.isSafeInteger(value) && value >= 0) item.layer = value; }), "number", { min: 0, step: 1, "data-prop": "layer" }),
@@ -406,7 +428,12 @@ const geneOrderStoryEditor = (() => {
       const path = window.prompt("プロジェクト相対画像パスを入力してください。", "./asset/story/object/"); if (path === null) return;
       const id = nextItemId("object"); replaceData(() => { const current = scene(); current.objects ??= []; current.objects.push({ id, type: "object", label: id, image: path, imageMode: "static", x: 0.5, y: 0.75, width: 0.12, anchor: "bottom-center", layer: 2, visible: true, flipX: false, opacity: 1, clickable: true }); }); selectedItem = { kind: "object", id }; render();
     }
-    function createHotspot() { setStatus("背景上をドラッグして矩形領域を作成してください。"); }
+    function createHotspot() {
+      if (mode !== "edit") { mode = "edit"; $("[data-story-mode]").textContent = "プレビュー"; }
+      hotspotCreationArmed = !hotspotCreationArmed;
+      render();
+      setStatus(hotspotCreationArmed ? "背景プレビュー上をドラッグして領域を作成してください。もう一度ボタンを押すとキャンセルします。" : "領域の作成をキャンセルしました。");
+    }
     function duplicateItem() {
       const item = selectedObject() ?? selectedHotspot(); if (!item) return;
       if ((item.event || item.to) && !window.confirm(`複製すると参照も引き継がれます。${item.event ? `イベント ${item.event} ` : ""}${item.to ? `移動先 ${item.to} ` : ""}を複製先でも共有します。続けますか？`)) return;
@@ -415,6 +442,7 @@ const geneOrderStoryEditor = (() => {
     }
     const currentDialogue = () => (working?.dialogues ?? []).find(dialogue => dialogue.id === selectedDialogueId) ?? null;
     function setEditorTab(tab) {
+      hotspotCreationArmed = false;
       editorTab = tab;
       if (assetTarget) assetTarget.value = tab === "dialogues" ? dialogueAssetTarget?.value ?? "portrait" : "background";
       sceneLayout.hidden = tab !== "scenes";
@@ -517,7 +545,7 @@ const geneOrderStoryEditor = (() => {
       renderList(); renderCanvas(); renderDetails();
       sceneList.scrollTop = sceneScroll; const list = $(".goe-story-item-list"); if (list) list.scrollTop = itemScroll;
     }
-    function installData(data, label) { working = clone(data); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedDialogueId = working.dialogues?.[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; previewSceneId = selectedId; selectedEventId = working.events?.[0]?.id ?? ""; selectedItem = null; editorTab = "scenes"; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件・会話 ${working.dialogues?.length ?? 0} 件。元ファイルは変更されません。`); }
+    function installData(data, label) { hotspotCreationArmed = false; working = clone(data); source = label; dirty = false; selectedId = working.scenes[0]?.id ?? ""; selectedDialogueId = working.dialogues?.[0]?.id ?? ""; selectedLineIndex = previewLineIndex = 0; previewSceneId = selectedId; selectedEventId = working.events?.[0]?.id ?? ""; selectedItem = null; editorTab = "scenes"; undoStack = []; redoStack = []; refreshSourceLabel(); render(); setStatus(`読み込みました。シーン ${working.scenes.length} 件・会話 ${working.dialogues?.length ?? 0} 件。元ファイルは変更されません。`); }
     function mayReplace() { return !dirty || window.confirm("未保存の変更を破棄して別のストーリーデータを読み込みますか？"); }
     async function loadUrl(url, label) { if (!mayReplace()) return; try { const response = await fetch(url, { cache: "no-store" }); if (!response.ok) throw new Error(`HTTP ${response.status}`); installData(parse(await response.text()), label); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } }
     async function loadFile(file) { if (!file) return; try { const data = parse(await file.text()); if (mayReplace()) installData(data, `ファイル：${file.name}`); } catch (error) { setStatus(`読み込みに失敗しました。編集中データは保持しました。${error.message}`, true); } finally { fileInput.value = ""; } }
@@ -565,7 +593,7 @@ const geneOrderStoryEditor = (() => {
     openButton.addEventListener("click", show); $("[data-story-close]").addEventListener("click", hide);
     $("[data-story-main-load]").addEventListener("click", () => loadUrl("./data/story/story.json", "本編 data/story/story.json")); $("[data-story-dev-load]").addEventListener("click", () => loadUrl("./data/story/dev/s9d-integration.json", "開発検証 data/story/dev/s9d-integration.json"));
     $("[data-story-file-open]").addEventListener("click", () => fileInput.click()); $("[data-story-export]").addEventListener("click", exportData); fileInput.addEventListener("change", () => loadFile(fileInput.files?.[0])); search.addEventListener("input", renderList);
-    $("[data-story-mode]").addEventListener("click", event => { mode = mode === "edit" ? "preview" : "edit"; event.currentTarget.textContent = mode === "edit" ? "プレビュー" : "編集モード"; render(); });
+    $("[data-story-mode]").addEventListener("click", event => { mode = mode === "edit" ? "preview" : "edit"; hotspotCreationArmed = false; event.currentTarget.textContent = mode === "edit" ? "プレビュー" : "編集モード"; render(); });
     $("[data-story-assets]") && renderAssetPanel(); renderAssetPanel($("[data-story-dialogue-assets]"));
     window.addEventListener("keydown", event => { if (root.hidden || !working) return; if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); event.shiftKey ? redoAction() : undo(); } });
   }

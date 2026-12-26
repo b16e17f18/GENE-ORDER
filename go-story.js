@@ -54,10 +54,16 @@ const geneOrderStory = (() => {
         ids.add(object.id);
       }
       for (const spot of scene.hotspots) {
-        if (!nonempty(spot?.id) || ids.has(spot.id) || !nonempty(spot.label) ||
-            (spot.event === undefined ? !scenes.has(spot.to) : spot.to !== undefined)) {
+        const actionCount = [spot?.to !== undefined, spot?.event !== undefined, spot?.map !== undefined].filter(Boolean).length;
+        if (!nonempty(spot?.id) || ids.has(spot.id) || !nonempty(spot.label) || actionCount !== 1 ||
+            spot.to !== undefined && !scenes.has(spot.to) || spot.map !== undefined && spot.map !== "floor" ||
+            spot.display !== undefined && !["transparent", "button"].includes(spot.display) ||
+            spot.text !== undefined && (typeof spot.text !== "string" || spot.text.length > 80) ||
+            spot.display === "button" && !spot.text?.trim()) {
           throw new Error(scene.id + " の範囲ID、名称または移動先が不正です。");
         }
+        if (spot.event !== undefined && !data.events?.some(event => event.id === spot.event && event.scene === scene.id)) throw new Error(scene.id + " のホットスポットイベントは同じシーンに所属する既存イベントを指定してください。");
+        if (spot.map === "floor" && mapData && !Object.values(mapData.buildings ?? {}).some(building => building.rooms.some(room => room.sceneId === scene.id))) throw new Error(scene.id + " は棟フロアMAPに登録されていません。");
         ids.add(spot.id);
         const { x, y, width, height } = spot;
         if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 ||
@@ -145,7 +151,7 @@ const geneOrderStory = (() => {
       if (!Array.isArray(floor.rooms) || !validateMapCondition(building.enabledIf) || !validateMapCondition(floor.enabledIf)) throw new Error(building.id + "棟のフロア定義が不正です。");
       const ids = new Set();
       for (const room of floor.rooms) {
-        if (!nonempty(room.id) || ids.has(room.id) || !validPoints(room.points) || typeof room.visitable !== "boolean" || !validateMapCondition(room.enabledIf) || room.sceneId !== null && room.sceneId !== undefined && !scenes.has(room.sceneId)) throw new Error(building.id + "棟の部屋定義が不正です。");
+        if (!nonempty(room.id) || ids.has(room.id) || !validPoints(room.points) || typeof room.visitable !== "boolean" || !validateMapCondition(room.enabledIf) || room.sceneId !== null && room.sceneId !== undefined && !nonempty(room.sceneId)) throw new Error(building.id + "棟の部屋定義が不正です。");
         ids.add(room.id);
         if (room.sceneId) roomIds.set(room.sceneId, { buildingId: building.id, roomId: room.id });
       }
@@ -933,7 +939,7 @@ const geneOrderStory = (() => {
         polygon.setAttribute("points", mapPolygon(room.points)); polygon.setAttribute("tabindex", "0");
         polygon.setAttribute("role", "button"); polygon.setAttribute("aria-label", room.floor + " " + room.name);
         polygon.classList.add("go-story-map-target");
-        const allowed = room.visitable === true && building.visitable !== false && engine.matches(building.enabledIf) && engine.matches(room.enabledIf);
+        const allowed = room.visitable === true && building.visitable !== false && engine.matches(building.enabledIf) && engine.matches(room.enabledIf) && !!room.sceneId && sceneMap?.has(room.sceneId);
         polygon.classList.add(allowed ? "is-available" : "is-locked");
         polygon.setAttribute("aria-disabled", String(!allowed)); polygon.setAttribute("tabindex", allowed ? "0" : "-1");
         if (room.sceneId === current?.id) polygon.classList.add("is-current");
@@ -963,12 +969,13 @@ const geneOrderStory = (() => {
     }
     function openInstituteMap() { if (engine && !engine.busy) renderMapCampus(); }
     instituteMapButton.addEventListener("click", openInstituteMap);
-    roomMapButton.addEventListener("click", () => {
+    function openRoomMap() {
       if (engine?.busy) return;
       const entry = Object.entries(instituteMap?.buildings ?? {}).flatMap(([buildingId, building]) =>
         building.rooms.filter(room => room.sceneId === current?.id).map(room => ({ buildingId, room }))).at(0);
       if (entry) renderMapBuilding(entry.buildingId);
-    });
+    }
+    roomMapButton.addEventListener("click", openRoomMap);
     const mapDataUrl = "./data/story/institute-map.json";
 
     function refresh(busy, count, total) {
@@ -997,6 +1004,7 @@ const geneOrderStory = (() => {
     function trigger(action) {
       if (!engine || engine.busy) return;
       notice = "";
+      if (action?.map === "floor") { openRoomMap(); return; }
       return engine.run(action);
     }
 
@@ -1082,9 +1090,10 @@ async function enter(scene, signal) {
       for (const spot of current.hotspots) {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "go-story-hotspot";
-        button.setAttribute("aria-label", spot.label);
-        if (spot.marker) button.textContent = spot.marker;
+        button.className = "go-story-hotspot" + (spot.display === "button" ? " is-button" : "");
+        button.setAttribute("aria-label", spot.display === "button" ? spot.text : spot.label);
+        if (spot.display === "button") button.textContent = spot.text;
+        else if (spot.marker) button.textContent = spot.marker;
         Object.assign(button.style, {
           left: spot.x * 100 + "%", top: spot.y * 100 + "%",
           width: spot.width * 100 + "%", height: spot.height * 100 + "%"

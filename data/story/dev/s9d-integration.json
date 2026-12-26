@@ -39,7 +39,21 @@
         {"id":"s9d_start_battle","label":"総SLOT250・5個体の模擬戦を開始","x":0.56,"y":0.32,"width":0.34,"height":0.46,"event":"s9d_start_battle_event","enabledIf":{"flag":"s9d_ready"}},
         {"id":"s9d_battle_return","label":"特命調査室へ戻る","x":0.02,"y":0.02,"width":0.22,"height":0.18,"to":"s9d_office"}
       ]
-    }
+    },
+    {
+      "id":"special_office","name":"特命調査室","background":"./asset/story/background/modern_special_investigation_office_01.webp",
+      "facilities":{"geneOrder":true,"skillChange":true,"geneAssist":false,"equipmentChange":false},
+      "hotspots":[{"id":"player_desk","label":"主人公デスクへ","x":0.02,"y":0.49,"width":0.28,"height":0.28,"to":"player_desk"}],
+      "objects":[]
+    },
+    {"id":"special_research_lab","name":"特命研究室","background":"./asset/story/background/modern_special_research_lab_01.webp","hotspots":[],"objects":[]},
+    {"id":"records_room","name":"資料管理室","background":"./asset/story/background/modern_records_management_office_01.webp","hotspots":[],"objects":[]},
+    {"id":"reagent_room","name":"薬剤室","background":"./asset/story/background/modern_pharmacy_01.webp","hotspots":[],"objects":[]},
+    {"id":"break_room","name":"休憩室","background":"./asset/story/background/modern_break_room_01.webp","hotspots":[],"objects":[]},
+    {"id":"materials_section","name":"資材課","background":"./asset/story/background/modern_materials_management_office_01.webp","hotspots":[],"objects":[]},
+    {"id":"player_desk","name":"主人公デスク","background":"./asset/story/background/modern_save_point_01.webp",
+      "hotspots":[{"id":"return_special_office","label":"特命調査室へ戻る","display":"button","text":"特命調査室へ戻る","x":0.02,"y":0.02,"width":0.28,"height":0.1,"to":"special_office"}],"objects":[]},
+    {"id":"smoking_area","name":"喫煙室","background":"./asset/story/background/modern_smoking_area_01.webp","hotspots":[],"objects":[]}
   ],
   "objects": [],
   "dialogues": [

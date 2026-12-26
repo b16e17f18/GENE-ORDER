@@ -129,6 +129,33 @@ test("hotspot scene IDs stay strings and scene list changes preserve event data"
   assert.equal(editor.validate({ ...data, scenes: data.scenes.filter(scene => scene.id !== "forest_entrance") }).errors.some(message => message.includes("移動先がありません")), true);
 });
 
+test("hotspots support visible buttons and floor-map actions while preserving legacy transparent areas", () => {
+  const data = { start: "special_office", scenes: [
+    { id: "special_office", name: "特命調査室", background: "./asset/office.png", hotspots: [
+      { id: "old_door", label: "出口", x: .1, y: .2, width: .3, height: .4, to: "forest" },
+      { id: "floor_map", label: "所属棟MAP", display: "button", text: "フロアマップへ", x: .7, y: .05, width: .2, height: .1, map: "floor", visibleIf: { flag: "ready" }, enabledIf: { dayAtLeast: 1 } },
+      { id: "inspect", label: "調査", display: "button", text: "調査する", x: .1, y: .7, width: .25, height: .1, event: "inspect" }
+    ], objects: [] },
+    { id: "forest", name: "森林", background: "./asset/forest.png", hotspots: [], objects: [] }
+  ], events: [{ id: "inspect", scene: "special_office", actions: [{ type: "setFlag", flag: "ready", value: true }] }] };
+  assert.deepEqual(editor.validate(data).errors, []);
+  const roundTrip = editor.parse(editor.serialize(data));
+  assert.equal(roundTrip.scenes[0].hotspots[0].display, undefined);
+  assert.equal(roundTrip.scenes[0].hotspots[1].map, "floor");
+  assert.equal(roundTrip.scenes[0].hotspots[1].text, "フロアマップへ");
+  assert.deepEqual(roundTrip.scenes[0].hotspots[1].visibleIf, { flag: "ready" });
+  assert.deepEqual(roundTrip.scenes[0].hotspots[1].enabledIf, { dayAtLeast: 1 });
+});
+
+test("hotspot button text and action must be unambiguous", () => {
+  const base = { start: "office", scenes: [{ id: "office", name: "事務室", background: "./asset/office.png", hotspots: [], objects: [] }], events: [] };
+  const button = { id: "bad", label: "ボタン", display: "button", text: "", x: 0, y: 0, width: .2, height: .1, map: "floor" };
+  const missingText = editor.validate({ ...base, scenes: [{ ...base.scenes[0], hotspots: [button] }] });
+  assert.ok(missingText.errors.some(message => message.includes("ボタン表示テキスト")));
+  const ambiguous = editor.validate({ ...base, scenes: [{ ...base.scenes[0], hotspots: [{ ...button, text: "開く", to: "office" }] }] });
+  assert.ok(ambiguous.errors.some(message => message.includes("いずれか1つ")));
+});
+
 test("dialogue portrait edits preserve script data and round-trip through the story JSON", () => {
   const data = { start: "office", scenes: [{ id: "office", name: "Office", background: "./asset/bg.png", hotspots: [], objects: [] }],
     dialogues: [{ id: "intro", lines: [{ speaker: "デイビッド", text: "調査を始めよう。", customLine: true }], customDialogue: "keep" }],
