@@ -60,8 +60,8 @@ MHBのGitHub版[passive.js](https://github.com/b16e17f18/MHB/blob/main/passive.j
 - 能力はpa/pd/sa/sd/spと正式ID、PA/PD/SA/SD/SPを受け付ける。debuff_immunityは旧pd_down等も維持し、allは5能力の低下に対応する。相手由来のみ防ぎ、自分や同陣営の技・パッシブによる低下は防がない。有効量>0（通常1）というGO従来の判定を維持する。
 - status_immunityとstatus_damage_immunityはpoison/burn/paralysis/frostbite/sleepまたはall。前者は付与自体を防ぎ、後者は状態・能力補正・持続消費を維持して継続ダメージだけ防ぐ。bindは状態異常枠ではないためallによる継続ダメージ無効の対象外。これらの新しい免疫フラグ、heal_block、critical_immunityはCSVで許されるvalue=0でも定義の存在を利用する。
 - on_status_stat_stageはconditionNへ正式状態異常IDまたはallを指定する。ユーザー回答どおり、新規付与だけでなく再付与・残り期間更新でも発動する。免疫で付与されなかった場合は発動しない。
-- contact_damage_reflect／damage_lifestealのtargetはphysical/special/all。新しい接触・非接触の分類を推測で追加しない。反射は反射側の最大HP×CSV割合を切り捨てる（1未満は0）。本体HPへの直接被弾時だけ発動し、デコイ・回避・無効は対象外。反射ダメージから再び被弾パッシブを呼ばず、連鎖させない。MHBの反撃およびGO既存被弾パッシブに合わせ、被弾側が戦闘不能なら反射しない。
-- ENは既存のchangeEnergyで0〜MAX_ENERGYへ制限する。登場時相手EN減少は吸収ではなく、使用者のENは増やさない。撃破時EN回復は自分の直接攻撃で本体を倒し、使用者が生存している時に1回だけ。毒・反射・デコイ破壊で付与しない。
+- contact_damage_reflect／damage_lifestealのtargetはphysical/special/all。新しい接触・非接触の分類を推測で追加しない。反射は攻撃者の最大HP×CSV割合を切り捨てる（1未満は0）。本体HPへの直接被弾時だけ発動し、デコイ・回避・無効は対象外。反射ダメージから再び被弾パッシブを呼ばず、連鎖させない。被弾者が致死ダメージで戦闘不能になっても成立した直接被弾に反射し、相打ちを許容する。
+- ENは既存のchangeEnergyで0〜MAX_ENERGYへ制限する。登場時相手EN減少は吸収ではなく、使用者のENは増やさない。撃破時EN回復は自分の直接攻撃で本体を倒した時に1回発動し、反射による相打ちでも処理する。毒・反射・デコイ破壊だけでは付与しない。
 - critical_immunityは定義・正規化とcriticalBlock判定APIに対応する。GOには急所の追加ダメージ・急所乱数自体がないため、今回それを新設しない。このタイプだけは現行戦闘で適用すべき急所加算がない。
 
 ## 処理順

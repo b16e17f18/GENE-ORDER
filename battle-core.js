@@ -1253,9 +1253,9 @@ const geneOrderBattle = (() => {
     targetAfter.hp+=actualHeal;
     const lifestealHeal=lifestealEffects(actorAfter,move,actualDamage,actorAfter.hp).reduce((n,e)=>n+e.recovered,0);
     actorAfter.hp+=lifestealHeal;
-    if(stageFormsProcessed&&actualDamage>0){applyPassiveStages(targetAfter,opposingSide(side),'body-hit',formEvents,{move});if(!actorAfter.fainted&&!targetAfter.fainted)applyPassiveStages(actorAfter,side,'hit-enemy-stage',formEvents,{move,target:targetAfter});}
+    if(stageFormsProcessed&&actualDamage>0){applyPassiveStages(targetAfter,opposingSide(side),'body-hit',formEvents,{move});applyPassiveStages(actorAfter,side,'hit-enemy-stage',formEvents,{move,target:targetAfter});}
     let contactResponseDamage=0;
-    for(const entry of contactEffects(targetAfter,move,actualDamage,targetAfter.hp,actorAfter.hp)) contactResponseDamage+=applyHPDamage(actorAfter,entry.damage,{side,events:formEvents});
+    for(const entry of contactEffects(targetAfter,move,actualDamage,actorAfter.hp,actorAfter.maxHp)) contactResponseDamage+=applyHPDamage(actorAfter,entry.damage,{side,events:formEvents});
     const responseDamage=contactResponseDamage+applyHPDamage(actorAfter,result.response?.damage??0,{side,events:formEvents});
     let actorHp=actorAfter.hp,targetHp=targetAfter.hp;
     const hpEffects = [];
@@ -1327,7 +1327,7 @@ const geneOrderBattle = (() => {
     let targetHp = defender.hp - actualDamage + actualHeal;
     const lifestealHeal = lifestealEffects(actor, move, actualDamage, actorHp).reduce((n, e) => n + e.recovered, 0);
     actorHp += lifestealHeal;
-    const contactResponseDamage = contactEffects(defender, move, actualDamage, targetHp, actorHp).reduce((n, e) => n + e.damage, 0);
+    const contactResponseDamage = contactEffects(defender, move, actualDamage, actorHp, actor.maxHp).reduce((n, e) => n + e.damage, 0);
     actorHp -= contactResponseDamage;
     const responseDamage = contactResponseDamage + Math.min(actorHp, result.response?.damage ?? 0);
     actorHp -= responseDamage - contactResponseDamage;
@@ -1637,7 +1637,8 @@ const geneOrderBattle = (() => {
   }
 
   function applyPassiveStages(fighter, side, phase, events, { move, target = fighter } = {}) {
-    if (fighter.fainted || target.fainted) return;
+    const directHitPhase = phase === "body-hit" || phase === "hit-enemy-stage";
+    if (!directHitPhase && (fighter.fainted || target.fainted)) return;
     const targetSide = target === fighter ? side : opposingSide(side);
     const effects = phase === "after-use" ? geneOrderPassives.useStageEffects(fighter, move) :
       geneOrderPassives.matching(fighter, phase, (effect) => !move || moveHasElement(move, effect.element));
@@ -1741,11 +1742,11 @@ const geneOrderBattle = (() => {
     return result;
   }
 
-  function contactEffects(fighter, move, damage, hp, attackerHp) {
+  function contactEffects(fighter, move, damage, attackerHp, attackerMaxHp) {
     const result = [];
-    if (hp <= 0 || damage <= 0) return result;
+    if (damage <= 0) return result;
     for (const effect of geneOrderPassives.attackEffects(fighter, "after-body-hit", move)) {
-      const reflected = Math.max(0, Math.min(attackerHp, Math.floor(fighter.maxHp * effect.value)));
+      const reflected = Math.max(0, Math.min(attackerHp, Math.floor(attackerMaxHp * effect.value)));
       if (reflected) { result.push({ effect, damage: reflected }); attackerHp -= reflected; }
     }
     return result;
@@ -1758,7 +1759,6 @@ const geneOrderBattle = (() => {
   function applyBodyHitPassives(battle, side, attacker, defender, move, events, actualDamage) {
     const targetSide = opposingSide(side);
     applyPassiveStages(defender, targetSide, "body-hit", events, { move });
-    if (defender.fainted || attacker.fainted) return;
     for (const effect of geneOrderPassives.matching(defender, "body-hit-energy")) {
       restorePassiveEnergy(defender, targetSide, effect, events);
     }
@@ -1770,7 +1770,7 @@ const geneOrderBattle = (() => {
       geneOrderPassives.activate(defender, targetSide, effect, events, { target: attacker.base.name });
       applyStatus(attacker, definition, { side, actor: attacker.base.name, effect: effect.statusId }, events);
     }
-    for (const entry of contactEffects(defender, move, actualDamage, defender.hp, attacker.hp)) {
+    for (const entry of contactEffects(defender, move, actualDamage, attacker.hp, attacker.maxHp)) {
       geneOrderPassives.activate(defender, targetSide, entry.effect, events);
       damageEvent(attacker,entry.damage,side,events,{type:"reflected",side:targetSide,actor:defender.base.name,target:attacker.base.name,source:"passive"});
     }
@@ -2482,7 +2482,7 @@ const geneOrderBattle = (() => {
       if (!pending && !actor.fainted) applyPassiveStages(actor, side, "after-use", events, { move });
       applyAttackElementChange(actor, move, result.reason, side, events);
       const defenderJustFainted = defender.fainted && !defenderWasFainted;
-      if (defenderJustFainted && actualDamage > 0 && !actor.fainted) {
+      if (defenderJustFainted && move.category === "attack" && actualDamage > 0 && result.reason === "hit") {
         for (const effect of geneOrderPassives.matching(actor, "on-ko")) {
           if (effect.handler === "on_ko_stat_stage") {
             const delta = changeStage(actor, effect.stat, effect.value, { source: actor, side, events });
@@ -2727,6 +2727,10 @@ function powerRuleMultiplier(ruleGroup, move, actor, target, powerRules) {
 }
 
 function powerRuleValue(ruleGroup, move, actor, target) {
+  const definition = geneOrderPowerRules.reference(ruleGroup);
+  if (definition && !["fainted_count", "switched", "battle_turn"].includes(definition.metric)) {
+    return geneOrderBattle.powerReferenceValue(ruleGroup, actor, target, { move });
+  }
   if (ruleGroup === "speed_ratio") {
     return speedRatioValue(actor, target, ruleGroup, move);
   }
@@ -2788,9 +2792,11 @@ function powerRuleMatchesValue(ruleGroup, rule, value) {
   if (rule.max_ratio !== null && rule.min_ratio === rule.max_ratio) {
     return value === rule.min_ratio;
   }
+  const definition = geneOrderPowerRules.reference(ruleGroup);
+  if (definition?.metric === "hp_percent") value = Math.floor(value);
   if (value < rule.min_ratio) return false;
   if (rule.max_ratio === null) return true;
-  if (ruleGroup === "hp_ratio") return value <= rule.max_ratio;
+  if (ruleGroup === "hp_ratio" || definition?.metric === "hp_percent") return value <= rule.max_ratio;
   return value < rule.max_ratio;
 }
 

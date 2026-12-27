@@ -1707,7 +1707,7 @@ const geneOrderAI = (() => {
     const cost = go.effectiveMoveCost(actor, move, board.turn);
     const damage = (forecast.damageRange?.min ?? forecast.actualDamage) * config.BODY_WEIGHT + (forecast.decoyDamage ?? 0) * config.DECOY_WEIGHT;
     const targetHp = forecast.targetHp;
-    const endsKo = move.category === "attack" && !release && target.hp > 0 && targetHp === 0 && forecast.actorHp > 0;
+    const endsKo = move.category === "attack" && !release && target.hp > 0 && targetHp === 0;
     const koConfidence = endsKo ? (1 - risk) * (target.pending ? 1 : config.PUBLIC_ATTACK_WEIGHT) : 0;
     const healing = result.lifestealHeal + result.hpEffects.reduce((sum, effect) => sum +
       (effect.target === "self" ? 1 : -1) * effect.delta * effect.chance / 100, 0);
@@ -1719,7 +1719,7 @@ const geneOrderAI = (() => {
     const targetEnd = recoveryAllowed ? go.previewTurnEndRecovery(forecast.targetAfter??target, forecast.targetHp, { fields: go.fieldEffectsForSide(board, otherSide(side)).values(), turn: board.turn }) : { hp: forecast.targetHp, recovered: 0 };
     const recoveryValue = actorEnd.recovered * healWeight * enemyAiTypeMultiplier(config, "HEAL_SCORE_MULTIPLIER")
       - targetEnd.recovered * config.BODY_WEIGHT;
-    const toxic = result.actualDamage > 0 && result.targetHp > 0
+    const toxic = result.actualDamage > 0
       ? geneOrderPassives.matching(target, "body-hit-status", (effect) => effect.condition.attackType === move.attack_type)
         .reduce((sum, effect) => {
           if (go.statusApplicationBlock(actor, effect.statusId, board.turn)) return sum;

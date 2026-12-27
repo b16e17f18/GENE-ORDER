@@ -350,12 +350,16 @@ const geneOrderPowerRules = (() => {
   function normalize(row) {
     return { ...row, min_ratio: Number(row.min_ratio), max_ratio: row.max_ratio == null || String(row.max_ratio).trim() === "" ? null : Number(row.max_ratio), power_multiplier: Number(row.power_multiplier) };
   }
-  const contains = (row, value) => row.min_ratio === row.max_ratio ? value === row.min_ratio : value >= row.min_ratio && (row.max_ratio === null || value < row.max_ratio);
+  const contains = (row, value, inclusiveMax = false) => row.min_ratio === row.max_ratio ? value === row.min_ratio :
+    value >= row.min_ratio && (row.max_ratio === null || (inclusiveMax ? value <= row.max_ratio : value < row.max_ratio));
   function at(group, rows, value) {
     const definition = reference(group);
     if (!definition || !Number.isFinite(value) || value < (definition.domain.min ?? 0) || value > definition.domain.max ||
       definition.domain.integer && !Number.isSafeInteger(value)) return null;
-    return rows.map(normalize).find(row => Number.isFinite(row.power_multiplier) && row.power_multiplier > 0 && contains(row, value)) ?? null;
+    const percentMetric = definition.metric === "hp_percent";
+    const lookupValue = percentMetric ? Math.floor(value) : value;
+    return rows.map(normalize).find(row => Number.isFinite(row.power_multiplier) && row.power_multiplier > 0 &&
+      contains(row, lookupValue, percentMetric)) ?? null;
   }
   function issues(rows, { complete = false } = {}) {
     const errors = [], groups = new Map(), ids = new Set();
@@ -377,7 +381,9 @@ const geneOrderPowerRules = (() => {
       for (let i = 0; i < list.length; i++) for (let j = 0; j < i; j++) {
         const a = list[i], b = list[j];
         if (a.min_ratio === a.max_ratio ? contains(b, a.min_ratio) : b.min_ratio === b.max_ratio ? contains(a, b.min_ratio) :
-          Math.max(a.min_ratio, b.min_ratio) < Math.min(a.max_ratio ?? Infinity, b.max_ratio ?? Infinity)) error(a, "min_ratio", "同一グループ内の条件範囲が重複");
+          Math.max(a.min_ratio, b.min_ratio) < Math.min(a.max_ratio ?? Infinity, b.max_ratio ?? Infinity)) {
+          error(a, "min_ratio", "同一グループ内の条件範囲が重複");
+        }
       }
       const definition = reference(group);
       if (!complete || !definition || errors.some(issue => issue.group === group)) continue;

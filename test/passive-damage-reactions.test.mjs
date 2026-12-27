@@ -42,14 +42,14 @@ const give=id=>({...strike,skill_id:'give',category:'status',power:0,cost:0,prio
 
 const reflectedEvents=result=>result.events.filter(event=>event.type==='reflected'&&event.source==='passive');
 function reflectMatch(move={...strike,cost:0},foe=[['contact_damage_reflect','physical',.125]]){const b=match([],{foe,moves:[move]});const d=active(b,'enemy');d.maxHp=d.hp=401;return b;}
-test('existing physical contact reflect floors defender maximum HP percentage and matches preview once per move',()=>{
- const b=reflectMatch(),a=active(b),d=active(b,'enemy'),p=go.previewDamage(b,'player',b.skills.get('attack'));assert.equal(p.contactResponseDamage,50);const hp=a.hp,out=action(b);assert.ok(out.events.find(e=>e.type==='move').actualDamage>0);assert.equal(hp-a.hp,50);assert.equal(reflectedEvents(out).length,1);assert.equal(a.hp,p.actorHp);assert.equal(d.hp,p.targetHp);
+test('physical contact reflect floors attacker maximum HP percentage and matches preview once per move',()=>{
+ const b=reflectMatch(),a=active(b),d=active(b,'enemy'),p=go.previewDamage(b,'player',b.skills.get('attack'));assert.equal(p.contactResponseDamage,25);const hp=a.hp,out=action(b);assert.ok(out.events.find(e=>e.type==='move').actualDamage>0);assert.equal(hp-a.hp,25);assert.equal(reflectedEvents(out).length,1);assert.equal(a.hp,p.actorHp);assert.equal(d.hp,p.targetHp);
 });
 for(const reason of ['special','evaded','chart-immune','passive-immune','decoy','zero-damage'])test('physical contact reflect excludes '+reason,()=>{
  const move={...strike,cost:0,attack_type:reason==='special'?'special':'physical',element:reason==='chart-immune'?'earth':reason==='passive-immune'?'water':'none'},b=reflectMatch(move,[['contact_damage_reflect','physical',.125],...(reason==='passive-immune'?[['element_immunity','water',1]]:[])]),d=active(b,'enemy');if(reason==='evaded')d.dodgeActive=true;if(reason==='chart-immune')d.base.element_1='wind';if(reason==='decoy')d.decoy={hp:2000,maxHp:2000};if(reason==='zero-damage')d.halfGuard=100;const p=go.previewDamage(b,'player',move),hp=active(b).hp,out=action(b);assert.equal(p.contactResponseDamage,0);assert.equal(reflectedEvents(out).length,0);assert.equal(active(b).hp,hp);if(reason!=='special')assert.equal(out.events.find(e=>e.type==='move').actualDamage,0);
 });
-test('lethal body hit suppresses reflection on the defeated defender',()=>{
- const b=reflectMatch();active(b,'enemy').hp=1;const out=action(b);assert.equal(active(b,'enemy').fainted,true);assert.equal(reflectedEvents(out).length,0);assert.equal(active(b).hp,200);
+test('lethal body hit still reflects once from the defeated defender using attacker maxHP',()=>{
+ const b=reflectMatch();active(b,'enemy').hp=1;const p=go.previewDamage(b,'player',b.skills.get('attack')),out=action(b);assert.equal(active(b,'enemy').fainted,true);assert.equal(p.contactResponseDamage,25);assert.equal(reflectedEvents(out).length,1);assert.equal(active(b).hp,175);
 });
 test('reflection defeats attacker before secondary effects and never starts a reflection chain',()=>{
  const move={...strike,cost:0,effect1:'poison',effect_target1:'enemy',effect_chance1:100},b=match([['contact_damage_reflect','physical',.125]],{foe:[['contact_damage_reflect','physical',.125]],moves:[move]});active(b).hp=1;const p=go.previewDamage(b,'player',move),out=action(b);assert.equal(p.actorHp,0);assert.equal(active(b).fainted,true);assert.equal(reflectedEvents(out).length,1);assert.equal(active(b,'enemy').statuses.length,0);

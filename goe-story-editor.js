@@ -653,7 +653,7 @@ const geneOrderStoryEditor = (() => {
     sceneTabButton.classList.add("is-active");
     editorTabs.append(sceneTabButton, dialogueTabButton, eventTabButton, flagTabButton);
     $("[data-story-mode]").before(editorTabs);
-    const validationButton = button("整合性チェック", () => showValidation()); validationButton.className = "goe-story-validation-button"; $("[data-story-export]").before(validationButton);
+    const validationButton = document.createElement("button"); validationButton.type = "button"; validationButton.textContent = "整合性チェック"; validationButton.className = "goe-story-validation-button"; validationButton.addEventListener("click", () => showValidation()); $("[data-story-export]").before(validationButton);
     const validationDialog = document.createElement("dialog"); validationDialog.className = "goe-story-validation-dialog";
     validationDialog.innerHTML = '<header><h2>ストーリーデータの検証</h2><button type="button" data-validation-close>閉じる</button></header><div data-validation-results></div>';
     root.append(validationDialog); validationDialog.querySelector("[data-validation-close]").addEventListener("click", () => validationDialog.close());
@@ -670,7 +670,7 @@ const geneOrderStoryEditor = (() => {
     window.addEventListener("resize", () => { const stage = canvasHost.querySelector(".goe-story-stage"); fitStage(stage, stage?.querySelector(":scope > img")); });
     const setStatus = (message, error = false) => { status.textContent = message; status.classList.toggle("is-error", error); };
     const refreshSourceLabel = () => { sourceLabel.textContent = working ? `編集対象：${source}${dirty ? "（未保存の変更あり）" : ""}` : "編集対象：未読込"; };
-    const autosaveStatus = el("span", "自動保存：待機中", "goe-story-autosave-status"); sourceLabel.after(autosaveStatus);
+    const autosaveStatus = document.createElement("span"); autosaveStatus.textContent = "自動保存：待機中"; autosaveStatus.className = "goe-story-autosave-status"; sourceLabel.after(autosaveStatus);
     const showAutosaveStatus = text => { autosaveStatus.textContent = `自動保存：${text}`; };
     function writeDraftNow() {
       if (!working || !dirty) return false;

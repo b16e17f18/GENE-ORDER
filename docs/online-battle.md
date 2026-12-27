@@ -19,6 +19,8 @@
 | app.js／data-validation.js | CSVパース・正式データ正規化・診断を再利用。app.jsのDOMContentLoadedコールバックは実行しない |
 | dialogue-manager.js／battle-ai.js | app.jsのトップレベル生成とデータ検証のAI種別参照を満たすためロードする。対話画面・AIの行動選択は起動しない |
 
+直接攻撃の致死被弾・反射相打ちも、ローカル対戦と同じ `battle-core.js` の共通処理で解決する。被弾・命中・撃破パッシブは、実際の本体ダメージが成立した後なら攻撃者／被弾者の戦闘不能にかかわらず処理される。回避・無効化・デコイのみへのダメージ・継続ダメージは引き続き対象外で、反射の再帰発動はない。
+
 MHB用の旧グローバル関数ではなく、geneOrderBattleのAPIだけを呼ぶ。data-inline.jsは読まない。ブラウザ向けfetch、Image、localStorage、BGM、DOM描画は使わない。
 
 ## 実装したNode.js API
