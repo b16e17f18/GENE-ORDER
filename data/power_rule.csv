@@ -38,8 +38,8 @@ example_self_fainted_count_0,self_fainted_count,0,1,1
 example_self_fainted_count_1,self_fainted_count,1,,1.5
 example_self_hp_percent_0,self_hp_percent,0,50,1.5
 example_self_hp_percent_1,self_hp_percent,50,,1
-example_self_hp_percent2_0,self_hp_percent2,0,50,2
-example_self_hp_percent2_1,self_hp_percent2,50,,1
+example_self_hp_percent2_0,self_hp_percent2,0,25,3
+example_self_hp_percent2_1,self_hp_percent2,25,,1
 example_self_negative_stages_0,self_negative_stages,0,1,1
 example_self_negative_stages_1,self_negative_stages,1,,1.5
 example_self_positive_stages_0,self_positive_stages,0,1,1
@@ -62,6 +62,8 @@ example_target_fainted_count_0,target_fainted_count,0,1,1
 example_target_fainted_count_1,target_fainted_count,1,,1.5
 example_target_hp_percent_0,target_hp_percent,0,50,1.5
 example_target_hp_percent_1,target_hp_percent,50,,1
+example_target_hp_percent2_0,target_hp_percent,0,25,3
+example_target_hp_percent2_1,target_hp_percent,25,,1
 example_target_negative_stages_0,target_negative_stages,0,1,1
 example_target_negative_stages_1,target_negative_stages,1,,1.5
 example_target_positive_stages_0,target_positive_stages,0,1,1
