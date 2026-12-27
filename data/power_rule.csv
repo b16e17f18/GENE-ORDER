@@ -37,9 +37,9 @@ example_consecutive_uses_1,consecutive_uses,2,,1.5
 example_self_fainted_count_0,self_fainted_count,0,1,1
 example_self_fainted_count_1,self_fainted_count,1,,1.5
 example_self_hp_percent_0,self_hp_percent,0,50,1.5
-example_self_hp_percent_1,self_hp_percent,50,,1
-example_self_hp_percent2_0,self_hp_percent2,0,25,3
-example_self_hp_percent2_1,self_hp_percent2,25,,1
+example_self_hp_percent_1,self_hp_percent,51,,1
+example_self_hp_percent2_0,self_hp_percent__2,0,25,3
+example_self_hp_percent2_1,self_hp_percent__2,26,,1
 example_self_negative_stages_0,self_negative_stages,0,1,1
 example_self_negative_stages_1,self_negative_stages,1,,1.5
 example_self_positive_stages_0,self_positive_stages,0,1,1

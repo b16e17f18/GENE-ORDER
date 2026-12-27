@@ -966,6 +966,36 @@ test("Water absorb heals, stops hit effects, and halves non-water attacks", () =
   assert.equal(active(match).defenses.size, 0);
 });
 
+test("multiple elemental absorption guards match independently and retain one shared reduction", () => {
+  const light = { ...strike, skill_id: "test-light", element: "light" };
+  const dark = { ...strike, skill_id: "test-dark", element: "dark" };
+  const other = { ...strike, skill_id: "test-other", element: "earth" };
+  const results = [];
+  for (const ids of [["bf_light_absorb_guard", "bf_dark_absorb_guard"], ["bf_dark_absorb_guard", "bf_light_absorb_guard"]]) {
+    const match = battle({ ...assets, skills: [light, dark, other], enemy: [character({ hp: 200, element_1: "none" })] });
+    const defender = active(match, "enemy");
+    const unguardedOtherDamage = go.previewDamage(match, "player", other).damage;
+    defender.hp = 50;
+    for (const id of ids) defender.defenses.set(id, { id, definition: officialDefense.get(id), starts: match.turn, expires: match.turn + 1 });
+    const oneOrder = [light, dark, other].map(move => go.previewDamage(match, "player", move));
+    results.push(oneOrder.map(result => ({ reason: result.reason, damage: result.damage, heal: result.heal })));
+    assert.equal(oneOrder[0].reason, "absorbed");
+    assert.equal(oneOrder[1].reason, "absorbed");
+    assert.equal(oneOrder[2].reason, "hit");
+    assert.equal(oneOrder[2].damage, go.roundHalfDown(unguardedOtherDamage * 0.5));
+  }
+  assert.deepEqual(results[0], results[1]);
+  const match = battle({ ...assets, skills: [dark], player: [character({ skillIds: [dark.skill_id] })], enemy: [character({ hp: 200, element_1: "none" })] });
+  const defender = active(match, "enemy");
+  defender.hp = 50;
+  for (const id of ["bf_light_absorb_guard", "bf_dark_absorb_guard"]) defender.defenses.set(id, {
+    id, definition: officialDefense.get(id), starts: match.turn, expires: match.turn + 1,
+  });
+  const result = action(match, dark.skill_id);
+  assert.equal(result.events.filter(event => event.type === "absorbed").length, 1);
+  assert.equal(result.events.find(event => event.type === "absorbed").recovered, 150);
+});
+
 test("evasion and affinity immunity precede absorption; full HP still absorbs", () => {
   const absorb = skill("skill_012"), water = { ...strike, element: "water" };
   const match = battle({ ...assets, skills: [absorb, water],

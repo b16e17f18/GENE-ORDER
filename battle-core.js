@@ -477,7 +477,8 @@ const geneOrderBattle = (() => {
     if (immunity) return { damage: 0, decoyDamage: 0, power, reason: "passive-immune", powerPassives, immunity };
     const pierce = move.hit_type === "guard_break"
       ? effects.find((effect) => battleEffectKind(effect) === "position")?.modifier ?? GUARD_BREAK_REMAINING_CUT : 1;
-    const absorb = activeDefense(defender, "absorb", modifiers.turn ?? 1);
+    const absorbs = activeDefenses(defender, "absorb", modifiers.turn ?? 1);
+    const absorb = moveElements(move).map((element) => absorbs.find((effect) => effect.definition.element === element)).find(Boolean);
     const reflection = activeDefense(defender, "reflection", modifiers.turn ?? 1);
     const revenge = activeDefense(defender, "revenge", modifiers.turn ?? 1);
     const attackSource = references.attackStatSource === "enemy" ? defender : attacker;
@@ -497,7 +498,8 @@ const geneOrderBattle = (() => {
     const { value: defense, passives: defensePassives } = effectiveStat(defender, references.defenseStat, {
       opponent: attacker, ignoreStage: references.ignore_defense_stage || ignoreOpponentStage(defender,references.defenseStat), ignoreStatus: references.ignore_defense_status });
     const guard = activeDefense(defender, "guard", modifiers.turn ?? 1);
-    const cut = Math.max(guard?.definition.damage_cut ?? (defender.halfGuard ?? 0), absorb?.definition.damage_cut ?? 0);
+    const cut = Math.max(guard?.definition.damage_cut ?? (defender.halfGuard ?? 0),
+      ...absorbs.map((effect) => Number(effect.definition.damage_cut) || 0));
     const damagePassives = geneOrderPassives.damageModifiers(defender, move, attacker);
     const passiveMultiplier = damagePassives.reduce((multiplier, effect) => multiplier * effect.value, 1);
     const equipmentDamageEffects = [];
@@ -526,7 +528,7 @@ const geneOrderBattle = (() => {
     const virtualDamage = reason ? 0 : Math.max(1, roundHalfDown(afterEffectiveness * finalMultiplier));
     const decoy = virtualDamage > 0 ? defender.decoy : null;
     const decoyDamage = decoy ? Math.min(virtualDamage, decoy.hp) : 0;
-    const absorbed = virtualDamage > 0 && !decoy && absorb && moveHasElement(move, absorb.definition.element);
+    const absorbed = virtualDamage > 0 && !decoy && Boolean(absorb);
     const reflected = virtualDamage > 0 && !decoy && !absorbed && reflection && guardApplies(reflection.definition, move);
     const incoming = decoy || absorbed || reflected ? 0 : virtualDamage;
     // Only the direct damage to the fighter can spend this passive's use.
@@ -552,6 +554,11 @@ const geneOrderBattle = (() => {
 
   function activeDefense(fighter, kind, turn) {
     return [...(fighter.defenses?.values() ?? [])].find((effect) => activeTimed(effect, turn) &&
+      battleEffectKind(effect.definition) === kind);
+  }
+
+  function activeDefenses(fighter, kind, turn) {
+    return [...(fighter.defenses?.values() ?? [])].filter((effect) => activeTimed(effect, turn) &&
       battleEffectKind(effect.definition) === kind);
   }
 
@@ -810,7 +817,7 @@ const geneOrderBattle = (() => {
         if (!['self','enemy'].includes(target)) issues.push('技封印の対象はselfまたはenemyです。');
         for (const issue of geneOrderSkillSeals.issues(definition)) issues.push(issue.message);
       }
-      if (kind === "stat-exchange" && (move.category !== "status" || !["self", "enemy"].includes(target))) issues.push("能力交換はselfまたはenemy対象の変化技のみ");
+      if (kind === "stat-exchange" && !["self", "enemy"].includes(target)) issues.push("能力交換の対象はselfまたはenemyのみ");
       if (kind === "bind-damage" && target !== "enemy") issues.push("締め付けの対象は相手のみ");
     }
     for (const slot of slots) {
@@ -1452,6 +1459,7 @@ const geneOrderBattle = (() => {
         continue;
       }
       if (kind === "stat-exchange" && (defender.fainted || defender.hp <= 0)) continue;
+      if (kind === "stat-exchange" && move.category === "attack" && blocked) continue;
       // Attack transforms resolve after all damage responses/recoil and original KO passives.
       if (kind === "transform" && move.category === "attack") continue;
       if (kind === "equipment-steal") {
