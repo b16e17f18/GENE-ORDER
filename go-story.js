@@ -232,7 +232,7 @@ const geneOrderStory = (() => {
     const spots = new Map();
     const saved = new Map();
     const environments = new Map();
-    let current, engine, session, selectedIndividualId = null, notice = "";
+    let current, engine, session, selectedIndividualId = null, notice = "", dialogueAdvanceKey = null;
     let suspended = false;
     let instituteMap = null;
     let sceneMap = null;
@@ -1124,10 +1124,31 @@ async function enter(scene, signal) {
     function dialogue(lines, signal) {
       return new Promise((resolve, reject) => {
         let index = 0;
+        const background = stage.querySelector(":scope > img");
+        const previousBackground = background?.getAttribute("src") ?? "";
+        const previousBackgroundStyle = background ? { width: background.style.width, height: background.style.height, objectFit: background.style.objectFit } : null;
+        const overlayNodes = [];
+        const talkParent = talk.parentNode;
+        const talkNextSibling = talk.nextSibling;
+        const portraitParent = portrait.parentNode;
+        const portraitNextSibling = portrait.nextSibling;
+        stage.append(portrait);
+        stage.append(talk);
+        talk.classList.add("is-dialogue-overlay");
+        const clearPage = () => { for (const node of overlayNodes.splice(0)) node.remove(); };
         function close() {
+          clearPage();
+          stage.onclick = null;
+          dialogueAdvanceKey = null;
+          if (background) background.src = previousBackground;
+          if (background && previousBackgroundStyle) Object.assign(background.style, previousBackgroundStyle);
           talk.hidden = true;
           portrait.hidden = true;
           portrait.removeAttribute("src");
+          talk.classList.remove("is-dialogue-overlay");
+          talk.removeAttribute("style");
+          if (talkParent?.isConnected) talkParent.insertBefore(talk, talkNextSibling?.parentNode === talkParent ? talkNextSibling : null);
+          if (portraitParent?.isConnected) portraitParent.insertBefore(portrait, portraitNextSibling?.parentNode === portraitParent ? portraitNextSibling : null);
           talk.onclick = null;
           signal.removeEventListener("abort", cancel);
           title.focus({ preventScroll: true });
@@ -1142,16 +1163,47 @@ async function enter(scene, signal) {
             resolve();
             return;
           }
+          clearPage();
           const line = lines[index++];
-          talk.querySelector("strong").textContent = line.speaker;
+          if (background && typeof line.background === "string" && line.background.startsWith("./asset/") && !line.background.includes("..")) {
+            background.src = line.background; background.style.width = "100%"; background.style.height = "100%"; background.style.objectFit = "cover";
+          } else if (background) { background.src = previousBackground; if (previousBackgroundStyle) Object.assign(background.style, previousBackgroundStyle); }
+          const speaker = talk.querySelector("strong");
+          speaker.textContent = line.speakerVisible === false ? "" : line.speaker;
+          speaker.hidden = line.speakerVisible === false || !line.speaker;
           talk.querySelector("span").textContent = line.text;
           talk.querySelector("small").textContent = "▷";
+          talk.hidden = line.textbox?.visible === false;
+          talk.onclick = line.textbox?.visible === false ? null : advance;
+          stage.onclick = line.textbox?.visible === false ? advance : null;
+          dialogueAdvanceKey = advance;
+          const box = line.textbox && typeof line.textbox === "object" ? line.textbox : {};
+          talk.style.left = `${Math.max(0, Math.min(1, Number.isFinite(box.x) ? box.x : 0.03)) * 100}%`;
+          talk.style.top = `${Math.max(0, Math.min(1, Number.isFinite(box.y) ? box.y : 0.72)) * 100}%`;
+          talk.style.width = `${Math.max(0.1, Math.min(1, Number.isFinite(box.width) ? box.width : 0.94)) * 100}%`;
+          if (Number.isFinite(box.height)) talk.style.height = `${Math.max(0.08, Math.min(1, box.height)) * 100}%`;
+          else talk.style.removeProperty("height");
           if (typeof line.portrait === "string" && line.portrait.startsWith("./asset/") && !line.portrait.includes("..")) {
             portrait.src = line.portrait;
             portrait.alt = line.speaker ? `${line.speaker}の立ち絵` : "立ち絵";
             portrait.hidden = false;
             portrait.onerror = () => { portrait.hidden = true; };
           } else { portrait.hidden = true; portrait.removeAttribute("src"); }
+          const pageObjects = [...(Array.isArray(line.objects) ? line.objects : [])];
+          pageObjects.filter(item => item?.visible !== false && typeof item.image === "string" && item.image.startsWith("./asset/") && !item.image.includes("..")).forEach((item, order) => {
+            const node = document.createElement("img");
+            node.className = "go-story-dialogue-object";
+            node.src = item.image; node.alt = item.label || "";
+            node.style.left = `${Math.max(0, Math.min(1, Number(item.x ?? 0.5))) * 100}%`;
+            node.style.top = `${Math.max(0, Math.min(1, Number(item.y ?? 1))) * 100}%`;
+            node.style.width = `${Math.max(0.01, Math.min(1, Number(item.width ?? 0.25))) * 100}%`;
+            node.style.zIndex = String(Math.max(1, Math.min(999, Number(item.layer ?? order + 1))));
+            node.style.opacity = String(Math.max(0, Math.min(1, Number(item.opacity ?? 1))));
+            if (item.anchor === "bottom-center") node.style.transform = "translate(-50%, -100%)";
+            else if (item.anchor === "center") node.style.transform = "translate(-50%, -50%)";
+            if (item.flipX) node.style.scale = "-1 1";
+            stage.append(node); overlayNodes.push(node);
+          });
         }
         signal.addEventListener("abort", cancel, { once: true });
         talk.hidden = false;
@@ -1161,9 +1213,9 @@ async function enter(scene, signal) {
       });
     }
     view.addEventListener("keydown", event => {
-      if (talk.hidden || event.key !== "Enter" || event.target.closest("[data-go-page]")) return;
+      if (!dialogueAdvanceKey || event.key !== "Enter" || event.target.closest("[data-go-page]")) return;
       event.preventDefault();
-      if (!event.repeat) talk.click();
+      if (!event.repeat) dialogueAdvanceKey();
     });
     back.addEventListener("click", () => {
       if (!back.disabled) trigger({ to: current.back });

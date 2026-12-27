@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 const require = createRequire(import.meta.url);
 const editor = require("../goe-story-editor.js");
@@ -192,6 +193,77 @@ test("dialogue validation detects duplicate IDs, missing references, and bad por
   assert.ok(result.errors.some(message => message.includes("存在しない会話")));
 });
 
+test("dialogue pages inherit settings without sharing nested objects and support independent duplicate, delete, and reorder", () => {
+  const dialogue = { id: "intro", lines: [{ speaker: "A", text: "first", background: "./asset/story/background/a.webp", objects: [{ id: "person", image: "./asset/story/person/a.webp", x: .4, y: .8, width: .3 }], textbox: { x: .03, y: .72, visible: true }, bgm: "keep", futurePageField: { keep: true } }] };
+  const inherited = editor.createDialoguePage(dialogue, 0);
+  assert.equal(inherited.text, "");
+  assert.equal(inherited.speaker, "A");
+  assert.equal(inherited.background, "./asset/story/background/a.webp");
+  assert.deepEqual(inherited.textbox, { x: .03, y: .72, visible: true });
+  assert.deepEqual(inherited.futurePageField, { keep: true });
+  inherited.objects[0].x = .7;
+  assert.equal(dialogue.lines[0].objects[0].x, .4);
+  const copy = editor.duplicateDialoguePage(dialogue, 1);
+  assert.equal(copy.text, "");
+  copy.text = "copy keeps this";
+  assert.equal(dialogue.lines[1].text, "");
+  editor.reorderDialoguePages(dialogue, 2, 0);
+  assert.equal(dialogue.lines[0].text, "copy keeps this");
+  editor.deleteDialoguePage(dialogue, 0);
+  assert.equal(dialogue.lines.length, 2);
+  assert.throws(() => editor.deleteDialoguePage({ lines: [{ text: "only" }] }, 0), /少なくとも1ページ/);
+});
+
+test("dialogue folder metadata round-trips without changing dialogue or event references", () => {
+  const data = { start: "office", scenes: [{ id: "office", background: "./asset/bg.webp", hotspots: [], objects: [] }],
+    dialogues: [{ id: "intro", name: "導入", lines: [{ speaker: "", text: "ナレーション" }], future: true }],
+    events: [{ id: "begin", actions: [{ type: "dialogue", id: "intro" }] }] };
+  const folder = editor.createDialogueFolder(data, "プロローグ");
+  editor.moveDialogueToFolder(data, "intro", folder);
+  const roundTrip = editor.parse(editor.serialize(data));
+  assert.equal(roundTrip._goe.dialogueFolderById.intro, folder);
+  assert.equal(roundTrip.dialogues[0].future, true);
+  assert.deepEqual(roundTrip.events[0].actions, [{ type: "dialogue", id: "intro" }]);
+  editor.deleteDialogueFolder(roundTrip, folder);
+  assert.equal(roundTrip.dialogues.length, 1);
+  assert.equal(roundTrip.events[0].actions[0].id, "intro");
+  assert.equal(roundTrip._goe.dialogueFolderById.intro, undefined);
+});
+
+test("dialogue page settings validate and preserve per-page background, multiple images, and hidden textbox state", () => {
+  const good = { start: "office", scenes: [{ id: "office", background: "./asset/bg.webp", hotspots: [], objects: [] }], dialogues: [{ id: "intro", lines: [
+    { speaker: "", text: "narration", speakerVisible: false, background: "./asset/story/background/night.webp", objects: [{ id: "a", image: "./asset/story/person/a.webp", x: .2, y: .7, width: .3 }, { id: "b", image: "./asset/story/gene/b.webp", x: .8, y: .9, width: .2 }], textbox: { visible: false, x: .03, y: .72, width: .94, height: .25 } }
+  ] }], events: [] };
+  assert.deepEqual(editor.validate(good).errors, []);
+  const bad = structuredClone(good); bad.dialogues[0].lines[0].objects[1].x = 1.2;
+  assert.ok(editor.validate(bad).errors.some(message => message.includes("配置画像が不正")));
+});
+
+test("GOE includes a large modal asset picker and page editing controls", async () => {
+  const source = await readFile(new URL("../goe-story-editor.js", import.meta.url), "utf8");
+  const css = await readFile(new URL("../goe-story-editor.css", import.meta.url), "utf8");
+  assert.match(source, /assetPickerDialog\.showModal\(\)/);
+  assert.match(source, /data-story-modal-assets/);
+  assert.match(source, /createDialoguePage/);
+  assert.match(source, /通し再生/);
+  assert.match(source, /フラグ管理を開く/);
+  assert.match(source, /visibleIf/);
+  assert.match(source, /initialFlags/);
+  assert.match(css, /\.goe-story-asset-picker\{width:min\(1180px,94vw\)/);
+});
+
+test("story runtime accepts legacy dialogue lines and new narration and per-page visual settings", async () => {
+  const source = await readFile(new URL("../go-story-events.js", import.meta.url), "utf8");
+  const context = {};
+  vm.runInNewContext(`${source}\nglobalThis.storyEventsApi = geneOrderStoryEvents;`, context);
+  const compile = context.storyEventsApi.compile;
+  const scenes = new Map([["office", { id: "office", hotspots: [], objects: [] }]]);
+  assert.doesNotThrow(() => compile({ events: [], flags: [], battles: [], dialogues: [
+    { id: "legacy", lines: [{ speaker: "デイビッド", text: "旧形式" }] },
+    { id: "pages", lines: [{ speaker: "", text: "ナレーション", speakerVisible: false, background: "./asset/story/background/night.webp", objects: [{ id: "person", image: "./asset/story/person/david.webp", x: .5, y: .9, width: .3 }], textbox: { visible: false } }] }
+  ] }, scenes, () => {}));
+});
+
 test("scene reorder changes display order only and preserves stable scene IDs and references", () => {
   const scenes = [{ id: "office", name: "Office" }, { id: "forest", name: "Forest" }, { id: "deep", name: "Deep" }];
   const reordered = editor.reorderScenes(scenes, "deep", "office");
@@ -313,4 +385,165 @@ test("folder metadata validator detects missing scene and parent references", ()
   assert.match(errors, /親フォルダーがありません/);
   assert.match(errors, /存在しないシーン/);
   assert.match(errors, /格納先フォルダーがありません/);
+});
+
+test("event library metadata folders and event clones round-trip without changing runtime references", () => {
+  const data = { start: "office", scenes: [{ id: "office", name: "特命調査室", hotspots: [{ id: "door", event: "mission" }], objects: [] }], events: [{ id: "mission", name: "調査説明", scene: "office", once: true, actions: [{ type: "dialogue", id: "intro", extra: "keep" }], future: 7 }], dialogues: [{ id: "intro", lines: [{ speaker: "", text: "開始" }] }] };
+  const folder = editor.createEventFolder(data, "プロローグ");
+  editor.moveEventToFolder(data, "mission", folder);
+  const copy = editor.cloneEditorEvent(data, "mission");
+  assert.notEqual(copy.id, "mission");
+  assert.deepEqual(copy.actions, data.events[0].actions);
+  assert.equal(copy.future, 7);
+  assert.equal(data._goe.eventFolderById[copy.id], folder);
+  assert.deepEqual(editor.eventReferences(data, "mission"), ["特命調査室 / door"]);
+  assert.equal(editor.eventReferences(data, copy.id).length, 0);
+  const roundTrip = editor.parse(editor.serialize(data));
+  assert.equal(roundTrip._goe.eventFolderById.mission, folder);
+  assert.equal(roundTrip.events[0].actions[0].extra, "keep");
+});
+
+test("new events receive a unique internal ID and the engine-required ordered action list", () => {
+  const data = { scenes: [{ id: "office" }], events: [{ id: "event", scene: "office", actions: [{ type: "wait", ms: 1 }] }] };
+  const created = editor.createEditorEvent(data, "office", "案内イベント");
+  assert.equal(created.id, "event_2");
+  assert.equal(created.name, "案内イベント");
+  assert.deepEqual(created.actions, [{ type: "wait", ms: 0 }]);
+  assert.throws(() => editor.createEditorEvent(data, "missing"), /所属シーン/);
+});
+
+test("event deletion refuses referenced events, and folder deletion promotes content", () => {
+  const data = { start: "office", scenes: [{ id: "office", hotspots: [{ id: "button", event: "used" }], objects: [] }], events: [{ id: "used", scene: "office", actions: [{ type: "wait", ms: 0 }] }, { id: "free", scene: "office", actions: [{ type: "wait", ms: 0 }] }] };
+  assert.throws(() => editor.deleteEditorEvent(data, "used"), /参照中/);
+  const parent = editor.createEventFolder(data, "親"), child = editor.createEventFolder(data, "子", parent);
+  editor.moveEventToFolder(data, "free", child);
+  editor.deleteEventFolder(data, child);
+  assert.equal(data._goe.eventFolderById.free, parent);
+  editor.deleteEventFolder(data, parent);
+  assert.equal(data._goe.eventFolderById.free, undefined);
+  assert.equal(editor.deleteEditorEvent(data, "free").id, "free");
+});
+
+test("event actions preserve order and expose only commands supported by the current runtime", async () => {
+  const runtime = await readFile(new URL("../go-story-events.js", import.meta.url), "utf8");
+  for (const type of ["dialogue", "changeScene", "setFlag", "battle", "grantGene", "grantResearch", "grantOrderPoints", "grantEquipment", "unlockSkill", "unlockGeneAssist", "unlockEquipmentChange", "environment", "wait", "setMapTarget", "clearMapTarget", "setDay", "advanceDay", "moveObject", "changeImage", "updateObject", "showObject", "hideObject", "resetObject"]) {
+    assert.ok(runtime.includes(`${type}:`), `runtime supports ${type}`);
+    assert.ok(editor.eventActionTypes.includes(type), `editor exposes ${type}`);
+  }
+  const event = { id: "sequence", actions: [{ type: "wait", ms: 1 }, { type: "setFlag", flag: "ready", value: true }] };
+  editor.reorderEventActions(event, 1, 0);
+  assert.deepEqual(event.actions.map(action => action.type), ["setFlag", "wait"]);
+  assert.throws(() => editor.reorderEventActions(event, 2, 0), /不正/);
+});
+
+test("event references include scene entry, dialogue end, event end, object links, and battle result links", () => {
+  const data = {
+    start: "office", scenes: [{ id: "office", name: "Office", onEnter: "entry", hotspots: [{ id: "button", event: "entry" }], objects: [{ id: "gene", event: "entry" }] }],
+    dialogues: [{ id: "intro", name: "Intro", onEnd: "entry", lines: [{ speaker: "", text: "" }] }],
+    events: [{ id: "caller", name: "Caller", scene: "office", onEnd: "entry", actions: [{ type: "battle", id: "trial" }] }, { id: "entry", scene: "office", actions: [{ type: "wait", ms: 0 }] }],
+    battles: [{ id: "trial", scene: "office", resultEvents: { win: "entry", loss: "entry" } }]
+  };
+  assert.deepEqual(editor.eventReferences(data, "entry"), ["Office / 場所進入", "Office / button", "Office / gene", "会話 Intro / 終了時", "イベント Caller / 終了時", "イベント Caller / 戦闘1 win", "イベント Caller / 戦闘1 loss"]);
+});
+
+test("event folder validation detects missing event and parent references", () => {
+  const data = { start: "office", scenes: [{ id: "office", background: "./asset/bg.png", hotspots: [], objects: [] }], events: [{ id: "intro", scene: "office", actions: [{ type: "wait", ms: 0 }] }], _goe: { schemaVersion: 1, sceneFolders: [], sceneFolderById: {}, eventFolders: [{ id: "child", name: "Child", parentId: "missing", order: 0 }], eventFolderById: { absent: "child", intro: "missing" } } };
+  const result = editor.validate(data);
+  assert.ok(result.errors.some(message => message.includes("親フォルダー")));
+  assert.ok(result.errors.some(message => message.includes("存在しないイベント")));
+  assert.ok(result.errors.some(message => message.includes("格納先フォルダー")));
+});
+
+test("story flags receive stable internal IDs, labels, descriptions, folders, and optional initial ON state", () => {
+  const data = { start: "office", flags: ["ready"], initialFlags: [], scenes: [{ id: "office", hotspots: [], objects: [] }], events: [] };
+  const folder = editor.createFlagFolder(data, "プロローグ");
+  const flagId = editor.createStoryFlag(data, "初回調査完了", { description: "調査説明後にON", initialValue: true, folderId: folder });
+  assert.equal(flagId, "flag_1");
+  assert.deepEqual(data.initialFlags, [flagId]);
+  editor.renameStoryFlag(data, flagId, "調査説明済み", "主人公が説明を聞いた状態");
+  editor.setStoryFlagInitial(data, flagId, false);
+  assert.equal(editor.flagDisplayName(data, flagId), "調査説明済み");
+  assert.deepEqual(data._goe.flagMetadata[flagId], { name: "調査説明済み", description: "主人公が説明を聞いた状態" });
+  assert.equal(data._goe.flagFolderById[flagId], folder);
+  assert.deepEqual(editor.parse(editor.serialize(data))._goe.flagMetadata, data._goe.flagMetadata);
+});
+
+test("flag usage scans action and nested conditions and prevents deletion until every reference is removed", () => {
+  const data = { start: "office", flags: ["ready"], scenes: [{ id: "office", name: "特命調査室", hotspots: [{ id: "door", enabledIf: { not: { flag: "ready" } } }], objects: [{ id: "gene", visibleIf: { flag: "ready" } }] }], events: [{ id: "meeting", name: "説明", scene: "office", when: { all: [{ flag: "ready" }, { dayAtLeast: 1 }] }, actions: [{ type: "setFlag", flag: "ready", value: true }] }] };
+  const refs = editor.flagReferences(data, "ready");
+  assert.equal(refs.length, 4);
+  assert.throws(() => editor.deleteStoryFlag(data, "ready"), /使用中/);
+  delete data.events[0].when; delete data.events[0].actions[0].flag; delete data.scenes[0].hotspots[0].enabledIf; delete data.scenes[0].objects[0].visibleIf;
+  assert.equal(editor.deleteStoryFlag(data, "ready"), "ready");
+  assert.deepEqual(data.flags, []);
+});
+
+test("editor validates supported nested conditions and initial flag references", () => {
+  const base = { start: "office", flags: ["ready"], initialFlags: ["ready"], scenes: [{ id: "office", background: "./asset/bg.png", hotspots: [{ id: "door", x: .1, y: .1, width: .2, height: .2, to: "office", enabledIf: { any: [{ flag: "ready" }, { not: { dayAtMost: 3 } }] } }], objects: [] }], events: [{ id: "intro", scene: "office", when: { all: [{ done: "intro" }, { scene: "office" }] }, actions: [{ type: "wait", ms: 0 }] }] };
+  assert.deepEqual(editor.validate(base).errors, []);
+  const bad = structuredClone(base); bad.initialFlags = ["missing"]; bad.scenes[0].hotspots[0].visibleIf = { unknown: true };
+  assert.ok(editor.validate(bad).errors.some(message => message.includes("初期ONフラグ")));
+  assert.ok(editor.validate(bad).warnings.some(message => message.includes("visibleIf") && message.includes("内容は保持")));
+  const unknownCondition = structuredClone(base); unknownCondition.scenes[0].hotspots[0].visibleIf = { futureRule: { nested: [1, "keep"] } };
+  assert.deepEqual(editor.validate(unknownCondition).errors, []);
+  assert.deepEqual(editor.parse(editor.serialize(unknownCondition)).scenes[0].hotspots[0].visibleIf, { futureRule: { nested: [1, "keep"] } });
+});
+
+test("flag preview condition evaluator handles AND, OR, NOT, completion, scene, and day without mutation", () => {
+  const flags = new Set(["ready"]), completed = new Set(["briefing"]), state = { flags, completed, sceneId: "office", day: 4 };
+  assert.equal(editor.evaluateStoryCondition({ all: [{ flag: "ready" }, { not: { dayAtMost: 3 } }] }, state), true);
+  assert.equal(editor.evaluateStoryCondition({ any: [{ flag: "missing" }, { done: "briefing" }] }, state), true);
+  assert.equal(editor.evaluateStoryCondition({ not: { scene: "forest" } }, state), true);
+  assert.equal(editor.evaluateStoryCondition({ day: 4 }, state), true);
+  assert.equal(editor.evaluateStoryCondition({ flag: "missing" }, state), false);
+  assert.deepEqual([...flags], ["ready"]);
+});
+
+test("story runtime starts only declared initial flags ON and validates their references", async () => {
+  const source = await readFile(new URL("../go-story-events.js", import.meta.url), "utf8"), context = {};
+  vm.runInNewContext(`${source}\nglobalThis.storyEventsApi = geneOrderStoryEvents;`, context);
+  const eventsApi = context.storyEventsApi, scenes = new Map([["office", { id: "office", hotspots: [], objects: [] }]]);
+  const definition = { events: [], dialogues: [], battles: [], flags: ["ready", "finished"], initialFlags: ["ready"] };
+  const compiled = eventsApi.compile(definition, scenes, () => {});
+  const engine = eventsApi.create(compiled, { refresh() {} }, new AbortController().signal);
+  assert.equal(engine.matches({ flag: "ready" }), true);
+  assert.equal(engine.matches({ flag: "finished" }), false);
+  engine.setFlag("finished", true);
+  assert.equal(engine.matches({ flag: "finished" }), true);
+  assert.throws(() => engine.setFlag("missing", true), /missing/);
+  assert.throws(() => eventsApi.compile({ ...definition, initialFlags: ["missing"] }, scenes, () => {}), /initialFlags/);
+});
+
+test("GOE preview runtime can run an entry event, wait for dialogue, and update isolated flags", async () => {
+  const source = await readFile(new URL("../go-story-events.js", import.meta.url), "utf8"), context = {};
+  vm.runInNewContext(`${source}\nglobalThis.storyEventsApi = geneOrderStoryEvents;`, context);
+  const api = context.storyEventsApi;
+  const scene = { id: "office", name: "Office", onEnter: "briefing", hotspots: [], objects: [] };
+  const definition = {
+    events: [{ id: "briefing", scene: "office", once: true, actions: [{ type: "dialogue", id: "briefing_text" }, { type: "setFlag", flag: "ready", value: true }] }],
+    dialogues: [{ id: "briefing_text", lines: [{ speaker: "Staff", text: "One page." }, { speaker: "Staff", text: "Second page." }] }],
+    battles: [], flags: ["ready"], initialFlags: []
+  };
+  const compiled = api.compile(definition, new Map([[scene.id, scene]]), () => {});
+  const shown = [], entered = [];
+  const engine = api.create(compiled, { dialogue: async lines => shown.push(lines), enter: async target => entered.push(target.id), refresh() {} }, new AbortController().signal);
+  await engine.run({ to: "office" });
+  assert.deepEqual(entered, ["office"]);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].length, 2);
+  assert.equal(engine.matches({ flag: "ready" }), true);
+  assert.equal(engine.snapshot().completedEvents.includes("briefing"), true);
+});
+
+test("GOE work drafts are source-scoped, versioned, and reject damaged recovery data without changing source", () => {
+  const data = { start: "office", scenes: [{ id: "office" }], future: { keep: true } };
+  const firstKey = editor.storyDraftKey("開発検証用");
+  assert.equal(firstKey.startsWith("gene-order-goe-story-draft-v1:"), true);
+  assert.notEqual(firstKey, editor.storyDraftKey("別のJSON"));
+  assert.notEqual(editor.storyDraftKey("file:同名.json", "base-a"), editor.storyDraftKey("file:同名.json", "base-b"));
+  const draft = { version: 1, source: "開発検証用", baseFingerprint: editor.storyFingerprint(data), savedAt: 12345, data };
+  assert.deepEqual(editor.parseStoryDraft(JSON.stringify(draft)), draft);
+  assert.throws(() => editor.parseStoryDraft("{"));
+  assert.throws(() => editor.parseStoryDraft(JSON.stringify({ ...draft, version: 99 })), /形式が不正/);
+  assert.deepEqual(data.future, { keep: true });
 });

@@ -27,6 +27,8 @@ const geneOrderStoryEvents = (() => {
       check(text(name) && !flags.has(name), "フラグ " + name);
       flags.add(name);
     }
+    const initialFlags = data.initialFlags ?? [];
+    check(Array.isArray(initialFlags) && new Set(initialFlags).size === initialFlags.length && initialFlags.every(name => flags.has(name)), "initialFlags");
     function condition(expr, where, depth = 0) {
       if (expr === undefined && !depth) return;
       check(depth < 16 && record(expr) && Object.keys(expr).length === 1, where);
@@ -43,7 +45,13 @@ const geneOrderStoryEvents = (() => {
       if (id !== undefined) check(events.has(id) && (!scene || events.get(id).scene === scene), "イベント参照 " + id);
     }
     for (const d of dialogues.values()) {
-      check(Array.isArray(d.lines) && d.lines.length && d.lines.every(l => text(l?.speaker) && text(l.text)), d.id);
+      check(Array.isArray(d.lines) && d.lines.length && d.lines.every(l => typeof l?.speaker === "string" && typeof l.text === "string"), d.id);
+      for (const line of d.lines) {
+        if (line.background !== undefined) check(text(line.background) && line.background.startsWith("./asset/") && !line.background.includes(".."), d.id + " ページ背景");
+        if (line.objects !== undefined) check(Array.isArray(line.objects) && line.objects.every(item => record(item) && text(item.image) && item.image.startsWith("./asset/") && !item.image.includes("..") && Number.isFinite(item.x) && item.x >= 0 && item.x <= 1 && Number.isFinite(item.y) && item.y >= 0 && item.y <= 1 && Number.isFinite(item.width) && item.width > 0 && item.width <= 1), d.id + " ページ画像");
+        if (line.textbox !== undefined) check(record(line.textbox) && ["x", "y", "width", "height"].every(key => line.textbox[key] === undefined || Number.isFinite(line.textbox[key]) && line.textbox[key] >= 0 && line.textbox[key] <= 1) && (line.textbox.visible === undefined || typeof line.textbox.visible === "boolean"), d.id + " テキストボックス");
+        if (line.speakerVisible !== undefined) check(typeof line.speakerVisible === "boolean", d.id + " 話者表示");
+      }
       link(d.onEnd);
     }
     for (const battle of battles.values()) {
@@ -136,7 +144,7 @@ const geneOrderStoryEvents = (() => {
         }
       }
     }
-    return { scenes, events, dialogues, battles, flags, growthGrantIds, equipmentGrantIds, initialDay: data.initialDay ?? 1 };
+    return { scenes, events, dialogues, battles, flags, initialFlags: new Set(initialFlags), growthGrantIds, equipmentGrantIds, initialDay: data.initialDay ?? 1 };
   }
 
   function patch(a) {
@@ -150,8 +158,8 @@ const geneOrderStoryEvents = (() => {
     }
   }
 
-  function create({ scenes, events, dialogues, battles, flags: knownFlags = new Set(), growthGrantIds = new Set(), equipmentGrantIds = new Set(), initialDay = 1 }, ui, signal) {
-    const flags = new Set(), completed = new Set(), active = new Set(), processedGrants = new Set();
+  function create({ scenes, events, dialogues, battles, flags: knownFlags = new Set(), initialFlags = [], growthGrantIds = new Set(), equipmentGrantIds = new Set(), initialDay = 1 }, ui, signal) {
+    const flags = new Set(initialFlags), completed = new Set(), active = new Set(), processedGrants = new Set();
     const processedGrowthGrants = new Set();
     const processedEquipmentGrants = new Set();
     const flagNames = new Set(knownFlags);
@@ -607,7 +615,12 @@ const geneOrderStoryEvents = (() => {
       }
       return true;
     }
-    return { run, travel, travelViaEvent, restore, snapshot, matches, available, updateBattleSelection, get day() { return day; }, get mapTarget() { return mapTarget ? { ...mapTarget } : null; }, get busy() { return busy; } };
+    function setFlag(name, value) {
+      check(flagNames.has(name) && typeof value === "boolean", "フラグ変更 " + name);
+      if (value) flags.add(name); else flags.delete(name);
+      refresh(); return true;
+    }
+    return { run, travel, travelViaEvent, restore, snapshot, matches, available, setFlag, updateBattleSelection, get day() { return day; }, get mapTarget() { return mapTarget ? { ...mapTarget } : null; }, get busy() { return busy; } };
   }
   return { compile, create };
 })();
