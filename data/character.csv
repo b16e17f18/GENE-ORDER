@@ -59,7 +59,7 @@ character_057,モスプリズム,光,氷,昆虫族,114,59,59,146,146,146,90,22,1
 character_058,フライトウール,無,地,獣族,150,65,100,95,138,102,70,15,1,45,skill_014,skill_187,skill_042,skill_032,character_058,#FFFFFF,8,,,,,58,,,,passive_058,,
 character_059,シーバルク,水,,水棲族,206,142,85,151,65,51,40,21,1,50,skill_188,skill_189,skill_086,skill_190,character_059,#FFFFFF,8,,,,,59,,,,passive_059,,
 character_060,ＤＩＳＣ-ＯＮＥ,無,雷,機械族,180,55,55,160,135,85,50,0,1,50,skill_071,skill_123,skill_191,skill_192,character_060,#FFFFFF,8,,,,,60,,,,passive_060,,
-character_061,サタンウィード,地,水,悪魔族,200,116,75,109,165,65,20,40,1,60,skill_148,skill_079,skill_193,skill_012,character_061,#FFFFFF,8,,,,,61,,,,passive_061,,
+character_061,サタンウィード,地,水,悪魔族,200,116,75,109,165,65,20,40,2,60,skill_148,skill_149,skill_193,skill_012,character_061,#FFFFFF,8,,,,,61,,,,passive_061,,
 character_062,アグニスピア,風,火,悪魔族,150,145,80,105,85,165,80,15,2,60,skill_154,skill_038,skill_090,skill_194,character_062,#FFFFFF,8,,,,,62,,,,passive_062,,
 character_063,フーグェイ,無,光,天使族,190,165,115,85,95,80,30,19,1,60,skill_002,skill_004,skill_055,skill_147,character_063,#FFFFFF,8,,,,,63,,,,passive_063,,
 character_064,ＵＮＫＮＯＷＮ,闇,光,unclassified,270,215,195,210,210,195,50,45,2,120,,,,,character_064,#FFFFFF,8,,,,,64,,,,passive_064,,
