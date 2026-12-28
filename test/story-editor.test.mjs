@@ -183,6 +183,58 @@ test("a new dialogue can be connected to an existing event once", () => {
   assert.throws(() => editor.attachDialogue(data, "missing", "briefing"), /ありません/);
 });
 
+test("creating a character dialogue adds one page, its event, and the image link", () => {
+  const data = { start: "office", scenes: [{ id: "office", background: "./asset/story/background/office.webp", objects: [{ id: "person_1", type: "object", image: "./asset/story/person/alex.webp", x: .5, y: .8, width: .2 }] }], events: [], dialogues: [] };
+  const created = editor.createCharacterDialogue(data, "office", "person_1", "アレックス");
+  assert.equal(data.dialogues.length, 1);
+  assert.equal(data.dialogues[0].name, "アレックス");
+  assert.deepEqual(data.dialogues[0].lines, [{ speaker: "アレックス", text: "", portrait: "./asset/story/person/alex.webp" }]);
+  assert.deepEqual(data.events[0].actions, [{ type: "dialogue", id: created.dialogueId }]);
+  assert.equal(data.scenes[0].objects[0].event, created.eventId);
+  assert.deepEqual(editor.validate(data).errors, []);
+});
+
+test("creating a character dialogue refuses to replace an existing connected event", () => {
+  const data = { scenes: [{ id: "office", objects: [{ id: "person_1", characterId: "character_001", event: "existing" }] }], events: [{ id: "existing", scene: "office", actions: [{ type: "wait", ms: 0 }] }] };
+  const before = structuredClone(data);
+  assert.throws(() => editor.createCharacterDialogue(data, "office", "person_1", "話者"), /既にイベント/);
+  assert.deepEqual(data, before);
+});
+
+test("character dialogue uses the selected GENE image mode", () => {
+  const data = { scenes: [{ id: "office", objects: [{ id: "gene_1", characterId: "character_001", imageMode: "gif" }] }] };
+  editor.createCharacterDialogue(data, "office", "gene_1", "話者");
+  assert.equal(data.dialogues[0].lines[0].portrait, "./asset/characterGIF/character_001.gif");
+});
+
+test("investigation dialogue creates a silent text page and connects a hotspot event", () => {
+  const data = { start: "office", scenes: [{ id: "office", name: "Office", background: "./asset/story/background/office.webp", hotspots: [{ id: "inspect", label: "調べる", display: "button", text: "調べる", x: .3, y: .4, width: .2, height: .1 }], objects: [] }], events: [] };
+  const created = editor.createInvestigationDialogue(data, "office", "hotspot", "inspect", "書類には古い日付が記されている。");
+  assert.deepEqual(data.dialogues[0].lines, [{ speaker: "", text: "書類には古い日付が記されている。" }]);
+  assert.deepEqual(data.events[0].actions, [{ type: "dialogue", id: created.dialogueId }]);
+  assert.equal(data.scenes[0].hotspots[0].event, created.eventId);
+  assert.equal(data.events[0].scene, "office");
+  assert.equal(data.events[0].actions.some(action => action.type === "changeScene"), false);
+  assert.deepEqual(editor.validate(data).errors, []);
+});
+
+test("investigation dialogue connects a generic image and refuses an existing event", () => {
+  const data = { scenes: [{ id: "office", objects: [{ id: "cabinet", image: "./asset/story/object/cabinet.webp", clickable: false, x: .5, y: .7, width: .2 }] }], events: [] };
+  const created = editor.createInvestigationDialogue(data, "office", "object", "cabinet", "引き出しには鍵がかかっている。");
+  assert.equal(data.scenes[0].objects[0].event, created.eventId);
+  assert.equal(data.scenes[0].objects[0].clickable, true);
+  const before = structuredClone(data);
+  assert.throws(() => editor.createInvestigationDialogue(data, "office", "object", "cabinet", "上書きしない"), /既にイベント/);
+  assert.deepEqual(data, before);
+});
+
+test("an empty investigation description is rejected without changing story data", () => {
+  const data = { scenes: [{ id: "office", hotspots: [{ id: "inspect" }] }], events: [] };
+  const before = structuredClone(data);
+  assert.throws(() => editor.createInvestigationDialogue(data, "office", "hotspot", "inspect", "  "), /説明文を入力/);
+  assert.deepEqual(data, before);
+});
+
 test("dialogue validation detects duplicate IDs, missing references, and bad portrait paths", () => {
   const data = { start: "office", scenes: [{ id: "office", background: "./asset/bg.png", hotspots: [], objects: [] }],
     dialogues: [{ id: "intro", lines: [{ speaker: "A", text: "Hello", portrait: "../outside.png" }] }, { id: "intro", lines: [{ speaker: "B", text: "Again" }] }],

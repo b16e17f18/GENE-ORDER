@@ -1,0 +1,20 @@
+{
+  "duration": 5,
+  "width": 1280,
+  "height": 720,
+  "layers": [
+    { "id": "forest", "type": "image", "src": "../asset/story/background/modern_containment_forest_01.webp", "start": 0, "end": 4, "z": 0, "fit": "cover", "x": 0, "y": 0, "scale": 1, "alpha": 1 },
+    { "id": "chai-back", "type": "image", "src": "../asset/character/character_001.png", "start": 0, "end": 2.2, "z": 2, "x": 535, "y": 125, "scale": 0.55, "alpha": 1 },
+    { "id": "chai-front", "type": "image", "src": "../asset/character/character_001.png", "start": 0, "end": 2.2, "z": 3, "x": 655, "y": 105, "scale": 0.55, "alpha": 1 },
+    { "id": "meijelly", "type": "gif", "src": "../asset/characterGIF/character_002.gif", "start": 2, "end": 4.12, "z": 3, "x": 542, "y": 270, "scale": 0.72, "alpha": 1, "motion": [{ "t": 2, "x": 535, "y": 330, "scale": 0.47 }, { "t": 4, "x": 510, "y": 225, "scale": 0.78 }] },
+    { "id": "force", "type": "spritesheet", "src": "../asset/battle-animation/magic_energy01.png", "animationId": "magic_energy01", "start": 4, "end": 4.76, "z": 4, "x": 545, "y": 118, "scale": 1.55, "alpha": 1, "loop": false },
+    { "id": "black", "type": "rect", "start": 4, "end": 5, "z": 1, "x": 0, "y": 0, "width": 1280, "height": 720, "color": "#000", "alpha": 1 }
+  ],
+  "camera": [
+    { "t": 0, "x": 90, "y": 55, "zoom": 1.22 },
+    { "t": 1.8, "x": 45, "y": 125, "zoom": 1.32 },
+    { "t": 2, "x": 0, "y": 0, "zoom": 1.05 },
+    { "t": 4, "x": 0, "y": 0, "zoom": 1 }
+  ],
+  "transitions": [{ "type": "fade", "start": 3.88, "end": 4.16, "from": 0, "to": 1 }]
+}

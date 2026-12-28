@@ -274,6 +274,41 @@ const geneOrderStoryEditor = (() => {
     data.events ??= []; const id = uniqueId("event", new Set(data.events.map(event => event.id)));
     const event = { id, name, scene: sceneId, actions: [{ type: "wait", ms: 0 }] }; data.events.push(event); return event;
   }
+  function createLinkedDialogue(data, sceneId, item, { name, speaker = "", text = "", portrait = "", eventName } = {}) {
+    const dialogueName = String(name ?? "").trim();
+    if (item?.event) throw new Error(`このクリック対象には既にイベント「${item.event}」が接続されています。既存イベントを確認してください。`);
+    if (!dialogueName || typeof text !== "string") throw new Error("会話名または説明文が不正です。");
+    const dialogueId = uniqueId(`dialogue_${dialogueName}`, new Set((data.dialogues ?? []).map(entry => entry.id)));
+    const line = { speaker: String(speaker ?? ""), text };
+    if (portrait) line.portrait = portrait;
+    data.dialogues ??= [];
+    data.dialogues.push({ id: dialogueId, name: dialogueName, lines: [line] });
+    const event = createEditorEvent(data, sceneId, eventName ?? `${dialogueName}イベント`);
+    event.actions = [];
+    attachDialogue(data, event.id, dialogueId);
+    item.event = event.id;
+    return { dialogueId, eventId: event.id };
+  }
+  function createCharacterDialogue(data, sceneId, objectId, speaker) {
+    const currentScene = (data.scenes ?? []).find(entry => entry.id === sceneId);
+    const item = currentScene?.objects?.find(entry => entry.id === objectId);
+    const name = String(speaker ?? "").trim();
+    if (!currentScene || !item || !(item.image || item.characterId)) throw new Error("会話を作成する人物画像がありません。");
+    if (item.event) throw new Error(`この人物画像には既にイベント「${item.event}」が接続されています。既存イベントを確認してください。`);
+    if (!name) throw new Error("話者名を入力してください。");
+    const portrait = item.image ?? `./asset/${item.imageMode === "gif" ? "characterGIF" : "character"}/${item.characterId}.${item.imageMode === "gif" ? "gif" : "webp"}`;
+    return createLinkedDialogue(data, sceneId, item, { name, speaker: name, portrait, eventName: `${name}との会話` });
+  }
+  function createInvestigationDialogue(data, sceneId, targetKind, targetId, text) {
+    const currentScene = (data.scenes ?? []).find(entry => entry.id === sceneId);
+    const collection = targetKind === "hotspot" ? currentScene?.hotspots : targetKind === "object" ? currentScene?.objects : null;
+    const item = collection?.find(entry => entry.id === targetId);
+    if (!currentScene || !item) throw new Error("調査・説明文を接続するクリック対象がありません。");
+    if (!String(text ?? "").trim()) throw new Error("表示する調査・説明文を入力してください。");
+    const created = createLinkedDialogue(data, sceneId, item, { name: "調査・説明文", text: String(text ?? "") });
+    if (targetKind === "object") item.clickable = true;
+    return created;
+  }
   function cloneEditorEvent(data, eventId, name) {
     const original = (data.events ?? []).find(event => event.id === eventId); if (!original) throw new Error("複製するイベントがありません。");
     const copy = clone(original); copy.id = uniqueId(`${original.id}_copy`, new Set(data.events.map(event => event.id)));
@@ -744,16 +779,53 @@ const geneOrderStoryEditor = (() => {
     const imageButton = button("画像", () => openAssets("newObject", "all"));
     const buttonAreaButton = button("ボタン", () => createHotspot("button"));
     const clickAreaButton = button("クリック領域", () => createHotspot("transparent"));
+    const shortcutButton = button("イベントショートカット", openEventShortcut);
     const multiSelectButton = button("複数選択", () => { multiSelectMode = !multiSelectMode; updateActionBar(); setStatus(multiSelectMode ? "複数選択中です。対象をタップして選択し、完了後にもう一度押して配置をまとめて動かします。" : "複数選択を終了しました。選択中の配置をまとめて動かせます。"); });
     const undoButton = button("元に戻す", undo), redoButton = button("やり直す", redoAction);
-    actionBar.append(addSceneButton, backgroundButton, personButton, geneButton, imageButton, buttonAreaButton, clickAreaButton, multiSelectButton, undoButton, redoButton);
+    actionBar.append(addSceneButton, backgroundButton, personButton, geneButton, imageButton, buttonAreaButton, clickAreaButton, shortcutButton, multiSelectButton, undoButton, redoButton);
     editorTabs.before(actionBar);
     function updateActionBar() {
       buttonAreaButton.textContent = hotspotCreationArmed && hotspotDisplayPending === "button" ? "キャンバスをドラッグしてボタン" : "ボタン";
       clickAreaButton.textContent = hotspotCreationArmed && hotspotDisplayPending === "transparent" ? "キャンバスをドラッグして領域" : "クリック領域";
       multiSelectButton.classList.toggle("is-active", multiSelectMode); multiSelectButton.setAttribute("aria-pressed", String(multiSelectMode));
-      for (const control of [backgroundButton, personButton, geneButton, imageButton, buttonAreaButton, clickAreaButton, multiSelectButton, undoButton, redoButton]) control.disabled = !working || (control === undoButton && !undoStack.length) || (control === redoButton && !redoStack.length) || ([buttonAreaButton, clickAreaButton, multiSelectButton].includes(control) && mode !== "edit");
+      for (const control of [backgroundButton, personButton, geneButton, imageButton, buttonAreaButton, clickAreaButton, shortcutButton, multiSelectButton, undoButton, redoButton]) control.disabled = !working || (control === undoButton && !undoStack.length) || (control === redoButton && !redoStack.length) || ([buttonAreaButton, clickAreaButton, shortcutButton, multiSelectButton].includes(control) && mode !== "edit");
       addSceneButton.disabled = !working;
+    }
+    function openEventShortcut() {
+      if (!working || !scene() || mode !== "edit") return;
+      const choice = window.prompt("作成するショートカットを入力してください：\n1：MAP移動\n2：シーン移動\n3：調査・説明文", "2");
+      if (choice === null) return;
+      if (!["1", "2", "3"].includes(choice)) return setStatus("1、2、3のいずれかを選んでください。", true);
+      const display = window.prompt("表示形式を入力してください：\nbutton：通常ボタン\ntransparent：透明領域", "button");
+      if (display === null) return;
+      if (display !== "button" && display !== "transparent") return setStatus("buttonまたはtransparentを入力してください。", true);
+      let destination = "", text = "", description = "";
+      if (choice === "1") {
+        if (!scene().facilities?.map && !scene().map) return setStatus("このシーンには所属棟MAPへの接続設定がありません。", true);
+        text = window.prompt("ボタンに表示する文字", "フロアMAP");
+      } else if (choice === "2") {
+        const query = window.prompt(`移動先シーン名またはIDを入力してください：\n${working.scenes.map(entry => `${entry.name || entry.id} (${entry.id})`).join("\n")}`, "");
+        if (query === null) return;
+        const target = working.scenes.find(entry => entry.id === query.trim() || (entry.name || "") === query.trim());
+        if (!target) return setStatus("該当するシーンがありません。シーン名またはIDを確認してください。", true);
+        destination = target.id; text = window.prompt("ボタンに表示する文字", target.name || "移動");
+      } else {
+        description = window.prompt("表示する調査・説明文を入力してください。", "");
+        if (description === null) return;
+        if (!description.trim()) return setStatus("表示する調査・説明文を入力してください。", true);
+      }
+      if (text === null) return;
+      const id = nextItemId("hotspot");
+      try { replaceData(() => {
+        const current = scene(); current.hotspots ??= [];
+        const item = { id, label: choice === "3" ? (display === "button" ? "調べる" : "調査") : text || "移動", display, ...(display === "button" ? { text: choice === "3" ? "調べる" : text || "移動" } : {}), x: .38, y: .42, width: .24, height: .12 };
+        if (choice === "1") item.map = "floor";
+        else if (choice === "2") item.to = destination;
+        current.hotspots.push(item);
+        if (choice === "3") createInvestigationDialogue(working, selectedId, "hotspot", id, description);
+      }); } catch (error) { return setStatus(error.message, true); }
+      selectItem({ kind: "hotspot", id }); render();
+      setStatus(choice === "3" ? "調査・説明文とクリックイベントを作成しました。会話・脚本タブで文章やページを編集できます。Ctrl+Zでまとめて取り消せます。" : "ショートカットを作成しました。キャンバスで位置とサイズを調整できます。Ctrl+Zでまとめて取り消せます。");
     }
     updateActionBar();
     function renderList() {
@@ -1149,6 +1221,28 @@ const geneOrderStoryEditor = (() => {
         panel.append(el("p", "複数選択中は共通操作のみ表示されます。Shift／Ctrl＋クリックで選択を追加・解除できます。")); return;
       }
       const item = obj ?? spot; panel.append(el("h3", `${obj ? "配置オブジェクト" : "領域"}：${item.id}`));
+      if (obj && item.image) panel.append(button("調査・説明文を作成", () => {
+        if (item.event) return setStatus(`このクリック対象には既にイベント「${item.event}」が接続されています。既存イベントを確認してください。`, true);
+        const description = window.prompt("表示する調査・説明文を入力してください。", "");
+        if (description === null) return;
+        if (!description.trim()) return setStatus("表示する調査・説明文を入力してください。", true);
+        let created;
+        try { replaceData(() => { created = createInvestigationDialogue(working, selectedId, "object", item.id, description); }); }
+        catch (error) { return setStatus(error.message, true); }
+        selectedDialogueId = created.dialogueId; selectedLineIndex = previewLineIndex = 0; setEditorTab("dialogues");
+        setStatus("調査・説明文を作成し、配置画像へ接続しました。Ctrl+Zでまとめて取り消せます。");
+      }));
+      if (obj && (item.characterId || item.image && matchesAssetKind({ path: item.image }, "person"))) panel.append(button("この人物との会話を作成", () => {
+        if (item.event) return setStatus(`この人物画像には既にイベント「${item.event}」が接続されています。既存イベントを確認してください。`, true);
+        const speaker = window.prompt("話者名を入力してください。", item.label || (item.characterId ? getCharacterRows().find(row => row.character_id === item.characterId)?.name : "") || "");
+        if (speaker === null) return;
+        if (!speaker.trim()) return setStatus("話者名を入力してください。", true);
+        let created;
+        try { replaceData(() => { created = createCharacterDialogue(working, selectedId, item.id, speaker); }); }
+        catch (error) { return setStatus(error.message, true); }
+        selectedDialogueId = created.dialogueId; selectedLineIndex = previewLineIndex = 0; setEditorTab("dialogues");
+        setStatus("人物との会話を作成し、イベントを接続しました。Ctrl+Zでまとめて取り消せます。");
+      }));
       const edit = (key, labelText, type = "number", min = 0, max = 1, step = "0.01", container = panel) => {
         const field = inputField(labelText, item[key], value => { if (type === "number" && (!Number.isFinite(value) || value < min || value > max)) return; replaceData(() => { item[key] = value; }); }, type, type === "number" ? { min, max, step, "data-prop": key } : { "data-prop": key });
         if (type === "text") field.querySelector("input").dataset.prop = key; container.append(field);
@@ -1817,7 +1911,7 @@ const geneOrderStoryEditor = (() => {
       else if (!command && (key === "delete" || key === "backspace") && selectedItems.length) { event.preventDefault(); removeSelected(); }
     });
   }
-  return { parse, serialize, storyFingerprint, storyDraftKey, parseStoryDraft, summarizeScene, clone, uniqueId, reorderScenes, reorderLayers, translateGroup, clonePlacedItems, ensureEditorMetadata, editorFolder, sceneFolderId, createSceneFolder, renameSceneFolder, moveSceneToFolder, moveSceneBefore, moveSceneFolder, moveSceneFolderToRoot, reorderSceneFolder, deleteSceneFolder, sceneReferences, objectReferences, dialogueReferences, attachDialogue, setDialoguePortrait, createDialoguePage, duplicateDialoguePage, deleteDialoguePage, reorderDialoguePages, ensureDialogueFolders, createDialogueFolder, moveDialogueToFolder, deleteDialogueFolder, eventActionTypes, eventReferences, ensureEventFolders, createEventFolder, moveEventToFolder, deleteEventFolder, createEditorEvent, cloneEditorEvent, deleteEditorEvent, reorderEventActions, ensureFlagMetadata, flagDisplayName, flagReferences, createStoryFlag, renameStoryFlag, setStoryFlagInitial, deleteStoryFlag, createFlagFolder, moveFlagToFolder, deleteFlagFolder, evaluateStoryCondition, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
+  return { parse, serialize, storyFingerprint, storyDraftKey, parseStoryDraft, summarizeScene, clone, uniqueId, reorderScenes, reorderLayers, translateGroup, clonePlacedItems, ensureEditorMetadata, editorFolder, sceneFolderId, createSceneFolder, renameSceneFolder, moveSceneToFolder, moveSceneBefore, moveSceneFolder, moveSceneFolderToRoot, reorderSceneFolder, deleteSceneFolder, sceneReferences, objectReferences, dialogueReferences, attachDialogue, setDialoguePortrait, createDialoguePage, duplicateDialoguePage, deleteDialoguePage, reorderDialoguePages, ensureDialogueFolders, createDialogueFolder, moveDialogueToFolder, deleteDialogueFolder, eventActionTypes, eventReferences, ensureEventFolders, createEventFolder, moveEventToFolder, deleteEventFolder, createEditorEvent, createCharacterDialogue, createInvestigationDialogue, cloneEditorEvent, deleteEditorEvent, reorderEventActions, ensureFlagMetadata, flagDisplayName, flagReferences, createStoryFlag, renameStoryFlag, setStoryFlagInitial, deleteStoryFlag, createFlagFolder, moveFlagToFolder, deleteFlagFolder, evaluateStoryCondition, relativePoint, setGeneImageMode, validate, isSupportedAssetFile, storyAssetType, matchesAssetKind, init };
 })();
 if (typeof module !== "undefined" && module.exports) module.exports = geneOrderStoryEditor;
 if (typeof document !== "undefined") geneOrderStoryEditor.init();
