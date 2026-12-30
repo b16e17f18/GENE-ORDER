@@ -15,6 +15,49 @@ test("story editor preserves unknown fields and JSON round-trips", async () => {
   assert.equal(roundTrip.events[0].actions[0].type, "dialogue");
 });
 
+test("Somewhere Today prologue uses existing assets, hides logo text boxes, and hands off to the main opening", async () => {
+  const data = editor.parse(await readFile(new URL("../data/story/story.json", import.meta.url), "utf8"));
+  const dialogue = data.dialogues.find(entry => entry.id === "somewhere_today_prologue");
+  const question = data.dialogues.find(entry => entry.id === "somewhere_today_prologue_cut06");
+  const interview = data.dialogues.find(entry => entry.id === "somewhere_today_prologue_cut07");
+  const feature = data.dialogues.find(entry => entry.id === "somewhere_today_prologue_feature");
+  assert.equal(data.start, "somewhere_today_prologue");
+  assert.equal(dialogue.lines[0].textbox.visible, false);
+  assert.equal(question.lines[0].background, "./asset/story/somewhere_today/broadcast_interview_cut06.jpg");
+  assert.equal(interview.lines[0].speaker, "動植物研究所幹部");
+  assert.equal(feature.lines.at(-1).textbox.visible, false);
+  assert.equal([...dialogue.lines, ...question.lines, ...interview.lines, ...feature.lines].some(line => line.speaker === "ラサール"), false);
+  const backgrounds = [...new Set([...dialogue.lines, ...question.lines, ...interview.lines, ...feature.lines].map(line => line.background).filter(Boolean))];
+  for (const background of backgrounds) {
+    assert.match(background, /^\.\/asset\/story\/somewhere_today\/broadcast_.*\.(?:webp|jpg)$/);
+    await readFile(new URL(`../${background.slice(2)}`, import.meta.url));
+  }
+  assert.equal(editor.validate(data).errors.length, 0);
+
+  const [environmentSource, source] = await Promise.all([
+    readFile(new URL("../go-story-env.js", import.meta.url), "utf8"),
+    readFile(new URL("../go-story-events.js", import.meta.url), "utf8")
+  ]), context = {};
+  vm.runInNewContext(`${environmentSource}\n${source}\nglobalThis.storyEventsApi = geneOrderStoryEvents;`, context);
+  const api = context.storyEventsApi;
+  const scenes = new Map(data.scenes.map(scene => [scene.id, scene]));
+  const compiled = api.compile(data, scenes, () => {});
+  const entered = [], shown = [];
+  const engine = api.create(compiled, {
+    enter: async target => entered.push(target.id),
+    dialogue: async lines => shown.push(lines),
+    environment: async () => {}, wait: async () => {}, refresh() {}, checkpoint: async () => true
+  }, new AbortController().signal);
+  await engine.run({ to: data.start });
+  assert.equal(entered[0], "somewhere_today_prologue");
+  assert.ok(entered.includes("special_office"));
+  assert.deepEqual(shown[0], dialogue.lines);
+  assert.deepEqual(shown[1], question.lines);
+  assert.deepEqual(shown[2], interview.lines);
+  assert.deepEqual(shown[3], feature.lines);
+  assert.equal(shown[4][0].text, data.dialogues.find(entry => entry.id === "mission").lines[0].text);
+});
+
 test("development scenario remains a distinct dataset", async () => {
   const main = editor.parse(await readFile(new URL("../data/story/story.json", import.meta.url), "utf8"));
   const dev = editor.parse(await readFile(new URL("../data/story/dev/s9d-integration.json", import.meta.url), "utf8"));

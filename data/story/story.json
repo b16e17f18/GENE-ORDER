@@ -1,5 +1,5 @@
 {
-  "start": "special_office",
+  "start": "somewhere_today_prologue",
   "growth": {
     "maxRankPoints": 40,
     "maxIndividualPoints": 25,
@@ -165,6 +165,13 @@
         "flag": "forest_event_done"
       },
       "completeHint": "調査完了。「戻る」で入口へ"
+    },
+    {
+      "id": "somewhere_today_prologue",
+      "name": "プロローグ：Somewhere Today",
+      "background": "./asset/story/somewhere_today/broadcast_somewhere_today_logo.webp",
+      "hotspots": [],
+      "onEnter": "somewhere_today_prologue_event"
     }
   ],
   "flags": [
@@ -177,6 +184,63 @@
     "project_battle_done"
   ],
   "dialogues": [
+    {
+      "id": "somewhere_today_prologue",
+      "name": "Somewhere Today：オープニング",
+      "lines": [
+        {"speaker": "", "text": "", "background": "./asset/story/somewhere_today/broadcast_somewhere_today_logo.webp", "textbox": {"visible": false}},
+        {"speaker": "ダニエル・チェン", "text": "こんばんは。ダニエル・チェンです。", "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "揺れる世論。アンノウン対策に投じられる莫大な予算について、国民から疑問の声が上がっています。", "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "政府与党は『4年間にわたり襲来がないという事実は、対策をやめる理由にはならない』として、対策の継続を訴えています。", "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "しかし、その対策の中核を担う研究機関では、ある人事をめぐって波紋が広がっています。", "background": "./asset/story/somewhere_today/broadcast_studio_02.webp"},
+        {"speaker": "ダニエル・チェン", "text": "国立のジーン研究機関、動植物研究所。", "background": "./asset/story/somewhere_today/broadcast_studio_02.webp"},
+        {"speaker": "ダニエル・チェン", "text": "世間を震撼させた凶悪犯、アメルダ・アンボメル。", "background": "./asset/story/somewhere_today/broadcast_studio_02.webp"},
+        {"speaker": "ダニエル・チェン", "text": "なぜ政府は、彼女を研究者として迎え入れることを決めたのでしょうか。", "background": "./asset/story/somewhere_today/broadcast_studio_02.webp"},
+        {"speaker": "ダニエル・チェン", "text": "今回は、その異例の獄中登用について取材しました。", "background": "./asset/story/somewhere_today/broadcast_studio_02.webp"},
+        {"speaker": "", "text": "", "background": "./asset/story/somewhere_today/broadcast_research_institute_01.webp", "textbox": {"visible": false}},
+        {"speaker": "", "text": "", "background": "./asset/story/somewhere_today/broadcast_research_institute_02.webp", "textbox": {"visible": false}}
+      ]
+    },
+    {
+      "id": "somewhere_today_prologue_cut06",
+      "name": "Somewhere Today：匿名インタビュー導入",
+      "lines": [
+        {"speaker": "ダニエル・チェン", "text": "あなたはアメルダ博士の登用に反対されていたと伺っています。", "background": "./asset/story/somewhere_today/broadcast_interview_cut06.jpg"}
+      ]
+    },
+    {
+      "id": "somewhere_today_prologue_cut07",
+      "name": "Somewhere Today：匿名インタビュー",
+      "lines": [
+        {"speaker": "動植物研究所幹部", "text": "事実です。", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"}
+      ]
+    },
+    {
+      "id": "somewhere_today_prologue_feature",
+      "name": "Somewhere Today：特集と番組終了",
+      "lines": [
+        {"speaker": "ダニエル・チェン", "text": "今回の人事については、どうお考えでしょうか？", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"},
+        {"speaker": "動植物研究所幹部", "text": "私も、彼女が極めて優秀な研究者であることは認めています。", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"},
+        {"speaker": "動植物研究所幹部", "text": "しかし、生命倫理に反する行為をした者が、刑期を全うせずに同様の研究を続けることには、慎重であるべきだと考えています。", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "では、彼女の登用は誤りだったと？", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"},
+        {"speaker": "動植物研究所幹部", "text": "いえ。それは今後の結果だけで判断できる問題ではありません。", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"},
+        {"speaker": "動植物研究所幹部", "text": "現在、人類にはアンノウンの脅威に対抗する有効な手段がありません。", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"},
+        {"speaker": "動植物研究所幹部", "text": "今回の登用には、彼女の力を借りることで、その問題を早期に解決する狙いがあります。", "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "アメルダ・アンボメル。", "background": "./asset/story/somewhere_today/broadcast_illegal_lab_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "医師であり、遺伝子工学の優れた研究者でもあった彼女は、国家の認可を受けず、独自に生命を生み出す研究を続けていました。", "background": "./asset/story/somewhere_today/broadcast_illegal_lab_02.webp"},
+        {"speaker": "ダニエル・チェン", "text": "生存本能を調べるため、意図的に飢餓状態に置かれた生命。", "background": "./asset/story/somewhere_today/broadcast_illegal_lab_03.webp"},
+        {"speaker": "ダニエル・チェン", "text": "認可されていない遺伝子配列。", "background": "./asset/story/somewhere_today/broadcast_illegal_lab_03.webp"},
+        {"speaker": "ダニエル・チェン", "text": "そして、本来、自然界には存在し得ない生物の誕生。", "background": "./asset/story/somewhere_today/broadcast_illegal_lab_03.webp"},
+        {"speaker": "ダニエル・チェン", "text": "その研究は、原種保護法だけでなく、動物福祉の理念にも反するものでした。", "background": "./asset/story/somewhere_today/broadcast_illegal_lab_03.webp"},
+        {"speaker": "ダニエル・チェン", "text": "しかし彼女は、刑期を全うすることなく釈放され、現在は国立の研究機関で研究を続けています。", "background": "./asset/story/somewhere_today/broadcast_amelda_arrest_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "その研究を支えるのは、国民の税金です。", "background": "./asset/story/somewhere_today/broadcast_amelda_arrest_02.webp"},
+        {"speaker": "ダニエル・チェン", "text": "インタビューにお応えいただいたこの研究所幹部は、今回の人事には『様々な思惑がある』とも語っていました。", "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "未来への備えと、今日の暮らし。", "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "今、国民の生活は逼迫しています。", "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"},
+        {"speaker": "ダニエル・チェン", "text": "今日の特集は以上です。", "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"},
+        {"speaker": "", "text": "", "background": "./asset/story/somewhere_today/broadcast_somewhere_today_logo.webp", "textbox": {"visible": false}}
+      ]
+    },
     {
       "id": "mission",
       "lines": [
@@ -297,6 +361,20 @@
     }
   ],
   "events": [
+    {
+      "id": "somewhere_today_prologue_event",
+      "scene": "somewhere_today_prologue",
+      "once": true,
+      "actions": [
+        {"type": "dialogue", "id": "somewhere_today_prologue"},
+        {"type": "dialogue", "id": "somewhere_today_prologue_cut06"},
+        {"type": "dialogue", "id": "somewhere_today_prologue_cut07"},
+        {"type": "dialogue", "id": "somewhere_today_prologue_feature"},
+        {"type": "environment", "effect": "fade", "active": true, "intensity": 1, "durationMs": 0, "fadeMs": 500},
+        {"type": "wait", "ms": 500},
+        {"type": "changeScene", "to": "special_office"}
+      ]
+    },
     {
       "id": "briefing",
       "scene": "special_office",
