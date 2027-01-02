@@ -87,3 +87,4 @@
 .goe-story-runtime-page-count{min-width:52px;text-align:center;font-weight:700}
 @media(max-width:1050px){.goe-story-dialogue-layout{grid-template-columns:minmax(180px,220px) minmax(0,1fr)}.goe-story-dialogue-layout>aside:last-child{grid-column:1/-1}}
 @media(max-width:650px){.goe-story-dialogue-layout{grid-template-columns:1fr}.goe-story-dialogue-layout>aside:last-child{grid-column:auto}.goe-story-dialogue-workspace-header{align-items:stretch}.goe-story-dialogue-play-story{width:100%}.goe-story-dialogue-stage{min-height:190px}.goe-story-runtime-preview-controls{top:5px;gap:3px;padding:4px}.goe-story-runtime-preview-controls button{min-height:34px;padding:4px 6px;font-size:12px}}
+.goe-story-dialogue-box[hidden],.goe-story-runtime-dialogue-box[hidden]{display:none!important}
