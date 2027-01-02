@@ -1949,7 +1949,7 @@ const geneOrderStoryEditor = (() => {
     }
     function assetDirectoryBase(handle) {
       const name = handle.name.toLowerCase();
-      return name === "asset" ? "./asset" : ["character", "charactergif"].includes(name) ? `./asset/${handle.name}` : ["background", "gene", "object", "person", "event"].includes(name) ? `./asset/story/${handle.name}` : name === "story" ? "./asset/story" : null;
+      return name === "asset" ? "./asset" : ["character", "charactergif"].includes(name) ? `./asset/${handle.name}` : ["background", "gene", "object", "person", "event", "somewhere_today"].includes(name) ? `./asset/story/${handle.name}` : name === "story" ? "./asset/story" : null;
     }
     async function useAssetDirectory(handle, preferredKind = "all") {
       assetHandles = [handle]; assets = [];
