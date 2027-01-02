@@ -667,7 +667,7 @@ const geneOrderStoryEditor = (() => {
     const sceneLayout = $(".goe-story-layout");
     const dialogueLayout = document.createElement("div"); dialogueLayout.className = "goe-story-dialogue-layout";
     dialogueLayout.hidden = true;
-    dialogueLayout.innerHTML = '<aside class="goe-story-pane"><h2>会話一覧</h2><div class="goe-story-actions" data-story-dialogue-actions></div><input data-story-dialogue-search class="goe-story-search" type="search" placeholder="会話名・IDで検索" aria-label="会話検索"><div data-story-dialogue-folder-actions></div><div class="goe-story-dialogue-list" data-story-dialogue-list></div></aside><section class="goe-story-pane goe-story-dialogue-workspace"><header class="goe-story-dialogue-workspace-header"><div><h2>ページ編集</h2><p>中央で配置を調整し、右側で台詞を編集します。</p></div><button type="button" class="goe-story-dialogue-play-story" data-story-dialogue-play-story>▶ 開始シーンから再生</button></header><div class="goe-story-dialogue-preview" data-story-dialogue-preview></div><div class="goe-story-page-thumbnails" data-story-page-thumbnails aria-label="会話ページ一覧"></div><div class="goe-story-actions" data-story-page-actions></div></section><aside class="goe-story-pane"><div data-story-dialogue-details><p>会話を選択してください。</p></div></aside>';
+    dialogueLayout.innerHTML = '<aside class="goe-story-pane"><h2>会話一覧</h2><div class="goe-story-actions" data-story-dialogue-actions></div><input data-story-dialogue-search class="goe-story-search" type="search" placeholder="会話名・IDで検索" aria-label="会話検索"><div data-story-dialogue-folder-actions></div><div class="goe-story-dialogue-list" data-story-dialogue-list></div></aside><section class="goe-story-pane goe-story-dialogue-workspace"><header class="goe-story-dialogue-workspace-header"><div><h2>ページ編集</h2><p>台詞はプレビュー上でダブルクリック、画像は画像上の「交換」から編集できます。</p></div><button type="button" class="goe-story-dialogue-play-story" data-story-dialogue-play-story>▶ 開始シーンから再生</button></header><div class="goe-story-dialogue-preview" data-story-dialogue-preview></div><div class="goe-story-page-thumbnails" data-story-page-thumbnails aria-label="会話ページ一覧"></div><div class="goe-story-actions" data-story-page-actions></div></section><aside class="goe-story-pane"><div data-story-dialogue-details><p>会話を選択してください。</p></div></aside>';
     root.insertBefore(dialogueLayout, sceneLayout.nextSibling);
     const eventLayout = document.createElement("div"); eventLayout.className = "goe-story-event-layout"; eventLayout.hidden = true;
     eventLayout.innerHTML = '<aside class="goe-story-pane"><h2>イベント一覧</h2><div class="goe-story-actions" data-story-event-actions></div><input data-story-event-search class="goe-story-search" type="search" placeholder="イベント名・IDで検索" aria-label="イベント検索"><div data-story-event-folder-actions></div><div class="goe-story-event-list" data-story-event-list></div></aside><section class="goe-story-pane"><div data-story-event-details><p>イベントを選択してください。</p></div></section>';
@@ -1681,6 +1681,7 @@ const geneOrderStoryEditor = (() => {
       const line = dialogue.lines?.[previewLineIndex] ?? null;
       const bgPath = line?.background || previewScene?.background;
       if (bgPath) { const bg = document.createElement("img"); bg.className = "goe-story-dialogue-background"; bg.src = bgPath; bg.alt = `背景：${line?.background ? "会話ページ" : previewScene?.name || previewScene?.id}`; stage.append(bg); }
+      if (line) { const swapBackground = button("背景を交換", () => { selectedLineIndex = previewLineIndex; openAssetPicker("dialogueBackground", "background"); }, "goe-story-dialogue-background-swap"); swapBackground.setAttribute("aria-label", "ページ背景を交換"); stage.append(swapBackground); }
       const pageObjects = [...(line?.objects ?? [])];
       if (line?.portrait && !pageObjects.some(item => item.image === line.portrait)) pageObjects.push({ image: line.portrait, x: .5, y: 1, width: .42, anchor: "bottom-center", layer: 1, legacyPortrait: true });
       for (const entry of pageObjects) {
@@ -1690,18 +1691,41 @@ const geneOrderStoryEditor = (() => {
         wrapper.style.zIndex = String(Number(entry.layer ?? 1)); wrapper.style.opacity = String(Number(entry.opacity ?? 1));
         if (entry.anchor === "bottom-center") wrapper.style.transform = "translate(-50%, -100%)"; else if (entry.anchor === "center") wrapper.style.transform = "translate(-50%, -50%)";
         const img = document.createElement("img"); img.src = assetUrls.get(entry.image) ?? entry.image; img.alt = entry.label || "配置画像"; if (entry.flipX) img.style.transform = "scaleX(-1)"; wrapper.append(img);
+        const swapImage = button("画像を交換", () => {
+          selectedLineIndex = previewLineIndex;
+          if (entry.legacyPortrait) openAssetPicker("dialoguePortrait", "person");
+          else openAssetPicker("dialogueObjectReplace", "all", line.objects.findIndex(item => item.id === entry.id));
+        }, "goe-story-page-object-swap");
+        swapImage.setAttribute("aria-label", `${entry.label || "配置画像"}を交換`); wrapper.append(swapImage);
         if (!entry.legacyPortrait) {
           const resize = button("", () => {}, "goe-story-page-resize"); resize.setAttribute("aria-label", "画像サイズ変更"); wrapper.append(resize);
           let gesture = null;
           const begin = (event, resizing) => { if (event.button !== undefined && event.button !== 0) return; event.preventDefault(); event.stopPropagation(); wrapper.setPointerCapture(event.pointerId); gesture = { x: event.clientX, y: event.clientY, startX: Number(entry.x ?? .5), startY: Number(entry.y ?? 1), startWidth: Number(entry.width ?? .25), rect: stage.getBoundingClientRect(), resizing }; };
-          wrapper.addEventListener("pointerdown", event => begin(event, false)); resize.addEventListener("pointerdown", event => begin(event, true));
+          wrapper.addEventListener("pointerdown", event => { if (event.target.closest("button")) return; begin(event, false); }); resize.addEventListener("pointerdown", event => begin(event, true));
           wrapper.addEventListener("pointermove", event => { if (!gesture) return; const dx = (event.clientX - gesture.x) / gesture.rect.width, dy = (event.clientY - gesture.y) / gesture.rect.height; if (gesture.resizing) wrapper.style.width = `${Math.max(4, Math.min(100, (gesture.startWidth + dx) * 100))}%`; else { wrapper.style.left = `${Math.max(0, Math.min(1, gesture.startX + dx)) * 100}%`; wrapper.style.top = `${Math.max(0, Math.min(1, gesture.startY + dy)) * 100}%`; } });
           wrapper.addEventListener("pointerup", event => { if (!gesture) return; const dx = (event.clientX - gesture.x) / gesture.rect.width, dy = (event.clientY - gesture.y) / gesture.rect.height; const updated = { ...entry, ...(gesture.resizing ? { width: Math.max(.04, Math.min(1, gesture.startWidth + dx)) } : { x: Math.max(0, Math.min(1, gesture.startX + dx)), y: Math.max(0, Math.min(1, gesture.startY + dy)) }) }; gesture = null; replaceData(() => { const index = line.objects.findIndex(item => item.id === entry.id); if (index >= 0) line.objects[index] = updated; }); });
         }
         stage.append(wrapper);
       }
       const box = el("div", undefined, "goe-story-dialogue-box");
-      if (line) { const speaker = el("strong", line.speakerVisible === false ? "" : line.speaker || ""); speaker.hidden = line.speakerVisible === false || !line.speaker; box.append(speaker, el("span", line.text || "")); }
+      if (line) {
+        const speaker = el("strong", line.speakerVisible === false ? "" : line.speaker || ""); speaker.hidden = line.speakerVisible === false || !line.speaker;
+        const text = el("span", line.text || "（ダブルクリックして台詞を入力）"); text.classList.add("goe-story-inline-text"); text.title = "ダブルクリックして台詞を編集";
+        text.addEventListener("dblclick", event => {
+          event.preventDefault(); event.stopPropagation();
+          const editor = document.createElement("textarea"); editor.className = "goe-story-inline-text-editor"; editor.setAttribute("aria-label", "セリフを直接編集"); editor.value = line.text || ""; text.replaceWith(editor); editor.focus(); editor.select();
+          let finished = false;
+          const finish = save => {
+            if (finished) return; finished = true;
+            if (save && editor.value !== line.text) { const value = editor.value; selectedLineIndex = previewLineIndex; replaceData(() => { const page = currentDialogue()?.lines?.[previewLineIndex]; if (page) page.text = value; }); }
+            else if (!save && editor.isConnected) editor.replaceWith(text);
+            if (save) renderDialogues();
+          };
+          editor.addEventListener("blur", () => finish(true));
+          editor.addEventListener("keydown", keyEvent => { if (keyEvent.key === "Escape") { keyEvent.preventDefault(); finish(false); } else if (keyEvent.key === "Enter" && !keyEvent.shiftKey && !keyEvent.isComposing) { keyEvent.preventDefault(); finish(true); } });
+        });
+        box.append(speaker, text);
+      }
       else box.append(el("span", "この会話は終了です。"));
       const textbox = line?.textbox ?? {};
       box.hidden = textbox.visible === false;
@@ -1717,7 +1741,7 @@ const geneOrderStoryEditor = (() => {
           gesture = { x: event.clientX, y: event.clientY, rect: stage.getBoundingClientRect(), resizing,
             left: Number(textbox.x ?? .03), top: Number(textbox.y ?? .72), width: Number(textbox.width ?? .94), height: Number(textbox.height ?? .25) };
         };
-        box.addEventListener("pointerdown", event => { if (event.target.closest("button")) return; beginBoxGesture(event, false); });
+        box.addEventListener("pointerdown", event => { if (event.target.closest("button, textarea")) return; beginBoxGesture(event, false); });
         resize.addEventListener("pointerdown", event => beginBoxGesture(event, true));
         box.addEventListener("pointermove", event => {
           if (!gesture) return;
