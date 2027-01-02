@@ -1,0 +1,921 @@
+{
+  "start": "somewhere_today_prologue",
+  "growth": {
+    "maxRankPoints": 40,
+    "maxIndividualPoints": 25,
+    "maxTotalPoints": 65,
+    "maxPerStat": 32,
+    "ranks": [
+      {
+        "id": "rank_01",
+        "label": "試作段階1",
+        "researchRequired": 0,
+        "orderPoints": 0,
+        "geneOrderUnlocked": false
+      },
+      {
+        "id": "rank_02",
+        "label": "試作段階2",
+        "researchRequired": 5,
+        "orderPoints": 10,
+        "geneOrderUnlocked": true
+      },
+      {
+        "id": "rank_03",
+        "label": "試作段階3",
+        "researchRequired": 10,
+        "orderPoints": 20,
+        "geneOrderUnlocked": true
+      },
+      {
+        "id": "rank_04",
+        "label": "試作段階4",
+        "researchRequired": 15,
+        "orderPoints": 30,
+        "geneOrderUnlocked": true
+      },
+      {
+        "id": "rank_05",
+        "label": "試作段階5",
+        "researchRequired": 20,
+        "orderPoints": 40,
+        "geneOrderUnlocked": true
+      }
+    ]
+  },
+  "scenes": [
+    {
+      "id": "somewhere_today_prologue",
+      "name": "プロローグ：Somewhere Today",
+      "background": "./asset/story/somewhere_today/broadcast_somewhere_today_logo.webp",
+      "hotspots": [],
+      "onEnter": "somewhere_today_prologue_event"
+    },
+    {
+      "id": "special_office",
+      "name": "特命調査室",
+      "background": "./asset/story/background/special_office.svg",
+      "facilities": {
+        "geneOrder": true,
+        "skillChange": true,
+        "geneAssist": false
+      },
+      "hint": "右の扉から森林管理区画へ出発する",
+      "hotspots": [
+        {
+          "id": "door",
+          "label": "森林管理区画へ",
+          "x": 0.72,
+          "y": 0.16,
+          "width": 0.2,
+          "height": 0.62,
+          "to": "forest_entrance",
+          "enabledIf": {
+            "flag": "received_mission"
+          }
+        },
+        {
+          "id": "project_terminal",
+          "label": "報告して模擬戦へ",
+          "x": 0.38,
+          "y": 0.68,
+          "width": 0.18,
+          "height": 0.24,
+          "event": "report_project",
+          "visibleIf": {
+            "all": [
+              {
+                "flag": "forest_event_done"
+              },
+              {
+                "not": {
+                  "done": "report_project"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "onEnter": "briefing",
+      "completeIf": {
+        "flag": "forest_event_done"
+      },
+      "completeHint": "調査完了。右の扉から森林を再訪できます"
+    },
+    {
+      "id": "forest_entrance",
+      "name": "森林管理区画・入口",
+      "background": "./asset/story/background/forest_entrance.svg",
+      "facilities": {
+        "geneOrder": false,
+        "skillChange": false,
+        "geneAssist": false
+      },
+      "hint": "右手の黄色い花が咲く藪を調べる",
+      "back": "special_office",
+      "hotspots": [
+        {
+          "id": "bush",
+          "label": "藪を抜けて奥地へ",
+          "x": 0.62,
+          "y": 0.51,
+          "width": 0.32,
+          "height": 0.36,
+          "event": "pass_bush"
+        }
+      ],
+      "backIf": {
+        "flag": "forest_event_done"
+      },
+      "completeIf": {
+        "flag": "forest_event_done"
+      },
+      "completeHint": "「戻る」で特命調査室へ。藪から奥地へ再訪できます"
+    },
+    {
+      "id": "forest_deep",
+      "name": "森林管理区画・奥地",
+      "background": "./asset/story/background/forest_deep.svg",
+      "facilities": {
+        "geneOrder": false,
+        "skillChange": false,
+        "geneAssist": false
+      },
+      "hint": "蛇・燕・足跡を調べる",
+      "back": "forest_entrance",
+      "hotspots": [
+        {
+          "id": "tracks",
+          "label": "足跡を調べる",
+          "marker": "🐾",
+          "x": 0.415,
+          "y": 0.76,
+          "width": 0.135,
+          "height": 0.21,
+          "event": "inspect_tracks",
+          "visibleIf": {
+            "flag": "received_mission"
+          }
+        }
+      ],
+      "objects": [
+        {
+          "id": "snake",
+          "type": "gene",
+          "characterId": "character_019",
+          "imageMode": "gif",
+          "x": 0.275,
+          "y": 0.81,
+          "width": 0.196,
+          "anchor": "bottom-center",
+          "layer": 2,
+          "visible": true,
+          "flipX": false,
+          "opacity": 1,
+          "clickable": true,
+          "event": "inspect_snake"
+        },
+        {
+          "id": "swallow",
+          "type": "gene",
+          "characterId": "character_004",
+          "imageMode": "gif",
+          "x": 0.55,
+          "y": 0.47,
+          "width": 0.16,
+          "anchor": "bottom-center",
+          "layer": 1,
+          "visible": true,
+          "flipX": true,
+          "opacity": 1,
+          "clickable": true,
+          "event": "inspect_swallow"
+        },
+        {
+          "id": "quantum",
+          "type": "gene",
+          "characterId": "character_043",
+          "imageMode": "static",
+          "x": 0.713,
+          "y": 0.875,
+          "width": 0.18,
+          "anchor": "bottom-center",
+          "layer": 3,
+          "visible": true,
+          "flipX": false,
+          "opacity": 1,
+          "clickable": true,
+          "event": "inspect_quantum",
+          "enabledIf": {
+            "any": [
+              {
+                "flag": "received_mission"
+              },
+              {
+                "flag": "forest_event_done"
+              }
+            ]
+          }
+        }
+      ],
+      "completeIf": {
+        "flag": "forest_event_done"
+      },
+      "completeHint": "調査完了。「戻る」で入口へ"
+    }
+  ],
+  "flags": [
+    "received_mission",
+    "checked_snake",
+    "checked_swallow",
+    "checked_footprints",
+    "checked_quantum",
+    "forest_event_done",
+    "project_battle_done"
+  ],
+  "dialogues": [
+    {
+      "id": "somewhere_today_prologue",
+      "name": "Somewhere Today：オープニング",
+      "lines": [
+        {
+          "speaker": "",
+          "text": "",
+          "background": "./asset/story/somewhere_today/broadcast_somewhere_today_logo.webp",
+          "textbox": {
+            "visible": false,
+            "x": 0.03,
+            "y": 0.72
+          }
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "こんばんは。ダニエル・チェンです。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "揺れる世論。アンノウン対策に投じられる莫大な予算について、国民から疑問の声が上がっています。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp",
+          "textbox": {
+            "x": 0.03,
+            "y": 0.72
+          }
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "政府与党は『4年間にわたり襲来がないという事実は、対策をやめる理由にはならない』として、対策の継続を訴えています。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "しかし、その対策の中核を担う研究機関では、ある人事をめぐって波紋が広がっています。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_02.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "国立のジーン研究機関、動植物研究所。",
+          "background": "./asset/story/somewhere_today/broadcast_research_institute_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "世間を震撼させた凶悪犯、アメルダ・アンボメル。",
+          "background": "./asset/story/somewhere_today/broadcast_amelda_arrest_02.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "なぜ政府は、彼女を研究者として迎え入れることを決めたのでしょうか。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_02.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "今回は、その異例の獄中登用について取材しました。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"
+        },
+        {
+          "speaker": "",
+          "text": "",
+          "background": "./asset/story/somewhere_today/broadcast_research_institute_01.webp",
+          "textbox": {
+            "visible": false
+          }
+        },
+        {
+          "speaker": "",
+          "text": "",
+          "background": "./asset/story/somewhere_today/broadcast_research_institute_02.webp",
+          "textbox": {
+            "visible": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "somewhere_today_prologue_cut06",
+      "name": "Somewhere Today：匿名インタビュー導入",
+      "lines": [
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "あなたはアメルダ博士の登用に反対されていたと伺っています。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_03.webp"
+        }
+      ]
+    },
+    {
+      "id": "somewhere_today_prologue_cut07",
+      "name": "Somewhere Today：匿名インタビュー",
+      "lines": [
+        {
+          "speaker": "動植物研究所幹部",
+          "text": "事実です。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"
+        }
+      ]
+    },
+    {
+      "id": "somewhere_today_prologue_feature",
+      "name": "Somewhere Today：特集と番組終了",
+      "lines": [
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "今回の人事については、どうお考えでしょうか？",
+          "background": "./asset/story/somewhere_today/broadcast_interview_03.webp"
+        },
+        {
+          "speaker": "動植物研究所幹部",
+          "text": "私も、彼女が極めて優秀な研究者であることは認めています。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"
+        },
+        {
+          "speaker": "動植物研究所幹部",
+          "text": "しかし、生命倫理に反する行為をした者が、刑期を全うせずに同様の研究を続けることには、慎重であるべきだと考えています。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "では、彼女の登用は誤りだったと？",
+          "background": "./asset/story/somewhere_today/broadcast_interview_03.webp"
+        },
+        {
+          "speaker": "動植物研究所幹部",
+          "text": "いえ。それは今後の結果だけで判断できる問題ではありません。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"
+        },
+        {
+          "speaker": "動植物研究所幹部",
+          "text": "現在、人類にはアンノウンの脅威に対抗する有効な手段がありません。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"
+        },
+        {
+          "speaker": "動植物研究所幹部",
+          "text": "今回の登用には、彼女の力を借りることで、その問題を早期に解決する狙いがあります。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "アメルダ・アンボメル。彼女はカリフォルニア州のある場所に実験工場を所有していました。",
+          "background": "./asset/story/somewhere_today/broadcast_illegal_lab_01.webp",
+          "textbox": {
+            "x": 0.019714144009421494,
+            "y": 0.715263715294141
+          }
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "医師であり、遺伝子工学の優れた研究者でもあった彼女は、国家の認可を受けず、独自に生命を生み出す研究を続けていました。",
+          "background": "./asset/story/somewhere_today/broadcast_illegal_lab_02.webp",
+          "textbox": {
+            "x": 0.03,
+            "y": 0.72
+          }
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "生存本能を調べるため、意図的に飢餓状態に置かれた生命。",
+          "background": "./asset/story/somewhere_today/broadcast_illegal_lab_03.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "認可されていない遺伝子配列。",
+          "background": "./asset/story/somewhere_today/broadcast_illegal_lab_05.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "そして、本来、自然界には存在し得ない生物の誕生。",
+          "background": "./asset/story/somewhere_today/broadcast_illegal_lab_04.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "その研究は、原種保護法だけでなく、動物福祉の理念にも反するものでした。",
+          "background": "./asset/story/somewhere_today/broadcast_amelda_arrest_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "しかし彼女は、刑期を全うすることなく釈放され、現在は国立の研究機関で研究を続けています。",
+          "background": "./asset/story/somewhere_today/broadcast_amelda_arrest_02.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "その研究を支えるのは、国民の税金です。",
+          "background": "./asset/story/somewhere_today/broadcast_amelda_arrest_02_selective.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "インタビューにお応えいただいたこの研究所幹部は、今回の人事には『様々な思惑がある』とも語っていました。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "未来への備えと、今日の暮らし。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "今、国民の生活は逼迫しています。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "今日の特集は以上です。",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp"
+        },
+        {
+          "speaker": "",
+          "text": "",
+          "background": "./asset/story/somewhere_today/broadcast_somewhere_today_logo.webp",
+          "textbox": {
+            "visible": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mission",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "今日は俺と森林管理区画を回ろう。入口の黄色い花が目印だ。"
+        },
+        {
+          "speaker": "デイビッド",
+          "text": "奥地でアルカトリオとジャイロスクリン、それに川辺の足跡を調べてくれ。"
+        },
+        {
+          "speaker": "デイビッド",
+          "text": "調べる順番は任せるよ。時間があればクアンタムも見ておこう。"
+        }
+      ],
+      "onEnd": "accept"
+    },
+    {
+      "id": "snake_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "アルカトリオだ。川岸でとぐろを巻いている。少し離れて観察しよう。"
+        }
+      ]
+    },
+    {
+      "id": "bird_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "ジャイロスクリンが上空を旋回している。何かを探しているのかな。"
+        }
+      ]
+    },
+    {
+      "id": "tracks_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "水際の泥に足跡が残っている。まだ新しいぞ。"
+        }
+      ]
+    },
+    {
+      "id": "color_note",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "クアンタムの体色が青く変わった。水辺での様子も記録しておこう。"
+        }
+      ]
+    },
+    {
+      "id": "departure",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "見たか？　ジャイロスクリンが木の向こうへ飛んでいった。"
+        },
+        {
+          "speaker": "デイビッド",
+          "text": "報告書に追記するか。入口を通って特命調査室へ戻ろう。"
+        }
+      ]
+    },
+    {
+      "id": "project_intro",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "調査報告を確認した。記録されたジーンを相手に、既存の訓練戦闘で動きを確かめよう。"
+        }
+      ]
+    },
+    {
+      "id": "project_win",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "勝利だ。戦闘結果を報告書に記録しておこう。"
+        }
+      ],
+      "onEnd": "finish_project_battle"
+    },
+    {
+      "id": "project_loss",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "今回は敗北だ。編成と体力は初期状態から再戦できる。端末からもう一度挑戦しよう。"
+        }
+      ],
+      "onEnd": "finish_project_battle"
+    },
+    {
+      "id": "project_draw",
+      "lines": [
+        {
+          "speaker": "デイビッド",
+          "text": "引き分けだった。記録を残した。必要なら端末から再戦できる。"
+        }
+      ],
+      "onEnd": "finish_project_battle"
+    }
+  ],
+  "battles": [
+    {
+      "id": "forest_report_trial",
+      "scene": "special_office",
+      "npcName": "管理区画訓練班",
+      "teams": {
+        "player": [
+          {
+            "characterId": "character_001",
+            "skills": [
+              "skill_001",
+              "skill_002",
+              "skill_005",
+              "skill_006"
+            ]
+          },
+          {
+            "characterId": "character_004",
+            "skills": [
+              "skill_013",
+              "skill_014",
+              "skill_015",
+              "skill_016"
+            ]
+          }
+        ],
+        "enemy": [
+          {
+            "characterId": "character_019",
+            "skills": [
+              "skill_024",
+              "skill_052",
+              "skill_053",
+              "skill_088"
+            ]
+          }
+        ]
+      },
+      "mustWin": false,
+      "licenseReward": {
+        "mode": "opponent-lineup"
+      },
+      "rewards": {
+        "research": 5
+      },
+      "resultEvents": {
+        "player": "project_result_win",
+        "enemy": "project_result_loss",
+        "draw": "project_result_draw"
+      }
+    }
+  ],
+  "events": [
+    {
+      "id": "somewhere_today_prologue_event",
+      "scene": "somewhere_today_prologue",
+      "once": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "somewhere_today_prologue"
+        },
+        {
+          "type": "dialogue",
+          "id": "somewhere_today_prologue_cut06"
+        },
+        {
+          "type": "dialogue",
+          "id": "somewhere_today_prologue_cut07"
+        },
+        {
+          "type": "dialogue",
+          "id": "somewhere_today_prologue_feature"
+        },
+        {
+          "type": "environment",
+          "effect": "fade",
+          "active": true,
+          "intensity": 1,
+          "durationMs": 0,
+          "fadeMs": 500
+        },
+        {
+          "type": "wait",
+          "ms": 500
+        },
+        {
+          "type": "changeScene",
+          "to": "special_office"
+        }
+      ]
+    },
+    {
+      "id": "briefing",
+      "scene": "special_office",
+      "once": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "mission"
+        }
+      ]
+    },
+    {
+      "id": "accept",
+      "scene": "special_office",
+      "once": true,
+      "actions": [
+        {
+          "type": "setFlag",
+          "flag": "received_mission",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "pass_bush",
+      "scene": "forest_entrance",
+      "once": false,
+      "when": {
+        "flag": "received_mission"
+      },
+      "actions": [
+        {
+          "type": "changeScene",
+          "to": "forest_deep"
+        }
+      ]
+    },
+    {
+      "id": "inspect_snake",
+      "scene": "forest_deep",
+      "once": true,
+      "required": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "snake_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_snake",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "inspect_swallow",
+      "scene": "forest_deep",
+      "once": true,
+      "required": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "bird_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_swallow",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "inspect_tracks",
+      "scene": "forest_deep",
+      "once": true,
+      "required": true,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "tracks_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_footprints",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "inspect_quantum",
+      "scene": "forest_deep",
+      "once": true,
+      "required": false,
+      "actions": [
+        {
+          "type": "changeImage",
+          "target": "quantum",
+          "image": "./asset/character/character_043_water.png"
+        },
+        {
+          "type": "environment",
+          "effect": "fog",
+          "active": true,
+          "intensity": 0.28,
+          "durationMs": 2600,
+          "fadeMs": 700
+        },
+        {
+          "type": "dialogue",
+          "id": "color_note"
+        },
+        {
+          "type": "setFlag",
+          "flag": "checked_quantum",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "departure_event",
+      "scene": "forest_deep",
+      "once": true,
+      "auto": true,
+      "when": {
+        "all": [
+          {
+            "scene": "forest_deep"
+          },
+          {
+            "flag": "checked_snake"
+          },
+          {
+            "flag": "checked_swallow"
+          },
+          {
+            "flag": "checked_footprints"
+          },
+          {
+            "not": {
+              "flag": "forest_event_done"
+            }
+          },
+          {
+            "not": {
+              "done": "report"
+            }
+          }
+        ]
+      },
+      "onEnd": "report",
+      "actions": [
+        {
+          "type": "moveObject",
+          "target": "swallow",
+          "x": 0.91,
+          "y": 0,
+          "ms": 1250
+        },
+        {
+          "type": "hideObject",
+          "target": "swallow"
+        },
+        {
+          "type": "wait",
+          "ms": 300
+        },
+        {
+          "type": "environment",
+          "effect": "rain",
+          "active": true,
+          "intensity": 0.55,
+          "fadeMs": 1700
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "scene": "forest_deep",
+      "once": true,
+      "when": {
+        "done": "departure_event"
+      },
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "departure"
+        },
+        {
+          "type": "setFlag",
+          "flag": "forest_event_done",
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "report_project",
+      "scene": "special_office",
+      "once": true,
+      "when": {
+        "flag": "forest_event_done"
+      },
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "project_intro"
+        },
+        {
+          "type": "battle",
+          "id": "forest_report_trial"
+        }
+      ]
+    },
+    {
+      "id": "project_result_win",
+      "scene": "special_office",
+      "once": false,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "project_win"
+        }
+      ]
+    },
+    {
+      "id": "project_result_loss",
+      "scene": "special_office",
+      "once": false,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "project_loss"
+        }
+      ]
+    },
+    {
+      "id": "project_result_draw",
+      "scene": "special_office",
+      "once": false,
+      "actions": [
+        {
+          "type": "dialogue",
+          "id": "project_draw"
+        }
+      ]
+    },
+    {
+      "id": "finish_project_battle",
+      "scene": "special_office",
+      "once": false,
+      "actions": [
+        {
+          "type": "setFlag",
+          "flag": "project_battle_done",
+          "value": true
+        }
+      ]
+    }
+  ],
+  "_goe": {
+    "schemaVersion": 1,
+    "sceneFolders": [],
+    "sceneFolderById": {},
+    "flagMetadata": {},
+    "flagFolders": [],
+    "flagFolderById": {},
+    "dialogueFolders": [],
+    "dialogueFolderById": {},
+    "eventFolders": [],
+    "eventFolderById": {}
+  }
+}
