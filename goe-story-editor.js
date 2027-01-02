@@ -1712,8 +1712,8 @@ const geneOrderStoryEditor = (() => {
       if (line) {
         const speaker = el("strong", line.speakerVisible === false ? "" : line.speaker || ""); speaker.hidden = line.speakerVisible === false || !line.speaker;
         const text = el("span", line.text || "（ダブルクリックして台詞を入力）"); text.classList.add("goe-story-inline-text"); text.title = "ダブルクリックして台詞を編集";
-        text.addEventListener("dblclick", event => {
-          event.preventDefault(); event.stopPropagation();
+        const editText = event => {
+          event?.preventDefault(); event?.stopPropagation();
           const editor = document.createElement("textarea"); editor.className = "goe-story-inline-text-editor"; editor.setAttribute("aria-label", "セリフを直接編集"); editor.value = line.text || ""; text.replaceWith(editor); editor.focus(); editor.select();
           let finished = false;
           const finish = save => {
@@ -1724,8 +1724,10 @@ const geneOrderStoryEditor = (() => {
           };
           editor.addEventListener("blur", () => finish(true));
           editor.addEventListener("keydown", keyEvent => { if (keyEvent.key === "Escape") { keyEvent.preventDefault(); finish(false); } else if (keyEvent.key === "Enter" && !keyEvent.shiftKey && !keyEvent.isComposing) { keyEvent.preventDefault(); finish(true); } });
-        });
+        };
+        text.addEventListener("dblclick", editText);
         box.append(speaker, text);
+        const editButton = button("台詞を編集", editText, "goe-story-dialogue-edit"); box.append(editButton);
       }
       else box.append(el("span", "この会話は終了です。"));
       const textbox = line?.textbox ?? {};
@@ -1742,7 +1744,7 @@ const geneOrderStoryEditor = (() => {
           gesture = { x: event.clientX, y: event.clientY, rect: stage.getBoundingClientRect(), resizing,
             left: Number(textbox.x ?? .03), top: Number(textbox.y ?? .72), width: Number(textbox.width ?? .94), height: Number(textbox.height ?? .25) };
         };
-        box.addEventListener("pointerdown", event => { if (event.target.closest("button, textarea")) return; beginBoxGesture(event, false); });
+        box.addEventListener("pointerdown", event => { if (event.target.closest("button, textarea, .goe-story-inline-text")) return; beginBoxGesture(event, false); });
         resize.addEventListener("pointerdown", event => beginBoxGesture(event, true));
         box.addEventListener("pointermove", event => {
           if (!gesture) return;
@@ -1813,6 +1815,7 @@ const geneOrderStoryEditor = (() => {
       if (line.portrait) pageImageActions.append(button("旧形式の立ち絵を差し替え…", () => openAssetPicker("dialoguePortrait", "person")));
       if (line.portrait) pageImageActions.append(button("旧形式の立ち絵を外す", () => replaceData(() => setDialoguePortrait(dialogue, selectedLineIndex, ""))));
       dialogueDetails.append(pageImageActions);
+      dialogueDetails.append(button("テキスト位置を標準に戻す", () => replaceData(() => { line.textbox = { ...(line.textbox ?? {}), x: .03, y: .72 }; })));
       const selectedObjects = line.objects ?? [];
       for (const [index, entry] of selectedObjects.entries()) {
         const controls = el("div", undefined, "goe-story-page-object-controls"); controls.append(el("strong", entry.label || `配置画像 ${index + 1}`));
