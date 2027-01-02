@@ -677,7 +677,7 @@ const geneOrderStoryEditor = (() => {
     root.insertBefore(flagLayout, eventLayout.nextSibling);
     const dialogueList = $ ("[data-story-dialogue-list]"), dialoguePreview = $ ("[data-story-dialogue-preview]"), dialogueDetails = $ ("[data-story-dialogue-details]");
     $(`[data-story-dialogue-play-story]`).addEventListener("click", () => { if (working?.start) void beginStoryPreview(working.start); });
-    const assetPickerDialog = document.createElement("dialog"); assetPickerDialog.className = "goe-story-asset-picker"; assetPickerDialog.innerHTML = '<header><h2>画像素材を選択</h2><button type="button" data-story-asset-close aria-label="閉じる">閉じる</button></header><div data-story-modal-assets></div>';
+    const assetPickerDialog = document.createElement("dialog"); assetPickerDialog.className = "goe-story-asset-picker"; assetPickerDialog.innerHTML = '<header><h2>画像素材を選択</h2><button type="button" data-story-asset-close aria-label="閉じる">閉じる</button></header><p data-story-asset-error role="status" hidden></p><div data-story-modal-assets></div>';
     root.append(assetPickerDialog);
     assetPickerDialog.querySelector("[data-story-asset-close]").addEventListener("click", () => { assetPickerTarget = null; assetPickerDialog.close(); });
     assetPickerDialog.addEventListener("close", () => { assetPickerTarget = null; });
@@ -765,6 +765,7 @@ const geneOrderStoryEditor = (() => {
     }
     function openAssetPicker(target, kind = "all", objectIndex = -1) {
       assetPickerTarget = { target, kind, dialogueId: currentDialogue()?.id ?? "", lineIndex: selectedLineIndex, objectIndex };
+      const notice = assetPickerDialog.querySelector("[data-story-asset-error]"); if (notice) { notice.hidden = true; notice.textContent = ""; }
       renderAssetPanel($("[data-story-modal-assets]"));
       const usage = assetPickerDialog.querySelector("[data-story-asset-kind]");
       if (usage) { usage.value = kind; usage.dispatchEvent(new Event("change")); }
@@ -1974,7 +1975,7 @@ const geneOrderStoryEditor = (() => {
         }).slice(0, 120);
         for (const asset of matches) {
           const item = button("", () => {
-            if (!asset.path) return setStatus("このフォルダーの場所をプロジェクト相対パスへ対応付けられません。正式な asset フォルダーを選ぶか、画像パスを直接入力してください。", true);
+            if (!asset.path) { const message = "この画像の保存先を特定できません。asset/story/somewhere_today フォルダーを選び直してください。"; const notice = assetPickerDialog.querySelector("[data-story-asset-error]"); if (notice) { notice.textContent = message; notice.hidden = false; } return setStatus(message, true); }
             const target = assetPickerTarget?.target ?? assetTarget?.value ?? "background";
             const dialogue = currentDialogue();
             if (target === "background") replaceData(() => { scene().background = asset.path; });
