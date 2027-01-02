@@ -245,7 +245,19 @@
           "textbox": {
             "visible": false,
             "x": 0.03,
-            "y": 0.72
+            "y": 0.72,
+            "width": 0.9380286156804543,
+            "height": 0.24368491357543634
+          }
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "",
+          "background": "./asset/story/somewhere_today/broadcast_studio_01.webp",
+          "textbox": {
+            "x": 0.03,
+            "y": 0.72,
+            "visible": false
           }
         },
         {
@@ -307,6 +319,22 @@
           "textbox": {
             "visible": false
           }
+        },
+        {
+          "speaker": "ダニエル・チェン",
+          "text": "あなたはアメルダ博士の登用に反対されていたと伺っています。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_03.webp",
+          "textbox": {
+            "visible": true
+          }
+        },
+        {
+          "speaker": "動植物研究所幹部",
+          "text": "事実です。",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp",
+          "textbox": {
+            "visible": true
+          }
         }
       ]
     },
@@ -315,9 +343,14 @@
       "name": "Somewhere Today：匿名インタビュー導入",
       "lines": [
         {
-          "speaker": "ダニエル・チェン",
-          "text": "あなたはアメルダ博士の登用に反対されていたと伺っています。",
-          "background": "./asset/story/somewhere_today/broadcast_interview_03.webp"
+          "speaker": "",
+          "text": "",
+          "background": "./asset/story/somewhere_today/broadcast_interview_03.webp",
+          "textbox": {
+            "x": 0.03,
+            "y": 0.72,
+            "visible": false
+          }
         }
       ]
     },
@@ -326,9 +359,14 @@
       "name": "Somewhere Today：匿名インタビュー",
       "lines": [
         {
-          "speaker": "動植物研究所幹部",
-          "text": "事実です。",
-          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp"
+          "speaker": "",
+          "text": "",
+          "background": "./asset/story/somewhere_today/broadcast_interview_01.webp",
+          "textbox": {
+            "x": 0.03,
+            "y": 0.72,
+            "visible": false
+          }
         }
       ]
     },
@@ -443,6 +481,14 @@
           "speaker": "",
           "text": "",
           "background": "./asset/story/somewhere_today/broadcast_somewhere_today_logo.webp",
+          "textbox": {
+            "visible": false
+          }
+        },
+        {
+          "speaker": "",
+          "text": "",
+          "background": "./asset/story/somewhere_today/gene-order-logo.webp",
           "textbox": {
             "visible": false
           }
@@ -616,35 +662,7 @@
       "actions": [
         {
           "type": "dialogue",
-          "id": "somewhere_today_prologue"
-        },
-        {
-          "type": "dialogue",
           "id": "somewhere_today_prologue_cut06"
-        },
-        {
-          "type": "dialogue",
-          "id": "somewhere_today_prologue_cut07"
-        },
-        {
-          "type": "dialogue",
-          "id": "somewhere_today_prologue_feature"
-        },
-        {
-          "type": "environment",
-          "effect": "fade",
-          "active": true,
-          "intensity": 1,
-          "durationMs": 0,
-          "fadeMs": 500
-        },
-        {
-          "type": "wait",
-          "ms": 500
-        },
-        {
-          "type": "changeScene",
-          "to": "special_office"
         }
       ]
     },

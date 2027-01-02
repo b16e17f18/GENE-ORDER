@@ -844,13 +844,24 @@ const geneOrderStoryEditor = (() => {
       };
       const renderScene = (entry, folderId, depth, host = sceneList) => {
         if (query && !`${entry.id} ${entry.name ?? ""}`.toLocaleLowerCase().includes(query)) return;
-        const b = button("", () => { selectedId = entry.id; selectedFolderId = folderId; folderFocused = false; clearItemSelection(); hotspotCreationArmed = false; render(); }, "goe-story-scene-card");
+        const selectScene = () => { selectedId = entry.id; selectedFolderId = folderId; folderFocused = false; clearItemSelection(); hotspotCreationArmed = false; render(); };
+        const b = button("", selectScene, "goe-story-scene-card");
+        let pointerStart = null, dragged = false;
+        b.addEventListener("pointerdown", event => { if (event.button === 0) { pointerStart = { x: event.clientX, y: event.clientY }; dragged = false; } });
+        b.addEventListener("pointerup", event => {
+          if (!pointerStart) return;
+          const moved = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) > 8;
+          const shouldSelect = !dragged && !moved;
+          pointerStart = null; dragged = false;
+          if (shouldSelect) selectScene();
+        });
         b.style.marginInlineStart = `${Math.min(depth, 8) * 12}px`;
         addDragTarget(b, "scene", entry.id, source => {
           const [kind, id] = source.split(":", 2);
           if (kind === "scene" && id !== entry.id) { selectedFolderId = folderId; folderFocused = false; replaceData(() => moveSceneBefore(working, id, entry.id)); }
           else if (kind === "folder" && id !== folderId) setStatus("フォルダーは別のフォルダー行へドロップして移動してください。", true);
         });
+        b.addEventListener("dragstart", () => { dragged = true; });
         const thumb = el("span", undefined, "goe-story-scene-thumb");
         if (entry.background) { const image = document.createElement("img"); image.src = entry.background; image.alt = ""; image.loading = "lazy"; image.addEventListener("error", () => image.remove()); thumb.append(image); }
         else thumb.append(el("span", "背景未設定", "goe-story-scene-thumb-empty"));
@@ -1524,7 +1535,13 @@ const geneOrderStoryEditor = (() => {
       const list = el("div", undefined, "goe-story-action-list");
       for (const [index, action] of (event.actions ?? []).entries()) {
         const row = button(`${index + 1}. ${action?.type || "不明な命令"}${action?.id ? `：${(working.dialogues ?? []).find(entry => entry.id === action.id)?.name || action.id}` : ""}`, () => { selectedActionIndex = index; render(); }, "goe-story-action-row");
-        row.draggable = true; row.classList.toggle("is-active", selectedActionIndex === index);
+        row.draggable = true; row.classList.toggle("is-active", selectedActionIndex === index); row.setAttribute("aria-pressed", String(selectedActionIndex === index));
+        row.addEventListener("focus", () => {
+          if (selectedActionIndex === index) return;
+          selectedActionIndex = index;
+          for (const [rowIndex, item] of [...list.querySelectorAll(".goe-story-action-row")].entries()) { const active = rowIndex === index; item.classList.toggle("is-active", active); item.setAttribute("aria-pressed", String(active)); }
+          renderEventControls(panel, event, "library");
+        });
         row.addEventListener("dragstart", dragEvent => { dragEvent.dataTransfer.setData("text/plain", String(index)); dragEvent.dataTransfer.effectAllowed = "move"; });
         row.addEventListener("dragover", dragEvent => dragEvent.preventDefault());
         row.addEventListener("drop", dragEvent => { dragEvent.preventDefault(); const from = Number(dragEvent.dataTransfer.getData("text/plain")); replaceData(() => reorderEventActions(event, from, index)); selectedActionIndex = index; }); list.append(row);
@@ -1911,16 +1928,7 @@ const geneOrderStoryEditor = (() => {
     async function chooseFolder(preferredKind = "all") {
       if (!window.showDirectoryPicker) return setStatus("このブラウザーではフォルダー参照が使えません。画像パスを直接入力してください。", true);
       try {
-        let handle = null;
-        try {
-          const remembered = await readRememberedAssetDirectory();
-          if (remembered) {
-            let permission = await remembered.queryPermission?.({ mode: "read" });
-            if (permission !== "granted") permission = await remembered.requestPermission?.({ mode: "read" });
-            if (permission === "granted") handle = remembered;
-          }
-        } catch { /* 利用不能なハンドルは通常のフォルダー選択へ */ }
-        handle ??= await window.showDirectoryPicker({ mode: "read" });
+        const handle = await window.showDirectoryPicker({ mode: "read" });
         await useAssetDirectory(handle, preferredKind);
         try { await rememberAssetDirectory(handle); setStatus(`素材 ${assets.length} 件を一覧化しました。次回以降の再選択を簡略化できます。読み取り専用で参照しています。`); }
         catch { setStatus(`素材 ${assets.length} 件を一覧化しました。ブラウザーがフォルダー選択の保存を許可しないため、次回は再選択が必要です。`); }
