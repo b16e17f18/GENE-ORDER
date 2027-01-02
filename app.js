@@ -233,8 +233,9 @@ const SWITCH_LOCK_BATTLE_EFFECT_ID = "switch_lock";
 const DELAYED_HEAL_BATTLE_EFFECT_GROUP = "delayed_heal";
 const CHANGE_CHARACTER_BATTLE_EFFECT_GROUP = "change_character";
 const SWITCH_PERSISTENT_BATTLE_EFFECT_IDS = new Set();
-const BATTLE_MESSAGE_DURATION = 2400;
-const BATTLE_TEXT_SPEED_SCALE = 2;
+const BATTLE_TEXT_TIMING = globalThis.geneOrderBattleTextTiming ?? { speedScale: 2, characterIntervalMs: 40, messageDurationMs: 2400 };
+const BATTLE_MESSAGE_DURATION = BATTLE_TEXT_TIMING.messageDurationMs;
+const BATTLE_TEXT_SPEED_SCALE = BATTLE_TEXT_TIMING.speedScale;
 const ANIMATION_FRAME_WIDTH = 250;
 const ANIMATION_FRAME_HEIGHT = 43;
 const BATTLE_ANIMATION_SCALE = 1.52;
@@ -386,6 +387,9 @@ const state = {
 const els = {};
 const storyLocationLabelTimers = new WeakMap();
 let battleMessageTimer = null;
+let battleMessageRevealPromise = null;
+let battleMessageRevealResolver = null;
+let battleMessageRevealGeneration = 0;
 let gameOverReturnTimer = null;
 let gameDataPromise = null;
 let saveStatusTimer = null;
@@ -7102,16 +7106,38 @@ function renderBattleAnimationLayer() {
 
 function showBattleMessage(message, duration = BATTLE_MESSAGE_DURATION) {
   if (!message) return;
+  clearBattleMessageTimer();
+  const generation = ++battleMessageRevealGeneration;
+  const characters = Array.from(String(message));
   state.battleMessage = {
-    text: message,
+    text: "",
     visible: true,
   };
-  clearBattleMessageTimer();
-  battleMessageTimer = window.setTimeout(() => {
-    state.battleMessage.visible = false;
-    renderBattle();
-  }, scaledBattleTextDelay(duration));
   renderBattle();
+  battleMessageRevealPromise = new Promise((resolve) => { battleMessageRevealResolver = resolve; });
+  let index = 0;
+  const revealNext = () => {
+    if (generation !== battleMessageRevealGeneration) return;
+    index += 1;
+    state.battleMessage.text = characters.slice(0, index).join("");
+    const line = els.battleLog.querySelector(".log-line");
+    if (line) line.textContent = state.battleMessage.text;
+    if (index < characters.length) {
+      battleMessageTimer = window.setTimeout(revealNext, BATTLE_TEXT_TIMING.characterIntervalMs);
+      return;
+    }
+    battleMessageTimer = null;
+    battleMessageRevealResolver?.();
+    battleMessageRevealResolver = null;
+    battleMessageRevealPromise = null;
+    battleMessageTimer = window.setTimeout(() => {
+      if (generation !== battleMessageRevealGeneration) return;
+      state.battleMessage.visible = false;
+      battleMessageTimer = null;
+      renderBattle();
+    }, scaledBattleTextDelay(duration));
+  };
+  revealNext();
 }
 
 function hideBattleMessage() {
@@ -7123,9 +7149,12 @@ function hideBattleMessage() {
 }
 
 function clearBattleMessageTimer() {
-  if (!battleMessageTimer) return;
-  window.clearTimeout(battleMessageTimer);
+  if (battleMessageTimer) window.clearTimeout(battleMessageTimer);
   battleMessageTimer = null;
+  battleMessageRevealGeneration += 1;
+  battleMessageRevealResolver?.();
+  battleMessageRevealResolver = null;
+  battleMessageRevealPromise = null;
 }
 
 function renderMoveGrid(fighter) {
@@ -9472,7 +9501,8 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-function pause(ms) {
+async function pause(ms) {
+  if (battleMessageRevealPromise) await battleMessageRevealPromise;
   return new Promise((resolve) => window.setTimeout(resolve, scaledBattleTextDelay(ms)));
 }
 

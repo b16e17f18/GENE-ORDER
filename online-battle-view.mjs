@@ -1,6 +1,7 @@
 import {onlineEnergyBadge,onlineInspectMarkup,onlineStatText} from './online-battle-markup.mjs';
 // Read-only presentation and network input; no combat engine is loaded here.
-const TIMING=Object.freeze({moveName:500,damage:1000,stage:1000,status:1000,passive:1000,switch:1000,energy:750,message:1500,lunge:350}); // Same holds as the reused GO playback; presentation only.
+const TEXT_TIMING=globalThis.geneOrderBattleTextTiming??{speedScale:2,characterIntervalMs:40,online:{moveNameMs:250,damageMs:500,stageMs:500,statusMs:500,passiveMs:500,switchMs:500,energyMs:375,messageMs:750,lungeMs:350}};
+const TIMING=Object.freeze({moveName:TEXT_TIMING.online.moveNameMs*TEXT_TIMING.speedScale,damage:TEXT_TIMING.online.damageMs*TEXT_TIMING.speedScale,stage:TEXT_TIMING.online.stageMs*TEXT_TIMING.speedScale,status:TEXT_TIMING.online.statusMs*TEXT_TIMING.speedScale,passive:TEXT_TIMING.online.passiveMs*TEXT_TIMING.speedScale,switch:TEXT_TIMING.online.switchMs*TEXT_TIMING.speedScale,energy:TEXT_TIMING.online.energyMs*TEXT_TIMING.speedScale,message:TEXT_TIMING.online.messageMs*TEXT_TIMING.speedScale,lunge:TEXT_TIMING.online.lungeMs});
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const attributes = (ids, elements) => ids.map(id=>`<span class="go-attribute-icon go-attribute-${esc(id)}" role="img" aria-label="${esc(elements.get(id))}属性"><span class="go-attribute-label">${esc(elements.get(id))}</span></span>`).join(' ');
 export async function renderInitialBattle(packet,elements) {
@@ -108,11 +109,21 @@ export function bindOnlineBattle(view,initial,elements,send,chart=[]) {
     const sequence=++playSequence;revision=packet.revision;inspectSide=null;dodgeDetail=false;switchPreview=null;if(details.open)details.close();busy=true;sending=false;prompt=null;controls();
     for(const event of packet.events) {
       if(disposed||stopped||paused)return;
-      if(event.text){$('#battleLog').textContent=event.text;const li=document.createElement('li');li.textContent=event.text;$('#online-battle-log').append(li);}
+      let messageLine=null,historyLine=null;
+      if(event.text){messageLine=$('#battleLog');historyLine=document.createElement('li');$('#online-battle-log').append(historyLine);await typeText(event.text,[messageLine,historyLine],sequence);}
       if(['move','charge'].includes(event.type)){await wait(TIMING.moveName);if(event.type==='move')await animate(event);}
       if(disposed||stopped||paused||sequence!==playSequence)return;update(event.state);if(event.text)await wait(['move','residual','faint','recoil','reflected','revenge'].includes(event.type)?TIMING.damage:['stage','stage-inverted'].includes(event.type)?TIMING.stage:['switch','replacement'].includes(event.type)?TIMING.switch:['energy','effect-energy','en-drain'].includes(event.type)?TIMING.energy:['passive','form-changed','transformed'].includes(event.type)?TIMING.passive:event.type==='status-applied'?TIMING.status:TIMING.message);
     }
     if(disposed||stopped||paused||sequence!==playSequence)return;update(packet.state);busy=false;label().textContent='相手の演出完了を待っています…';controls();send({type:'battle_ack',battle_id:initial.battle_id,revision:packet.revision});
+  }
+  async function typeText(text,nodes,sequence) {
+    const characters=Array.from(String(text));
+    for(let i=0;i<characters.length;i++){
+      if(disposed||stopped||sequence!==playSequence)return;
+      if(paused){for(const node of nodes)node.textContent=String(text);return;}
+      for(const node of nodes)node.textContent=characters.slice(0,i+1).join('');
+      if(i+1<characters.length)await wait(TEXT_TIMING.characterIntervalMs);
+    }
   }
   function finish(result) {dodgeDetail=false;switchPreview=null;inspectSide=null;stopped=true;busy=false;sending=false;controls();$('#online-result').hidden=false;$('#online-result').textContent={win:'あなたの勝利です！',lose:'あなたの敗北です。',draw:'引き分けです。'}[result]||'対戦は終了しました。';label().textContent=$('#online-result').textContent;$('#online-battle-leave').textContent='ルーム画面へ戻る（退出）';}
   prompt=initial.prompt||null;update(state);controls();

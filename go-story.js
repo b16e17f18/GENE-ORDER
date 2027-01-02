@@ -1124,6 +1124,19 @@ async function enter(scene, signal) {
     function dialogue(lines, signal) {
       return new Promise((resolve, reject) => {
         let index = 0;
+        let typingTimer = null;
+        let currentCharacters = [];
+        let currentCharacterIndex = 0;
+        let typing = false;
+        const textInterval = () => globalThis.geneOrderBattleTextTiming?.characterIntervalMs ?? 40;
+        const finishTyping = () => {
+          if (!typing) return;
+          typing = false;
+          if (typingTimer !== null) window.clearTimeout(typingTimer);
+          typingTimer = null;
+          talk.querySelector("span").textContent = currentCharacters.join("");
+          currentCharacterIndex = currentCharacters.length;
+        };
         const background = stage.querySelector(":scope > img");
         const previousBackground = background?.getAttribute("src") ?? "";
         const previousBackgroundStyle = background ? { width: background.style.width, height: background.style.height, objectFit: background.style.objectFit } : null;
@@ -1137,6 +1150,9 @@ async function enter(scene, signal) {
         talk.classList.add("is-dialogue-overlay");
         const clearPage = () => { for (const node of overlayNodes.splice(0)) node.remove(); };
         function close() {
+          if (typingTimer !== null) window.clearTimeout(typingTimer);
+          typingTimer = null;
+          typing = false;
           clearPage();
           stage.onclick = null;
           dialogueAdvanceKey = null;
@@ -1158,6 +1174,10 @@ async function enter(scene, signal) {
           reject(signal.reason);
         }
         function advance() {
+          if (typing) {
+            finishTyping();
+            return;
+          }
           if (index === lines.length) {
             close();
             resolve();
@@ -1171,12 +1191,28 @@ async function enter(scene, signal) {
           const speaker = talk.querySelector("strong");
           speaker.textContent = line.speakerVisible === false ? "" : line.speaker;
           speaker.hidden = line.speakerVisible === false || !line.speaker;
-          talk.querySelector("span").textContent = line.text;
+          const dialogueText = talk.querySelector("span");
+          currentCharacters = Array.from(String(line.text ?? ""));
+          currentCharacterIndex = 0;
+          dialogueText.textContent = "";
+          typing = currentCharacters.length > 0;
           talk.querySelector("small").textContent = "▷";
           talk.hidden = line.textbox?.visible === false;
           talk.onclick = line.textbox?.visible === false ? null : advance;
           stage.onclick = line.textbox?.visible === false ? advance : null;
           dialogueAdvanceKey = advance;
+          const revealNext = () => {
+            if (!typing || signal.aborted) return;
+            currentCharacterIndex += 1;
+            dialogueText.textContent = currentCharacters.slice(0, currentCharacterIndex).join("");
+            if (currentCharacterIndex < currentCharacters.length) {
+              typingTimer = window.setTimeout(revealNext, textInterval());
+            } else {
+              typing = false;
+              typingTimer = null;
+            }
+          };
+          if (typing) revealNext();
           const box = line.textbox && typeof line.textbox === "object" ? line.textbox : {};
           talk.style.left = `${Math.max(0, Math.min(1, Number.isFinite(box.x) ? box.x : 0.03)) * 100}%`;
           talk.style.top = `${Math.max(0, Math.min(1, Number.isFinite(box.y) ? box.y : 0.72)) * 100}%`;
