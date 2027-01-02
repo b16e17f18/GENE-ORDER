@@ -661,13 +661,13 @@ const geneOrderStoryEditor = (() => {
     if (editorHelp) editorHelp.textContent = "配置はキャンバスでドラッグ、右下の丸で拡大縮小。Shift／Ctrl＋クリックで複数選択してまとめて移動できます。Ctrl+C／Vでコピー＆貼り付け、Ctrl+Dで複製、Deleteで削除、Ctrl+Z／Yで元に戻す・やり直し。シーン一覧もドラッグで並べ替えできます。";
     const sceneList = root.querySelector("[data-story-scenes]"), details = root.querySelector("[data-story-details]"), search = root.querySelector("[data-story-search]"), fileInput = root.querySelector("[data-story-file]");
     let working = null, source = "", sourceFingerprint = "", selectedId = "", selectedFolderId = null, folderFocused = false, collapsedFolderIds = new Set(), selectedItem = null, selectedItems = [], copiedItems = [], suppressNextClick = false, multiSelectMode = false, dirty = false, mode = "edit", editorTab = "scenes", selectedDialogueId = "", selectedLineIndex = 0, previewLineIndex = 0, previewSceneId = "", selectedEventId = "", selectedActionIndex = 0, eventSearchText = "", eventFolderFilter = "", eventReturnContext = null, selectedFlagId = "", flagSearchText = "", flagFolderFilter = "", flagReturnContext = null, previewFlags = new Set(), assets = [], assetHandles = [], assetUrls = new Map(), undoStack = [], redoStack = [], drag = null, hotspotCreationArmed = false, hotspotDisplayPending = "transparent", assetPickerTarget = null, dialogueSearchText = "", dialoguePreviewTimer = null;
-    let previewEngine = null, previewController = null, previewSceneBeforeRun = "", previewStartScene = "", previewObjectStates = new Map(), previewDebugVisible = false, previewEventHistory = [], previewFlagHistory = [], previewLastFlags = new Set(), previewLastExecution = "", previewDialogueCleanup = null;
+    let previewEngine = null, previewController = null, previewSceneBeforeRun = "", previewStartScene = "", previewObjectStates = new Map(), previewEnvironmentStates = new Map(), previewEnvironmentTimers = new Map(), previewDebugVisible = false, previewEventHistory = [], previewFlagHistory = [], previewLastFlags = new Set(), previewLastExecution = "", previewDialogueCleanup = null, previewDialogueNavigate = null, previewAutoPlay = false, previewAdvanceTimer = null;
     const $ = selector => root.querySelector(selector);
     const canvasHost = $ ("[data-story-preview]");
     const sceneLayout = $(".goe-story-layout");
     const dialogueLayout = document.createElement("div"); dialogueLayout.className = "goe-story-dialogue-layout";
     dialogueLayout.hidden = true;
-    dialogueLayout.innerHTML = '<aside class="goe-story-pane"><h2>会話一覧</h2><div class="goe-story-actions" data-story-dialogue-actions></div><input data-story-dialogue-search class="goe-story-search" type="search" placeholder="会話名・IDで検索" aria-label="会話検索"><div data-story-dialogue-folder-actions></div><div class="goe-story-dialogue-list" data-story-dialogue-list></div></aside><section class="goe-story-pane"><h2>会話ページ</h2><p class="goe-story-help">背景や立ち絵をページごとに切り替えられます。新しいページには直前の設定を引き継ぎます。</p><div class="goe-story-dialogue-preview" data-story-dialogue-preview></div><div class="goe-story-page-thumbnails" data-story-page-thumbnails aria-label="会話ページ一覧"></div><div class="goe-story-actions" data-story-page-actions></div></section><aside class="goe-story-pane"><div data-story-dialogue-details><p>会話を選択してください。</p></div></aside>';
+    dialogueLayout.innerHTML = '<aside class="goe-story-pane"><h2>会話一覧</h2><div class="goe-story-actions" data-story-dialogue-actions></div><input data-story-dialogue-search class="goe-story-search" type="search" placeholder="会話名・IDで検索" aria-label="会話検索"><div data-story-dialogue-folder-actions></div><div class="goe-story-dialogue-list" data-story-dialogue-list></div></aside><section class="goe-story-pane goe-story-dialogue-workspace"><header class="goe-story-dialogue-workspace-header"><div><h2>ページ編集</h2><p>中央で配置を調整し、右側で台詞を編集します。</p></div><button type="button" class="goe-story-dialogue-play-story" data-story-dialogue-play-story>▶ 開始シーンから再生</button></header><div class="goe-story-dialogue-preview" data-story-dialogue-preview></div><div class="goe-story-page-thumbnails" data-story-page-thumbnails aria-label="会話ページ一覧"></div><div class="goe-story-actions" data-story-page-actions></div></section><aside class="goe-story-pane"><div data-story-dialogue-details><p>会話を選択してください。</p></div></aside>';
     root.insertBefore(dialogueLayout, sceneLayout.nextSibling);
     const eventLayout = document.createElement("div"); eventLayout.className = "goe-story-event-layout"; eventLayout.hidden = true;
     eventLayout.innerHTML = '<aside class="goe-story-pane"><h2>イベント一覧</h2><div class="goe-story-actions" data-story-event-actions></div><input data-story-event-search class="goe-story-search" type="search" placeholder="イベント名・IDで検索" aria-label="イベント検索"><div data-story-event-folder-actions></div><div class="goe-story-event-list" data-story-event-list></div></aside><section class="goe-story-pane"><div data-story-event-details><p>イベントを選択してください。</p></div></section>';
@@ -676,6 +676,7 @@ const geneOrderStoryEditor = (() => {
     flagLayout.innerHTML = '<aside class="goe-story-pane"><h2>フラグ一覧</h2><div class="goe-story-actions" data-story-flag-actions></div><input data-story-flag-search class="goe-story-search" type="search" placeholder="表示名・IDで検索" aria-label="フラグ検索"><div data-story-flag-folder-actions></div><div class="goe-story-event-list" data-story-flag-list></div></aside><section class="goe-story-pane"><div data-story-flag-details><p>フラグを選択してください。</p></div></section>';
     root.insertBefore(flagLayout, eventLayout.nextSibling);
     const dialogueList = $ ("[data-story-dialogue-list]"), dialoguePreview = $ ("[data-story-dialogue-preview]"), dialogueDetails = $ ("[data-story-dialogue-details]");
+    $(`[data-story-dialogue-play-story]`).addEventListener("click", () => { if (working?.start) void beginStoryPreview(working.start); });
     const assetPickerDialog = document.createElement("dialog"); assetPickerDialog.className = "goe-story-asset-picker"; assetPickerDialog.innerHTML = '<header><h2>画像素材を選択</h2><button type="button" data-story-asset-close aria-label="閉じる">閉じる</button></header><div data-story-modal-assets></div>';
     root.append(assetPickerDialog);
     assetPickerDialog.querySelector("[data-story-asset-close]").addEventListener("click", () => { assetPickerTarget = null; assetPickerDialog.close(); });
@@ -978,6 +979,21 @@ const geneOrderStoryEditor = (() => {
       const image = document.createElement("img"); image.alt = `背景：${current.name || current.id}`; image.draggable = false; image.src = current.background || "";
       image.addEventListener("load", () => fitStage(stage, image));
       image.addEventListener("error", () => setStatus(`画像を表示できません。パスを確認してください：${current.background || "未設定"}`, true)); stage.append(image);
+      if (mode === "preview") {
+        const environment = el("div", undefined, "goe-story-preview-environment"); environment.setAttribute("aria-hidden", "true");
+        const states = previewEnvironmentStates.get(current.id) ?? {};
+        for (const effect of ["fog", "light", "fade", "flash"]) {
+          const state = states[effect]; if (!state) continue;
+          const layer = el("div", undefined, `goe-story-preview-effect is-${effect}`);
+          layer.style.opacity = String(state.active ? state.intensity : 0); layer.style.transitionDuration = `${state.fadeMs ?? 0}ms`;
+          if (effect === "fog") layer.style.background = `radial-gradient(ellipse at 55% 55%, rgba(220,235,240,${.45 * state.intensity}), rgba(205,220,230,${.18 * state.intensity}))`;
+          else if (effect === "light") layer.style.background = `rgba(0,0,0,${.72 * state.intensity})`;
+          else if (effect === "fade") layer.style.background = `rgba(0,0,0,${state.intensity})`;
+          else layer.style.background = `rgba(255,255,245,${state.intensity})`;
+          environment.append(layer);
+        }
+        stage.append(environment);
+      }
       for (const item of current.objects ?? []) {
         const runtimeItem = mode === "preview" ? { ...item, ...(previewObjectStates.get(`${current.id}:${item.id}`) ?? {}) } : item;
         const visual = el("div", undefined, `goe-story-placement ${item.type === "gene" ? "is-gene" : "is-object"}`); visual.dataset.itemId = item.id;
@@ -1035,10 +1051,19 @@ const geneOrderStoryEditor = (() => {
       const stage = canvasHost.querySelector(".goe-story-stage");
       if (!stage) return Promise.reject(new Error("プレビュー画面がありません。"));
       return new Promise((resolve, reject) => {
-        let index = 0, settled = false;
+        let index = 0, settled = false, advanceTimer = null;
         const layer = el("div", undefined, "goe-story-runtime-dialogue"); layer.setAttribute("role", "dialog"); layer.setAttribute("aria-modal", "true");
-        const finish = aborted => { if (settled) return; settled = true; layer.remove(); previewDialogueCleanup = null; aborted ? reject(new DOMException("Preview stopped", "AbortError")) : resolve(); };
+        const finish = aborted => { if (settled) return; settled = true; clearTimeout(advanceTimer); layer.remove(); previewDialogueCleanup = null; previewDialogueNavigate = null; aborted ? reject(new DOMException("Preview stopped", "AbortError")) : resolve(); };
+        const advance = direction => {
+          if (settled) return;
+          if (direction < 0) index = Math.max(0, index - 1);
+          else if (index + 1 >= lines.length) return finish(false);
+          else index++;
+          paint();
+        };
+        const toggleAutoPlay = () => { previewAutoPlay = !previewAutoPlay; paint(); };
         const paint = () => {
+          clearTimeout(advanceTimer);
           layer.replaceChildren();
           const line = lines[index] ?? { speaker: "", text: "" };
           if (line.background) { const background = document.createElement("img"); background.className = "goe-story-runtime-dialogue-background"; background.src = line.background; background.alt = ""; layer.append(background); }
@@ -1058,12 +1083,16 @@ const geneOrderStoryEditor = (() => {
           box.hidden = !textboxVisible;
           Object.assign(box.style, { left: `${clamp(Number(textbox.x ?? 0.03), 0, 1) * 100}%`, top: `${clamp(Number(textbox.y ?? 0.72), 0, 1) * 100}%`, width: `${clamp(Number(textbox.width ?? 0.94), 0.1, 1) * 100}%`, ...(Number.isFinite(textbox.height) ? { height: `${clamp(textbox.height, 0.08, 1) * 100}%` } : {}) });
           if (textboxVisible) box.append(el("span", line.text || ""));
-          const next = button("▷", () => { if (index + 1 >= lines.length) finish(false); else { index++; paint(); } }, "goe-story-runtime-dialogue-next");
-          next.setAttribute("aria-label", index + 1 >= lines.length ? "会話を閉じる" : "次のページ"); if (textboxVisible) box.append(next); layer.append(box); stage.append(layer);
-          layer.onclick = event => { if (!textboxVisible && event.target === layer) { if (index + 1 >= lines.length) finish(false); else { index++; paint(); } } };
+          const next = button("▷", () => advance(1), "goe-story-runtime-dialogue-next");
+          next.setAttribute("aria-label", index + 1 >= lines.length ? "会話を閉じる" : "次のページ"); if (textboxVisible) box.append(next); layer.append(box);
+          const controls = el("nav", undefined, "goe-story-runtime-preview-controls"); controls.setAttribute("aria-label", "プレビュー操作");
+          controls.append(button("◀ 前へ", () => advance(-1)), el("span", `${index + 1} / ${lines.length}`, "goe-story-runtime-page-count"), button(previewAutoPlay ? "⏸ 一時停止" : "▶ 自動再生", toggleAutoPlay), button("次へ ▶", () => advance(1)), button("終了", stopStoryPreview));
+          layer.append(controls); stage.append(layer);
+          layer.onclick = event => { if (event.target.closest("button")) return; advance(1); };
+          if (previewAutoPlay) advanceTimer = setTimeout(() => advance(1), 3200);
           if (textboxVisible) next.focus();
         };
-        previewDialogueCleanup = () => finish(true); paint();
+        previewDialogueNavigate = advance; previewDialogueCleanup = () => finish(true); paint();
       });
     }
     function notePreviewConditionFailure(item) {
@@ -1086,9 +1115,28 @@ const geneOrderStoryEditor = (() => {
     }
     function stopStoryPreview() {
       previewDialogueCleanup?.(); previewDialogueCleanup = null;
+      previewAutoPlay = false; previewDialogueNavigate = null; clearTimeout(previewAdvanceTimer); previewAdvanceTimer = null;
+      for (const timer of previewEnvironmentTimers.values()) clearTimeout(timer); previewEnvironmentTimers.clear(); previewEnvironmentStates = new Map();
       previewController?.abort(); previewController = null; previewEngine = null; previewObjectStates = new Map(); previewFlags = new Set(working?.initialFlags ?? []);
       if (previewSceneBeforeRun && working?.scenes.some(entry => entry.id === previewSceneBeforeRun)) selectedId = previewSceneBeforeRun;
       previewSceneBeforeRun = ""; mode = "edit"; $("[data-story-mode]").textContent = "プレビュー"; render();
+    }
+    function applyPreviewEnvironment(action) {
+      const sceneId = selectedId, effect = action.effect, key = `${sceneId}:${effect}`;
+      const states = { ...(previewEnvironmentStates.get(sceneId) ?? {}) };
+      const state = { active: action.active !== false, intensity: Number(action.intensity ?? .6), fadeMs: Number(action.fadeMs ?? 400) };
+      states[effect] = state; previewEnvironmentStates.set(sceneId, states); renderCanvas();
+      clearTimeout(previewEnvironmentTimers.get(key)); previewEnvironmentTimers.delete(key);
+      const durationMs = Number(action.durationMs ?? 0);
+      if (state.active && durationMs > 0) {
+        const timer = setTimeout(() => {
+          const current = { ...(previewEnvironmentStates.get(sceneId) ?? {}) };
+          if (current[effect] === state) { current[effect] = { ...state, active: false, intensity: 0 }; previewEnvironmentStates.set(sceneId, current); renderCanvas(); }
+          previewEnvironmentTimers.delete(key);
+        }, durationMs);
+        previewEnvironmentTimers.set(key, timer);
+      }
+      if ((action.wait === true || effect === "flash" || effect === "shake") && durationMs > 0) return waitForPreview(durationMs, previewController?.signal);
     }
     async function beginStoryPreview(sceneId) {
       if (!working || !working.scenes.some(entry => entry.id === sceneId)) return setStatus("プレビュー開始シーンがありません。", true);
@@ -1096,6 +1144,8 @@ const geneOrderStoryEditor = (() => {
       if (result.errors.length) { setStatus(`プレビューを開始できません。整合性エラーを修正してください：${result.errors[0]}`, true); return; }
       previewDialogueCleanup?.(); previewController?.abort(); previewController = new AbortController();
       if (mode !== "preview") previewSceneBeforeRun = selectedId;
+      previewAutoPlay = false; previewDialogueNavigate = null; clearTimeout(previewAdvanceTimer); previewAdvanceTimer = null;
+      for (const timer of previewEnvironmentTimers.values()) clearTimeout(timer); previewEnvironmentTimers.clear(); previewEnvironmentStates = new Map();
       previewStartScene = sceneId; previewObjectStates = new Map(); previewEventHistory = []; previewFlagHistory = []; previewLastFlags = new Set(working.initialFlags ?? []); previewLastExecution = "";
       previewFlags = new Set(working.initialFlags ?? []); mode = "preview"; editorTab = "scenes"; $("[data-story-mode]").textContent = "編集モード"; hotspotCreationArmed = false; multiSelectMode = false;
       const scenes = new Map((working.scenes ?? []).map(entry => [entry.id, clone(entry)]));
@@ -1114,7 +1164,7 @@ const geneOrderStoryEditor = (() => {
         grantGrowth: async () => { throw new Error("研究実績・個体ポイントはGOE内プレビューでは適用しません。ゲーム本編の検証用セーブで確認してください。"); },
         unlockTraining: async () => { throw new Error("育成技術の解禁はGOE内プレビューでは適用しません。"); },
         unlockEquipmentChange: async () => { throw new Error("装備変更技術の解禁はGOE内プレビューでは適用しません。"); },
-        environment: async action => { addPreviewLog(`環境演出 ${action.effect}: 状態命令を通過（GOEでは描画なし）`); },
+        environment: async action => { addPreviewLog(`環境演出 ${action.effect}`); return applyPreviewEnvironment(action); },
         wait: ms => waitForPreview(ms, previewController.signal),
         battle: async () => { throw new Error("戦闘はGOE内プレビューの対象外です。ゲーム本編で確認してください。"); },
         enter: async target => { selectedId = target.id; renderCanvas(); renderDetails(); },
@@ -1656,11 +1706,51 @@ const geneOrderStoryEditor = (() => {
       const textbox = line?.textbox ?? {};
       box.hidden = textbox.visible === false;
       box.style.left = `${Number.isFinite(textbox.x) ? textbox.x * 100 : 3}%`; box.style.top = `${Number.isFinite(textbox.y) ? textbox.y * 100 : 72}%`; box.style.right = "auto"; box.style.bottom = "auto"; box.style.width = `${Number.isFinite(textbox.width) ? textbox.width * 100 : 94}%`; if (Number.isFinite(textbox.height)) box.style.height = `${textbox.height * 100}%`;
-      const next = button("▷", () => { previewLineIndex = previewLineIndex < (dialogue.lines?.length ?? 0) ? previewLineIndex + 1 : 0; renderDialoguePreview(); }, "goe-story-dialogue-next"); next.setAttribute("aria-label", previewLineIndex < (dialogue.lines?.length ?? 0) ? "次のページ" : "最初のページへ"); box.append(next); stage.append(box); dialoguePreview.append(stage);
+      const next = button("▷", () => { previewLineIndex = previewLineIndex < (dialogue.lines?.length ?? 0) ? previewLineIndex + 1 : 0; renderDialoguePreview(); }, "goe-story-dialogue-next"); next.setAttribute("aria-label", previewLineIndex < (dialogue.lines?.length ?? 0) ? "次のページ" : "最初のページへ"); box.append(next);
+      if (line) {
+        box.classList.add("is-editable");
+        const resize = button("", () => {}, "goe-story-dialogue-box-resize"); resize.setAttribute("aria-label", "テキストボックスのサイズ変更"); box.append(resize);
+        let gesture = null;
+        const beginBoxGesture = (event, resizing) => {
+          if (event.button !== undefined && event.button !== 0) return;
+          event.preventDefault(); event.stopPropagation(); box.setPointerCapture(event.pointerId);
+          gesture = { x: event.clientX, y: event.clientY, rect: stage.getBoundingClientRect(), resizing,
+            left: Number(textbox.x ?? .03), top: Number(textbox.y ?? .72), width: Number(textbox.width ?? .94), height: Number(textbox.height ?? .25) };
+        };
+        box.addEventListener("pointerdown", event => { if (event.target.closest("button")) return; beginBoxGesture(event, false); });
+        resize.addEventListener("pointerdown", event => beginBoxGesture(event, true));
+        box.addEventListener("pointermove", event => {
+          if (!gesture) return;
+          const dx = (event.clientX - gesture.x) / gesture.rect.width, dy = (event.clientY - gesture.y) / gesture.rect.height;
+          if (gesture.resizing) {
+            box.style.width = `${clamp(gesture.width + dx, .1, 1) * 100}%`;
+            box.style.height = `${clamp(gesture.height + dy, .08, 1) * 100}%`;
+          } else {
+            box.style.left = `${clamp(gesture.left + dx, 0, 1 - gesture.width) * 100}%`;
+            box.style.top = `${clamp(gesture.top + dy, 0, 1 - gesture.height) * 100}%`;
+          }
+        });
+        const finishBoxGesture = event => {
+          if (!gesture) return;
+          const dx = (event.clientX - gesture.x) / gesture.rect.width, dy = (event.clientY - gesture.y) / gesture.rect.height;
+          const updated = gesture.resizing
+            ? { width: clamp(gesture.width + dx, .1, 1), height: clamp(gesture.height + dy, .08, 1) }
+            : { x: clamp(gesture.left + dx, 0, 1 - gesture.width), y: clamp(gesture.top + dy, 0, 1 - gesture.height) };
+          gesture = null;
+          replaceData(() => { const page = currentDialogue()?.lines?.[selectedLineIndex]; if (page) page.textbox = { ...(page.textbox ?? {}), ...updated }; });
+        };
+        box.addEventListener("pointerup", finishBoxGesture); box.addEventListener("pointercancel", finishBoxGesture);
+      }
+      stage.append(box); dialoguePreview.append(stage);
       const thumbnails = $(`[data-story-page-thumbnails]`); thumbnails.replaceChildren();
       for (const [index, page] of (dialogue.lines ?? []).entries()) { const thumb = button("", () => { previewLineIndex = selectedLineIndex = index; renderDialogues(); }, "goe-story-page-thumb"); thumb.draggable = true; thumb.classList.toggle("is-active", index === selectedLineIndex); thumb.dataset.pageIndex = String(index); if (page.background || previewScene?.background) { const image = document.createElement("img"); image.src = page.background || previewScene.background; image.alt = ""; thumb.append(image); } thumb.append(el("span", `${index + 1}. ${page.speaker || "ナレーション"}\n${page.text || "（セリフなし）"}`)); thumb.addEventListener("dragstart", event => { event.dataTransfer.setData("text/plain", String(index)); event.dataTransfer.effectAllowed = "move"; }); thumb.addEventListener("dragover", event => event.preventDefault()); thumb.addEventListener("drop", event => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (from === index) return; replaceData(() => reorderDialoguePages(dialogue, from, index)); selectedLineIndex = previewLineIndex = index; render(); }); thumbnails.append(thumb); }
       const pageActions = $(`[data-story-page-actions]`); pageActions.replaceChildren();
-      pageActions.append(button("◀ 前へ", () => { selectedLineIndex = previewLineIndex = Math.max(0, selectedLineIndex - 1); renderDialogues(); }), el("span", `ページ ${selectedLineIndex + 1} / ${dialogue.lines.length}`), button("次へ ▶", () => { selectedLineIndex = previewLineIndex = Math.min(dialogue.lines.length - 1, selectedLineIndex + 1); renderDialogues(); }), button("▶ 通し再生", () => { if (dialoguePreviewTimer) { clearInterval(dialoguePreviewTimer); dialoguePreviewTimer = null; return setStatus("プレビューを停止しました。"); } previewLineIndex = 0; renderDialoguePreview(); dialoguePreviewTimer = setInterval(() => { previewLineIndex++; if (previewLineIndex >= dialogue.lines.length) { clearInterval(dialoguePreviewTimer); dialoguePreviewTimer = null; previewLineIndex = Math.max(0, dialogue.lines.length - 1); } renderDialoguePreview(); }, 1600); setStatus("会話ページを順にプレビューしています。"); }));
+      pageActions.append(button("◀ 前へ", () => { selectedLineIndex = previewLineIndex = Math.max(0, selectedLineIndex - 1); renderDialogues(); }), el("span", `ページ ${selectedLineIndex + 1} / ${dialogue.lines.length}`, "goe-story-page-counter"), button("次へ ▶", () => { selectedLineIndex = previewLineIndex = Math.min(dialogue.lines.length - 1, selectedLineIndex + 1); renderDialogues(); }), button(dialoguePreviewTimer ? "⏸ 自動送りを停止" : "▶ 自動送り", () => {
+        if (dialoguePreviewTimer) { clearInterval(dialoguePreviewTimer); dialoguePreviewTimer = null; renderDialogues(); setStatus("自動送りを一時停止しました。"); return; }
+        previewLineIndex = selectedLineIndex; renderDialoguePreview();
+        dialoguePreviewTimer = setInterval(() => { previewLineIndex++; if (previewLineIndex >= dialogue.lines.length) { clearInterval(dialoguePreviewTimer); dialoguePreviewTimer = null; previewLineIndex = Math.max(0, dialogue.lines.length - 1); } selectedLineIndex = previewLineIndex; renderDialogues(); }, 3200);
+        renderDialogues(); setStatus("自動送り中です。もう一度押すと停止します。");
+      }));
     }
     function renderDialogueDetails() {
       dialogueDetails.replaceChildren(); const dialogue = currentDialogue();
@@ -1901,6 +1991,10 @@ const geneOrderStoryEditor = (() => {
     window.addEventListener("keydown", event => {
       if (root.hidden || !working) return;
       if (event.target?.closest?.("input, textarea, select, [contenteditable='true'], [role='textbox']")) return;
+      if (mode === "preview" && previewDialogueNavigate) {
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); previewDialogueNavigate(event.key === "ArrowLeft" ? -1 : 1); return; }
+        if ((event.key === "Enter" || event.key === " ") && !event.target?.closest?.("button")) { event.preventDefault(); previewDialogueNavigate(1); return; }
+      }
       const command = event.ctrlKey || event.metaKey, key = event.key.toLowerCase();
       if (command && key === "z") { event.preventDefault(); event.shiftKey ? redoAction() : undo(); return; }
       if (command && key === "y") { event.preventDefault(); redoAction(); return; }
